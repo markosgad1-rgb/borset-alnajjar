@@ -26,6 +26,8 @@ export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfi
 const createDb = () => {
   try {
     return initializeFirestore(app, {
+      // لو القناة المستمرة اتعطلت (شبكة/مضاد فيروسات) بيتحول تلقائياً لطريقة اتصال تانية بدل ما يفضل معلّق
+      experimentalAutoDetectLongPolling: true,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
         cacheSizeBytes: 200 * 1024 * 1024

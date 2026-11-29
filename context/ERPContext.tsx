@@ -2922,48 +2922,62 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
 
     if (isOnline) {
+      const perfT0 = Date.now();
       try {
+        // الفاتورة الأول زي ما كانت
         await setDoc(doc(db, 'invoices', id), cleanDoc(newInvoice));
-        
-        const customerRef = doc(db, 'customers', invoiceData.customerCode);
-        const customerSnap = await getDoc(customerRef);
-        
-        if (customerSnap.exists()) {
-          const c = customerSnap.data() as Customer;
-          const updatedHistory = [...(c.history || []), ...historyEntries];
-          await updateDoc(customerRef, cleanDoc({ balance: newCustomerBalance, history: updatedHistory }));
-        } else {
-          await setDoc(customerRef, cleanDoc({
-            code: invoiceData.customerCode, 
-            name: invoiceData.customerName, 
-            branchId,
-            area,
-            balance: newCustomerBalance, 
-            history: historyEntries
-          }));
-        }
 
-        // Write Treasury transaction if payment was made
-        if (treasuryTx) {
-          await setDoc(doc(db, 'treasury', treasuryTx.id), cleanDoc(treasuryTx));
-        }
-
+        // الباقي (العميل / الخزنة / الأصناف) كتابات مستقلة عن بعض → بتتنفذ مع بعض بدل ورا بعض
+        const customerTask = async () => {
+          const customerRef = doc(db, 'customers', invoiceData.customerCode);
+          const customerSnap = await getDoc(customerRef);
+          if (customerSnap.exists()) {
+            const c = customerSnap.data() as Customer;
+            const updatedHistory = [...(c.history || []), ...historyEntries];
+            await updateDoc(customerRef, cleanDoc({ balance: newCustomerBalance, history: updatedHistory }));
+          } else {
+            await setDoc(customerRef, cleanDoc({
+              code: invoiceData.customerCode,
+              name: invoiceData.customerName,
+              branchId,
+              area,
+              balance: newCustomerBalance,
+              history: historyEntries
+            }));
+          }
+        };
+        const treasuryTask = async () => {
+          if (treasuryTx) await setDoc(doc(db, 'treasury', treasuryTx.id), cleanDoc(treasuryTx));
+        };
+        // نفس الصنف لو اتكرر في الفاتورة بنجمّع كمياته في تحديث واحد (عشان تحديثين متزامنين مايمسحوش بعض)
+        const qtyByCode = new Map<string, number>();
         for (const item of invoiceData.items) {
-          const pRef = doc(db, 'products', item.itemCode);
+          qtyByCode.set(item.itemCode, (qtyByCode.get(item.itemCode) || 0) + Number(item.quantity || 0));
+        }
+        const productTask = async (code: string, qty: number) => {
+          const pRef = doc(db, 'products', code);
           const pSnap = await getDoc(pRef);
           if (pSnap.exists()) {
             const p = pSnap.data() as Product;
             const oldMarg = p.quantityMarg !== undefined ? Number(p.quantityMarg) : Number(p.quantity || 0);
             const oldNozha = p.quantityNozha !== undefined ? Number(p.quantityNozha) : 0;
-            const newMarg = branchId === 'MARG' ? oldMarg - item.quantity : oldMarg;
-            const newNozha = branchId === 'NOZHA' ? oldNozha - item.quantity : oldNozha;
-            await updateDoc(pRef, { 
-              quantityMarg: newMarg, 
-              quantityNozha: newNozha, 
-              quantity: newMarg + newNozha 
+            const newMarg = branchId === 'MARG' ? oldMarg - qty : oldMarg;
+            const newNozha = branchId === 'NOZHA' ? oldNozha - qty : oldNozha;
+            await updateDoc(pRef, {
+              quantityMarg: newMarg,
+              quantityNozha: newNozha,
+              quantity: newMarg + newNozha
             });
           }
-        }
+        };
+        const results = await Promise.allSettled([
+          customerTask(),
+          treasuryTask(),
+          ...Array.from(qtyByCode.entries()).map(([code, qty]) => productTask(code, qty))
+        ]);
+        const failed = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+        if (failed) throw failed.reason;
+        console.log(`[perf] حفظ فاتورة ${id}: ${Date.now() - perfT0}ms (${qtyByCode.size} صنف)`);
       } catch (e) { handleFirebaseError(e); }
     }
   };
