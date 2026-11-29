@@ -34,7 +34,9 @@ export const Treasury: React.FC = () => {
     findDuplicateTreasury,
     removeTreasuryTransactions,
     closeTreasuryDay,
-    undoTreasuryClose
+    undoTreasuryClose,
+    invoices,
+    addTreasuryTransaction
   } = useERP();
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -47,6 +49,51 @@ export const Treasury: React.FC = () => {
   const [dupGroups, setDupGroups] = useState<ReturnType<typeof findDuplicateTreasury> | null>(null);
   const [dupBusy, setDupBusy] = useState(false);
   
+  // فحص دفعات فواتير البيع اللي مالهاش حركة في الخزنة
+  const [showMissing, setShowMissing] = useState(false);
+  const [missingFrom, setMissingFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toISOString().split('T')[0]; });
+  const [missingPicked, setMissingPicked] = useState<Record<string, boolean>>({});
+  const [missingBusy, setMissingBusy] = useState(false);
+  const missingPayments = useMemo(() => {
+    if (!showMissing) return [] as any[];
+    return (invoices as any[]).filter(inv => {
+      const paid = Number(inv.paidAmount || 0);
+      if (!(paid > 0) || inv.archivedAt) return false;
+      if (missingFrom && String(inv.date || '').slice(0, 10) < missingFrom) return false;
+      const id = String(inv.id).replace(/^#/, '');
+      const re = new RegExp(`#${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`);
+      return !(treasury as any[]).some(t => String(t.invoiceNumber || '').replace(/^#/, '') === id || re.test(String(t.description || '')));
+    }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }, [showMissing, invoices, treasury, missingFrom]);
+  const addMissingPayments = async () => {
+    if (missingBusy) return;
+    const chosen = missingPayments.filter(inv => missingPicked[inv.id] !== false);
+    if (chosen.length === 0) return;
+    setMissingBusy(true);
+    try {
+      let i = 0;
+      for (const inv of chosen) {
+        const paid = Number(inv.paidAmount || 0);
+        const rem = Math.max(0, Number(inv.total || 0) - paid);
+        await addTreasuryTransaction({
+          id: `T_INV_${inv.id}_${Date.now() + (i++)}`,
+          branchId: (inv.branchId as any) || 'MARG',
+          invoiceNumber: inv.id,
+          date: inv.date,
+          credit: paid,
+          debit: 0,
+          amount: paid,
+          type: 'INCOME',
+          paymentMethod: (inv.paymentMethod as any) || 'CASH',
+          description: paid >= Number(inv.total || 0)
+            ? `تحصيل كلي فاتورة بيع #${inv.id} - العميل (${inv.customerName || inv.customerCode}) [تسجيل ناقص]`
+            : `تحصيل دفعة من فاتورة بيع #${inv.id} - العميل (${inv.customerName || inv.customerCode}) [تسجيل ناقص - متبقي: ${rem.toLocaleString()}]`
+        } as any);
+      }
+      alert(`تم تسجيل ${chosen.length} دفعة في الخزنة.`);
+    } finally { setMissingBusy(false); }
+  };
+
   // إقفال اليوم
   const PM_LIST: { id: PaymentMethod; label: string }[] = [
     { id: 'CASH', label: 'خزنة كاش' }, { id: 'BANK_AHLY', label: 'البنك الأهلي' }, { id: 'BANK_MISR', label: 'بنك مصر' },
@@ -562,6 +609,40 @@ export const Treasury: React.FC = () => {
             <span className="text-green-700">إجمالي الوارد: {shownTotals.inc.toLocaleString()} ج.م</span>
             <span className="text-red-600">إجمالي الصادر: {shownTotals.out.toLocaleString()} ج.م</span>
           </div>
+
+          {canDo(currentUser, 'treasury.manage') && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
+              <button onClick={() => setShowMissing(v => !v)} className="px-3 py-1.5 rounded-lg border text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100">🔎 فحص دفعات فواتير البيع الناقصة من الخزنة</button>
+              {showMissing && (
+                <div className="w-full bg-emerald-50/60 border border-emerald-200 rounded-lg p-3 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-emerald-900">فواتير بيع فيها مدفوع ومالهاش حركة في الخزنة، من تاريخ:</span>
+                    <input type="date" value={missingFrom} onChange={e => setMissingFrom(e.target.value)} className="border rounded-lg px-2 py-1 text-xs" />
+                  </div>
+                  {missingPayments.length === 0 ? (
+                    <div className="font-bold text-green-700">كل الفواتير اللي فيها مدفوع في الفترة دي ليها حركة في الخزنة ✓</div>
+                  ) : (
+                    <>
+                      <div className="max-h-52 overflow-auto divide-y divide-emerald-100">
+                        {missingPayments.map(inv => (
+                          <label key={inv.id} className="py-1 flex flex-wrap items-center gap-x-3 cursor-pointer">
+                            <input type="checkbox" checked={missingPicked[inv.id] !== false} onChange={e => setMissingPicked(m => ({ ...m, [inv.id]: e.target.checked }))} />
+                            <span className="font-mono font-bold">{inv.id}</span>
+                            <span>{String(inv.date).slice(0, 10)}</span>
+                            <span>{inv.customerName}</span>
+                            <span className="font-bold text-green-700">{Number(inv.paidAmount).toLocaleString()} ج.م</span>
+                            <span className="text-gray-500">{getMethodLabel(inv.paymentMethod || 'CASH')}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-emerald-900">راجع القايمة: لو حاجة منها اتسددت برا الخزنة شيل علامتها. التسجيل بيزوّد رصيد الخزنة بالمبلغ.</p>
+                      <button disabled={missingBusy} onClick={addMissingPayments} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50">{missingBusy ? 'جاري التسجيل...' : 'تسجيل المحدد في الخزنة'}</button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {canDo(currentUser, 'treasury.clear') && (
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
