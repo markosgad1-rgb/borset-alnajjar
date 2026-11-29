@@ -386,6 +386,14 @@ const INITIAL_USERS: User[] = [
   })
 ];
 
+// وقت إنشاء حركة الخزنة من الـ id (لو الـ id فيه Date.now() زي T_INV_N391_1764412345678)،
+// عشان الحركات اللي مالهاش timestamp (دفعات الفواتير) تترتب في السجل بوقتها الحقيقي مش آخر اليوم.
+const tsFromTreasuryId = (id: any): number => {
+  const m = String(id || '').match(/(\d{13})(?!\d)/);
+  const n = m ? Number(m[1]) : 0;
+  return n > 1.4e12 && n < 4e12 ? n : 0;
+};
+
 export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Mode Flag
   const isOnline = !!db;
@@ -691,7 +699,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                credit: isCredit,
                debit: isDebit,
                paymentMethod: t.paymentMethod || 'CASH',
-               date: t.date || (t as any).createdAt || (t as any).timestamp || new Date().toISOString()
+               date: t.date || (t as any).createdAt || (t as any).timestamp || new Date().toISOString(),
+               ...(typeof t.timestamp !== 'number' && tsFromTreasuryId(t.id || d.id) ? { timestamp: tsFromTreasuryId(t.id || d.id) } : {})
              };
            });
            data.sort((a: any, b: any) => {
@@ -2874,6 +2883,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       treasuryTx = {
         id: tId,
+        createdAt: new Date().toISOString(),
+        timestamp: Date.now(),
         branchId,
         invoiceNumber: id,
         date: invoiceData.date,
@@ -3129,6 +3140,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
         const newTx: TreasuryTransaction = {
           id: tId,
+          createdAt: new Date().toISOString(),
+          timestamp: Date.now(),
           branchId: newBranch,
           invoiceNumber: oldInvoice.id,
           date: newInvoiceData.date,
@@ -5010,10 +5023,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               <div style="flex: 1;"></div>
               <div class="totals-box">
                 ${(invoice.discount || 0) > 0 ? `<div class="total-row"><span>إجمالي الأصناف:</span><span>${((invoice.total || 0) + (invoice.discount || 0)).toLocaleString()} ج.م</span></div><div class="total-row"><span>خصم${invoice.discountPct ? ` (${invoice.discountPct}%)` : ''}:</span><span>- ${Number(invoice.discount).toLocaleString()} ج.م</span></div>` : ''}
-                <div class="total-row main">
+                ${(invoice.discount || 0) > 0 ? '' : `<div class="total-row main">
                   <span>إجمالي الفاتورة:</span>
                   <strong>${invoice.total.toLocaleString()} ج.م</strong>
-                </div>
+                </div>`}
                 <div class="total-row" style="color: #1f2937;">
                   <span>المديونية السابقة:</span>
                   <span style="direction: ltr;">${oldDebt.toLocaleString()} ج.م</span>

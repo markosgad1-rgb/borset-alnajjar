@@ -22,7 +22,7 @@ export const Customers: React.FC = () => {
     customers, rawCustomers, userScope, addCustomer, updateCustomer, deleteCustomer, customerBalanceOf, 
     clearLedger, 
     currentUser, invoices, printInvoice, printLedger, companyLogo,
-    deleteCustomerLedgerMovement, deleteInvoice, archiveCustomerStatement, undoArchiveCustomerStatement
+    deleteCustomerLedgerMovement, deleteInvoice, archiveCustomerStatement, undoArchiveCustomerStatement, addTreasuryTransaction
   } = useERP();
   const { confirm: askConfirm, notify, dialog } = useDialog();
 
@@ -108,6 +108,10 @@ export const Customers: React.FC = () => {
   const [manualTxType, setManualTxType] = useState<'DEBIT' | 'CREDIT'>('DEBIT');
   const [manualTxAmount, setManualTxAmount] = useState('');
   const [manualTxDescription, setManualTxDescription] = useState('');
+  // دفعة من كشف العميل: تدخل الخزنة (وتتسجّل في سجل الخزنة) لو العلامة مفعّلة
+  const [manualPayToTreasury, setManualPayToTreasury] = useState(true);
+  const [manualPayMethod, setManualPayMethod] = useState<'CASH' | 'BANK_AHLY' | 'BANK_MISR' | 'VF_CASH_AYMAN' | 'VF_CASH_KYRILLOS'>('CASH');
+  const isManualPaymentDesc = (d: string) => /دفعة|سداد/.test(d) && !/خارجي|مرتجع|خصم/.test(d);
   const [manualTxDate, setManualTxDate] = useState(new Date().toISOString().split('T')[0]);
   const [isSavingManualTx, setIsSavingManualTx] = useState(false);
 
@@ -348,6 +352,8 @@ export const Customers: React.FC = () => {
     setManualTxType('DEBIT');
     setManualTxAmount('');
     setManualTxDescription('');
+    setManualPayToTreasury(true);
+    setManualPayMethod('CASH');
     setManualTxDate(new Date().toISOString().split('T')[0]);
     setIsManualTxModalOpen(true);
   };
@@ -440,6 +446,29 @@ export const Customers: React.FC = () => {
         history: updatedHistory,
         manualTransactions: updatedManualTxs
       } as any);
+
+      // الدفعة لازم تدخل الخزنة وتظهر في سجل الخزنة (من غير ما تأثر على رصيد العميل تاني)
+      if (finalType === 'CREDIT' && manualPayToTreasury && isManualPaymentDesc(desc)) {
+        try {
+          await addTreasuryTransaction({
+            branchId: (selectedCustomer.branchId as any) || 'MARG',
+            date: manualTxDate || new Date().toISOString().split('T')[0],
+            credit: amt,
+            debit: 0,
+            amount: amt,
+            type: 'INCOME',
+            paymentMethod: manualPayMethod,
+            description: `دفعة من العميل ${selectedCustomer.name} (${selectedCustomer.code}) - ${desc}`,
+            source: 'CUSTOMER_PAYMENT',
+            entityType: 'CUSTOMER',
+            entityCode: selectedCustomer.code,
+            entityName: selectedCustomer.name
+          } as any);
+        } catch (e) {
+          console.error('Manual payment treasury entry failed:', e);
+          notify('الدفعة اتسجلت في كشف العميل لكن تسجيلها في الخزنة فشل. سجّلها من صفحة الخزنة.');
+        }
+      }
 
       handleCloseManualTxModal();
     } catch (error) {
@@ -2026,10 +2055,23 @@ export const Customers: React.FC = () => {
               </div>
 
               <div className="bg-gray-900 text-white p-4 rounded-xl space-y-2 text-xs">
-                <div className="flex justify-between items-center text-sm font-bold">
-                   <span>إجمالي الفاتورة:</span>
-                   <span className="text-base text-amber-400 font-mono">{viewInvoice.total.toLocaleString()} ج.م</span>
-                </div>
+                {(viewInvoice.discount || 0) > 0 ? (
+                  <>
+                    <div className="flex justify-between items-center text-sm font-bold">
+                       <span>إجمالي الأصناف:</span>
+                       <span className="text-base text-amber-400 font-mono">{((viewInvoice.total || 0) + Number(viewInvoice.discount || 0)).toLocaleString()} ج.م</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs text-amber-300">
+                       <span>خصم{viewInvoice.discountPct ? ` (${viewInvoice.discountPct}%)` : ''}:</span>
+                       <span className="font-mono">- {Number(viewInvoice.discount).toLocaleString()} ج.م</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between items-center text-sm font-bold">
+                     <span>إجمالي الفاتورة:</span>
+                     <span className="text-base text-amber-400 font-mono">{viewInvoice.total.toLocaleString()} ج.م</span>
+                  </div>
+                )}
                 {(() => {
                   const linkedPaid = getLinkedPaidTotal(viewInvoice, customers.find(c => c.code === viewInvoice.customerCode));
                   const paid = (viewInvoice.paidAmount || 0) + linkedPaid;
@@ -2469,6 +2511,25 @@ export const Customers: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {isManualPaymentDesc(manualTxDescription) && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
+                  <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 cursor-pointer">
+                    <input type="checkbox" checked={manualPayToTreasury} onChange={e => setManualPayToTreasury(e.target.checked)} className="w-4 h-4" />
+                    الدفعة دخلت الخزنة (تتسجّل في سجل الخزنة)
+                  </label>
+                  {manualPayToTreasury && (
+                    <select value={manualPayMethod} onChange={e => setManualPayMethod(e.target.value as any)} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white">
+                      <option value="CASH">خزنة (كاش)</option>
+                      <option value="BANK_AHLY">البنك الأهلي</option>
+                      <option value="BANK_MISR">بنك مصر</option>
+                      <option value="VF_CASH_AYMAN">فودافون كاش أيمن</option>
+                      <option value="VF_CASH_KYRILLOS">فودافون كاش كيرلس</option>
+                    </select>
+                  )}
+                  <p className="text-[10px] text-emerald-800">لو الدفعة اتسلمت برا الخزنة (مثلاً سداد خارجي) شيل العلامة.</p>
+                </div>
+              )}
 
               {/* 4. Live Balance Impact Preview */}
               {(() => {

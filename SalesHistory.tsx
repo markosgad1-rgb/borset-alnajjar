@@ -1119,17 +1119,23 @@ export const SalesHistory: React.FC = () => {
 
                   return (
                     <div className="bg-gray-900 text-white p-4 rounded-xl w-full sm:w-2/3 space-y-2">
-                      {(selectedInvoice.discount || 0) > 0 && (
-                        <div className="flex justify-between items-center text-sm text-amber-300 border-b border-gray-700 pb-2">
-                          <span>خصم{selectedInvoice.discountPct ? ` (${selectedInvoice.discountPct}%)` : ''}:</span>
-                          <span className="font-mono">- {Number(selectedInvoice.discount).toLocaleString()} ج.م</span>
+                      {(selectedInvoice.discount || 0) > 0 ? (
+                        <>
+                          <div className="flex justify-between items-center text-base font-bold border-b border-gray-700 pb-2">
+                             <span>إجمالي الأصناف:</span>
+                             <span className="font-mono text-lg text-amber-400">{((selectedInvoice.total || 0) + Number(selectedInvoice.discount || 0)).toLocaleString()} ج.م</span>
+                          </div>
+                          <div className="flex justify-between items-center text-sm text-amber-300 border-b border-gray-700 pb-2">
+                            <span>خصم{selectedInvoice.discountPct ? ` (${selectedInvoice.discountPct}%)` : ''}:</span>
+                            <span className="font-mono">- {Number(selectedInvoice.discount).toLocaleString()} ج.م</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between items-center text-base font-bold border-b border-gray-700 pb-2">
+                           <span>إجمالي الفاتورة:</span>
+                           <span className="font-mono text-lg text-amber-400">{selectedInvoice.total.toLocaleString()} ج.م</span>
                         </div>
                       )}
-                      {/* السطر الأول: إجمالي الفاتورة */}
-                      <div className="flex justify-between items-center text-base font-bold border-b border-gray-700 pb-2">
-                         <span>إجمالي الفاتورة:</span>
-                         <span className="font-mono text-lg text-amber-400">{selectedInvoice.total.toLocaleString()} ج.م</span>
-                      </div>
                       
                       {/* السطر الثاني: المديونية السابقة */}
                       <div className="flex justify-between items-center text-xs text-gray-300 bg-gray-800 px-3 py-1.5 rounded">
