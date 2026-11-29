@@ -214,7 +214,14 @@ export const Treasury: React.FC = () => {
           return match ? Number(match[0]) : 0;
         };
         // الترتيب الأساسي بتاريخ العملية نفسه (الأحدث فوق)، وجوه اليوم الواحد بوقت التسجيل
-        const dayOf = (item: any) => (String(item.date || '').match(/\d{4}-\d{2}-\d{2}/) || [''])[0];
+        // اليوم = تاريخ العملية، لكن لو اتسجلت في يوم أحدث (فاتورة بتاريخ قديم مثلاً) بتتحسب في يوم تسجيلها
+        // عشان الحركة الجديدة تظهر فوق زي التحصيل بالظبط.
+        const dayOf = (item: any) => {
+          const d = (String(item.date || '').match(/\d{4}-\d{2}-\d{2}/) || [''])[0];
+          const ts = getTimestamp(item);
+          const created = ts > 1.4e12 && ts < 4e12 ? new Date(ts).toLocaleDateString('en-CA') : '';
+          return created && created > d ? created : d;
+        };
         const dA = dayOf(a), dB = dayOf(b);
         if (dA !== dB) return dB.localeCompare(dA);
         const tA = getTimestamp(a);
