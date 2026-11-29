@@ -418,6 +418,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // الإصلاح الذاتي ما يشتغلش إلا بعد ما الموردين والمشتريات والخزنة يتأكدوا من السيرفر (يمنع تكرار حركات الخزنة)
   const syncedRef = useRef<{ s: boolean; p: boolean; t: boolean }>({ s: false, p: false, t: false });
   const healedRef = useRef<Set<string>>(new Set());
+  // عدد عمليات حفظ فواتير لسه شغالة في الخلفية (تحديث العميل/الخزنة/المخزن)
+  const pendingInvoiceWrites = useRef(0);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (pendingInvoiceWrites.current > 0) { e.preventDefault(); e.returnValue = ''; }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
   const [healReady, setHealReady] = useState(false);
   const markSynced = (k: 's' | 'p' | 't', snap: any) => {
     syncedRef.current[k] = true;
@@ -2926,8 +2935,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         // الفاتورة الأول زي ما كانت
         await setDoc(doc(db, 'invoices', id), cleanDoc(newInvoice));
+        console.log(`[perf] الفاتورة ${id} اتكتبت: ${Date.now() - perfT0}ms`);
 
-        // الباقي (العميل / الخزنة / الأصناف) كتابات مستقلة عن بعض → بتتنفذ مع بعض بدل ورا بعض
+        // الباقي (العميل / الخزنة / الأصناف) كتابات مستقلة عن بعض → بتتنفذ مع بعض بدل ورا بعض،
+        // ومن غير ما شاشة الحفظ/الطباعة تستناها (الواجهة اتحدثت محلياً بالفعل). بنتابعها عشان نحذّر لو الصفحة اتقفلت قبل ما تخلص.
+        pendingInvoiceWrites.current += 1;
+        void (async () => {
+          try {
         const customerTask = async () => {
           const customerRef = doc(db, 'customers', invoiceData.customerCode);
           const customerSnap = await getDoc(customerRef);
@@ -2977,7 +2991,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ]);
         const failed = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
         if (failed) throw failed.reason;
-        console.log(`[perf] حفظ فاتورة ${id}: ${Date.now() - perfT0}ms (${qtyByCode.size} صنف)`);
+        console.log(`[perf] حفظ فاتورة ${id} كامل: ${Date.now() - perfT0}ms (${qtyByCode.size} صنف)`);
+          } catch (e) { handleFirebaseError(e); }
+          finally { pendingInvoiceWrites.current = Math.max(0, pendingInvoiceWrites.current - 1); }
+        })();
       } catch (e) { handleFirebaseError(e); }
     }
   };
