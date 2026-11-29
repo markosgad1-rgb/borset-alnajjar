@@ -1137,6 +1137,12 @@ export const SalesHistory: React.FC = () => {
                          <span className="font-bold font-mono" dir="ltr">{oldDebt.toLocaleString()} ج.م</span>
                       </div>
 
+                      {/* الإجمالي قبل الدفعة = المديونية السابقة + الفاتورة */}
+                      <div className="flex justify-between items-center text-xs text-gray-100 bg-gray-800 px-3 py-1.5 rounded">
+                         <span>الإجمالي قبل الدفعة:</span>
+                         <span className="font-bold font-mono" dir="ltr">{(() => { const v = Math.round((totalAfterInvoice - paid) * 100) / 100; return (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(); })()} ج.م</span>
+                      </div>
+
                       {/* السطر الثالث: دفعة مسددة */}
                       <div className="flex justify-between items-center text-xs text-emerald-400 bg-gray-800 px-3 py-1.5 rounded">
                          <span>دفعة مسددة:</span>

@@ -5018,6 +5018,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   <span>المديونية السابقة:</span>
                   <span style="direction: ltr;">${oldDebt.toLocaleString()} ج.م</span>
                 </div>
+                <div class="total-row" style="color: #1f2937; font-weight: 800;">
+                  <span>الإجمالي قبل الدفعة:</span>
+                  <span style="direction: ltr;">${(() => { const v = Math.round((totalAfterInvoice - paidAmount) * 100) / 100; return (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(); })()} ج.م</span>
+                </div>
                 <div class="total-row" style="color: ${paidAmount > 0 ? '#047857' : '#4b5563'}; font-size: 17.5px;">
                   <span>دفعة مسددة:</span>
                   <strong>${paidAmount.toLocaleString()} ج.م</strong>

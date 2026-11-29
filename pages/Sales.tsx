@@ -1418,6 +1418,12 @@ export const Sales: React.FC = () => {
                 <span className="font-bold font-mono" dir="ltr">{(lastSavedInvoice?.previousBalance || 0).toLocaleString()} ج.م</span>
               </div>
 
+              {/* الإجمالي قبل الدفعة = المديونية السابقة + الفاتورة */}
+              <div className="flex justify-between items-center text-gray-800">
+                 <span>الإجمالي قبل الدفعة:</span>
+                 <span className="font-bold font-mono" dir="ltr">{(() => { const v = Math.round(((lastSavedInvoice?.currentBalance || 0) - (lastSavedInvoice?.paidAmount || 0)) * 100) / 100; return (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(); })()} ج.م</span>
+              </div>
+
               {/* السطر الثالث: دفعة مسددة */}
               <div className="flex justify-between items-center text-emerald-700 font-bold">
                 <span>دفعة مسددة:</span>
