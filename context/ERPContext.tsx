@@ -5010,10 +5010,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               <div style="flex: 1;"></div>
               <div class="totals-box">
                 ${(invoice.discount || 0) > 0 ? `<div class="total-row"><span>إجمالي الأصناف:</span><span>${((invoice.total || 0) + (invoice.discount || 0)).toLocaleString()} ج.م</span></div><div class="total-row"><span>خصم${invoice.discountPct ? ` (${invoice.discountPct}%)` : ''}:</span><span>- ${Number(invoice.discount).toLocaleString()} ج.م</span></div>` : ''}
-                <div class="total-row main">
+                ${(invoice.discount || 0) > 0 ? '' : `<div class="total-row main">
                   <span>إجمالي الفاتورة:</span>
                   <strong>${invoice.total.toLocaleString()} ج.م</strong>
-                </div>
+                </div>`}
                 <div class="total-row" style="color: #1f2937;">
                   <span>المديونية السابقة:</span>
                   <span style="direction: ltr;">${oldDebt.toLocaleString()} ج.م</span>

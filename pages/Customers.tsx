@@ -2026,10 +2026,23 @@ export const Customers: React.FC = () => {
               </div>
 
               <div className="bg-gray-900 text-white p-4 rounded-xl space-y-2 text-xs">
-                <div className="flex justify-between items-center text-sm font-bold">
-                   <span>إجمالي الفاتورة:</span>
-                   <span className="text-base text-amber-400 font-mono">{viewInvoice.total.toLocaleString()} ج.م</span>
-                </div>
+                {(viewInvoice.discount || 0) > 0 ? (
+                  <>
+                    <div className="flex justify-between items-center text-sm font-bold">
+                       <span>إجمالي الأصناف:</span>
+                       <span className="text-base text-amber-400 font-mono">{((viewInvoice.total || 0) + Number(viewInvoice.discount || 0)).toLocaleString()} ج.م</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs text-amber-300">
+                       <span>خصم{viewInvoice.discountPct ? ` (${viewInvoice.discountPct}%)` : ''}:</span>
+                       <span className="font-mono">- {Number(viewInvoice.discount).toLocaleString()} ج.م</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between items-center text-sm font-bold">
+                     <span>إجمالي الفاتورة:</span>
+                     <span className="text-base text-amber-400 font-mono">{viewInvoice.total.toLocaleString()} ج.م</span>
+                  </div>
+                )}
                 {(() => {
                   const linkedPaid = getLinkedPaidTotal(viewInvoice, customers.find(c => c.code === viewInvoice.customerCode));
                   const paid = (viewInvoice.paidAmount || 0) + linkedPaid;
