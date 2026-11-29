@@ -13,7 +13,7 @@ import { calculateSupplierBalance } from '../utils/supplierStatement';
 import { CustomerToSupplierTransfer } from '../components/CustomerToSupplierTransfer';
 
 export const Transfers: React.FC = () => {
-  const { customers, suppliers, employees, treasury, rawPurchases: purchases, addTransfer, deleteTransfer, customerBalanceOf, userScope } = useERP();
+  const { customers, suppliers, employees, treasury, rawPurchases: purchases, addTransfer, deleteTransfer, markTransfersReviewed, customerBalanceOf, userScope } = useERP();
   // رصيد المورد بيتحسب من كشف حسابه (نفس المصدر في صفحة الموردين)، مش من الرقم المخزّن
   const balanceOf = (e: any): number => (entityType === 'SUPPLIER' ? calculateSupplierBalance(e as Supplier, purchases) : entityType === 'CUSTOMER' ? customerBalanceOf(e) : e.balance);
   const __me = useERP().currentUser;
@@ -31,10 +31,27 @@ export const Transfers: React.FC = () => {
     type: 'IN' as 'IN' | 'OUT',
     date: new Date().toISOString().split('T')[0],
     notes: '',
-    paymentMethod: 'CASH' as PaymentMethod
+    paymentMethod: 'CASH' as PaymentMethod,
+    invoiceId: ''
   });
 
+  // آخر 3 فواتير مشتريات للمورد المختار (للربط الاختياري بدفعة المورد)
+  const supplierRecentPurchases = useMemo(() => {
+    if (entityType !== 'SUPPLIER' || formData.type !== 'OUT' || !formData.code) return [] as any[];
+    const code = formData.code.trim().toLowerCase();
+    return (purchases || [])
+      .filter((p: any) => !p.isDeleted && !p.archivedAt && (p.supplierCode || '').trim().toLowerCase() === code)
+      .sort((a: any, b: any) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`))
+      .slice(0, 3);
+  }, [purchases, entityType, formData.type, formData.code]);
+  const selectedPurchaseId = supplierRecentPurchases.some((p: any) => p.id === formData.invoiceId) ? formData.invoiceId : '';
+
   const [entitySearchText, setEntitySearchText] = useState('');
+  const [trSearch, setTrSearch] = useState('');
+  const [trFrom, setTrFrom] = useState('');
+  const [trTo, setTrTo] = useState('');
+  const [trPm, setTrPm] = useState('');
+
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [currentBalance, setCurrentBalance] = useState<number | null>(null);
@@ -228,8 +245,29 @@ export const Transfers: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showC2S, setShowC2S] = useState(false);
 
+  // مراجعة واعتماد التحويلات (نفس نظام فواتير البيع والمشتريات)
+  const canReviewTransfers = canDo(__me, 'transfer.review');
+  const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'REVIEWED'>(() => {
+    try {
+      const v = sessionStorage.getItem('erp_transfer_review_filter');
+      if (v) sessionStorage.removeItem('erp_transfer_review_filter');
+      return v === 'PENDING' ? 'PENDING' : 'ALL';
+    } catch { return 'ALL'; }
+  });
+  const [reviewingIds, setReviewingIds] = useState<string[]>([]);
+  useEffect(() => {
+    const h = () => { try { sessionStorage.removeItem('erp_transfer_review_filter'); } catch { /* ignore */ } setReviewFilter('PENDING'); };
+    window.addEventListener('erp-transfer-review-filter', h);
+    return () => window.removeEventListener('erp-transfer-review-filter', h);
+  }, []);
+  const handleReviewTransfers = async (ids: string[]) => {
+    if (!ids.length) return;
+    setReviewingIds(prev => [...prev, ...ids]);
+    try { await markTransfersReviewed(ids); } finally { setReviewingIds(prev => prev.filter(x => !ids.includes(x))); }
+  };
+
   // Filter and sort transfers strictly descending: newest first
-  const recentTransfers = useMemo(() => {
+  const allTransfers = useMemo(() => {
     return treasury
       .filter(t => 
         t.source === 'TRANSFER' || 
@@ -249,6 +287,31 @@ export const Transfers: React.FC = () => {
         return (b.date || '').localeCompare(a.date || '');
       });
   }, [treasury]);
+
+  const pendingTransferIds = useMemo(() => allTransfers.filter(t => t.reviewStatus === 'PENDING_REVIEW'), [allTransfers]);
+  const pendingTransferTotal = useMemo(() => new Set(pendingTransferIds.map(t => t.groupId || t.id)).size, [pendingTransferIds]);
+  const recentTransfers = useMemo(() => allTransfers.filter(t => {
+    if (reviewFilter === 'PENDING') return t.reviewStatus === 'PENDING_REVIEW';
+    if (reviewFilter === 'REVIEWED') return t.reviewStatus !== 'PENDING_REVIEW';
+    return true;
+  }), [allTransfers, reviewFilter]);
+
+  const trActive = !!(trSearch.trim() || trFrom || trTo || trPm);
+  const trFiltered = useMemo(() => {
+    if (!trActive) return recentTransfers;
+    const q = trSearch.trim().toLowerCase().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/,/g, '');
+    const pmLabel: any = { CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس' };
+    return recentTransfers.filter((t: any) => {
+      const d = String(t.date || '').slice(0, 10);
+      if (trFrom && d < trFrom) return false;
+      if (trTo && d > trTo) return false;
+      if (trPm && t.paymentMethod !== trPm) return false;
+      if (!q) return true;
+      const hay = [t.description, t.date, t.amount, t.credit, t.debit, t.paymentMethod, pmLabel[t.paymentMethod], t.entityName, t.customerName, t.supplierName, t.invoiceNumber].filter(v => v !== undefined && v !== null).join(' ').toLowerCase().replace(/,/g, '');
+      return q.split(/\s+/).every(w => hay.includes(w));
+    });
+  }, [recentTransfers, trActive, trSearch, trFrom, trTo, trPm]);
+
 
   const handleDeleteTransfer = async (t: any) => {
     const isIncoming = t.transferType === 'IN' || t.credit > 0;
@@ -310,7 +373,8 @@ export const Transfers: React.FC = () => {
         type: formData.type,
         date: formData.date,
         notes: formData.notes,
-        paymentMethod: formData.paymentMethod
+        paymentMethod: formData.paymentMethod,
+        ...(selectedPurchaseId ? { invoiceId: selectedPurchaseId } : {})
       });
 
       // Update current displayed balance
@@ -325,7 +389,8 @@ export const Transfers: React.FC = () => {
       setFormData(prev => ({
         ...prev,
         amount: '',
-        notes: ''
+        notes: '',
+        invoiceId: ''
       }));
       notify('تم حفظ عملية التحويل وتحديث الخزنة والحساب بنجاح.');
     } catch (err: any) {
@@ -894,6 +959,24 @@ export const Transfers: React.FC = () => {
                 />
               </div>
 
+              {entityType === 'SUPPLIER' && formData.type === 'OUT' && (
+                <div className="md:col-span-2 space-y-2">
+                  <label className="block text-sm font-bold text-gray-700">رقم فاتورة المشتريات (مرجع)</label>
+                  <select
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-purple-500 outline-none bg-white"
+                    value={selectedPurchaseId}
+                    disabled={!formData.code}
+                    onChange={e => setFormData({...formData, invoiceId: e.target.value})}
+                  >
+                    <option value="">{formData.code ? 'بدون فاتورة (دفعة عامة)' : 'اختار المورد الأول'}</option>
+                    {supplierRecentPurchases.map((p: any) => (
+                      <option key={p.id} value={p.id}>#{p.id} — {p.date} — {Number(p.total || 0).toLocaleString()} ج.م</option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-gray-500">لو اخترت فاتورة، الدفعة بتظهر فيها وبرقمها في كشف المورد. لو سيبتها فاضية بتنزل دفعة عادية.</p>
+                </div>
+              )}
+
               <div className="md:col-span-2 space-y-2">
                 <label className="block text-sm font-bold text-gray-700">ملاحظات (بيان)</label>
                 <input 
@@ -935,10 +1018,54 @@ export const Transfers: React.FC = () => {
             محدثة تلقائياً والأحدث دائماً في الأعلى
           </span>
         </div>
+
+        <div className="p-3 bg-white border-b border-gray-100 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input type="text" value={trSearch} onChange={e => setTrSearch(e.target.value)}
+              placeholder="ابحث بالاسم / البيان / المبلغ / التاريخ / الخزنة..."
+              className="w-full pr-9 pl-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-brand-400 outline-none" />
+          </div>
+          <input type="date" value={trFrom} onChange={e => setTrFrom(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="من تاريخ" />
+          <input type="date" value={trTo} onChange={e => setTrTo(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="إلى تاريخ" />
+          <select value={trPm} onChange={e => setTrPm(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs bg-white">
+            <option value="">كل الخزن</option>
+            <option value="CASH">خزنة كاش</option>
+            <option value="BANK_AHLY">البنك الأهلي</option>
+            <option value="BANK_MISR">بنك مصر</option>
+            <option value="VF_CASH_AYMAN">فودافون أيمن</option>
+            <option value="VF_CASH_KYRILLOS">فودافون كيرلس</option>
+          </select>
+          {(trSearch || trFrom || trTo || trPm) && (
+            <button type="button" onClick={() => { setTrSearch(''); setTrFrom(''); setTrTo(''); setTrPm(''); }} className="px-3 py-2 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700">مسح الفلتر</button>
+          )}
+        </div>
         
-        {recentTransfers.length === 0 ? (
+        <div className="p-3 bg-rose-50/60 border-y border-rose-200/70 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-rose-900 ml-1">مراجعة التحويلات:</span>
+          {([['ALL', 'الكل'], ['PENDING', `لم تُراجع (${pendingTransferTotal})`], ['REVIEWED', 'تمت مراجعتها']] as const).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => setReviewFilter(k)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${reviewFilter === k ? 'bg-rose-600 text-white shadow-sm' : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'}`}>
+              {label}
+            </button>
+          ))}
+          {reviewFilter === 'PENDING' && <span className="text-[11px] text-rose-700">تظهر كلها بدون حد</span>}
+          {canReviewTransfers && reviewFilter === 'PENDING' && recentTransfers.length > 0 && (
+            <button
+              type="button"
+              disabled={reviewingIds.length > 0}
+              onClick={() => handleReviewTransfers(trFiltered.map((t: any) => t.id))}
+              className="mr-auto bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5"
+            >
+              <Check size={14} /> اعتماد كل المعروض ({new Set(trFiltered.map((t: any) => t.groupId || t.id)).size})
+            </button>
+          )}
+        </div>
+
+        {trActive && <div className="px-4 py-2 text-xs text-purple-800 bg-purple-50/60 border-b border-purple-100 font-bold">نتائج البحث: {trFiltered.length} من {recentTransfers.length}</div>}
+        {trFiltered.length === 0 ? (
           <div className="p-8 text-center text-gray-400">
-            <p>لا توجد عمليات تحويل مسجلة بعد</p>
+            <p>{trActive ? 'لا توجد نتائج مطابقة للبحث' : reviewFilter === 'PENDING' ? 'لا توجد تحويلات بانتظار المراجعة' : 'لا توجد عمليات تحويل مسجلة بعد'}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -951,16 +1078,16 @@ export const Transfers: React.FC = () => {
                   <th className="p-3">الحساب / الخزنة</th>
                   <th className="p-3">الطرف / البيان</th>
                   <th className="p-3 text-center">قيمة التحويل</th>
-                  <th className="p-3 w-16 text-center">إجراءات</th>
+                  <th className="p-3 w-40 text-center">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {recentTransfers.slice(0, 30).map((t, idx) => {
+                {(reviewFilter === 'PENDING' || trActive ? trFiltered : recentTransfers.slice(0, 30)).map((t, idx) => {
                   const isIncoming = t.transferType === 'IN' || t.credit > 0 || (t.type === 'INCOME' && (!t.debit || t.debit === 0));
                   const amount = t.amount || (t.credit > 0 ? t.credit : t.debit);
 
                   return (
-                    <tr key={t.id} className="hover:bg-purple-50/40 transition-colors">
+                    <tr key={t.id} className={`hover:bg-purple-50/40 transition-colors ${t.reviewStatus === 'PENDING_REVIEW' ? 'bg-rose-50/60' : ''}`}>
                       <td className="p-3 text-center text-gray-400 font-mono text-xs">{idx + 1}</td>
                       <td className="p-3 text-gray-600 whitespace-nowrap">
                         <div className="font-mono font-bold text-xs">{t.date?.split(' ')[0] || t.date}</div>
@@ -1002,6 +1129,12 @@ export const Transfers: React.FC = () => {
                             </span>
                           )}
                           <span className="text-xs text-gray-600">{t.description}</span>
+                          {t.reviewStatus === 'PENDING_REVIEW' && (
+                            <span className="mr-1 inline-block px-1.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold" title="بانتظار المراجعة">جديد - لم يُراجع</span>
+                          )}
+                          {t.reviewStatus === 'REVIEWED' && t.reviewedBy && (
+                            <span className="block text-[10px] font-normal text-emerald-700">راجعه: {t.reviewedBy}</span>
+                          )}
                         </div>
                       </td>
                       <td className="p-3 text-center font-mono font-bold text-sm whitespace-nowrap">
@@ -1010,6 +1143,17 @@ export const Transfers: React.FC = () => {
                         </span>
                       </td>
                       <td className="p-3 text-center whitespace-nowrap">
+                        {canReviewTransfers && t.reviewStatus === 'PENDING_REVIEW' && (
+                          <button
+                            type="button"
+                            disabled={reviewingIds.includes(t.id)}
+                            onClick={(e) => { e.stopPropagation(); handleReviewTransfers([t.id]); }}
+                            className="ml-1 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1 align-middle"
+                            title="تمت المراجعة - اعتماد التحويل"
+                          >
+                            <Check size={14} /> تمت المراجعة
+                          </button>
+                        )}
                         {canDo(__me, 'transfer.delete') && (<button
                           type="button"
                           onClick={(e) => {

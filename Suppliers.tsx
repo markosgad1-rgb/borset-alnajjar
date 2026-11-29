@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
 import { 
   UserPlus, FileText, Edit, Truck, Download, Phone, Trash2, 
@@ -9,10 +9,11 @@ import { Purchase, CustomerHistory, ManualSupplierTransaction } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { ConsolidatedLedgerModal } from '../components/ConsolidatedLedgerModal';
 import { shareSupplierStatementPdfViaWhatsApp, sharePurchaseInvoicePdfViaWhatsApp } from '../utils/whatsapp';
+import { getLinkedSupplierPaidTotal, withLinkedSupplierPaid } from '../utils/linkedPayments';
 import { useDialog } from '../utils/useDialog';
 import { useBackHandler } from '../utils/backNavigation';
 import { getSupplierStatementTransactions, getSupplierBalance } from '../utils/supplierStatement';
-import { canDo } from '../utils/permissions';
+import { canDo, isFullAdmin, canFeature } from '../utils/permissions';
 import { logOp, opMoney, opChange } from '../utils/auditLog';
 
 export const Suppliers: React.FC = () => {
@@ -20,7 +21,7 @@ export const Suppliers: React.FC = () => {
     suppliers, addSupplier, updateSupplier, deleteSupplier,
     clearLedger, cleanCorruptedSupplierOpeningBalance,
     currentUser, rawPurchases: purchases, printLedger, printPurchaseInvoice,
-    companyLogo, deleteSupplierLedgerMovement, deletePurchase
+    companyLogo, deleteSupplierLedgerMovement, deletePurchase, archiveSupplierStatement, undoArchiveSupplierStatement
   } = useERP();
   const { confirm: askConfirm, notify, dialog } = useDialog();
 
@@ -85,6 +86,17 @@ export const Suppliers: React.FC = () => {
 
   // View Mode for Ledger: 'ITEMS' (default, itemized breakdown) or 'INVOICES' (summary)
   const [viewMode, setViewMode] = useState<'ITEMS' | 'INVOICES'>('ITEMS');
+  // الكشف يفتح على آخر الحركات؛ بيتكرر بس عند تغيير الحساب / شكل العرض / فلتر التاريخ (مش عند حذف حركة أو تعديلها)
+  const stmtScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollStmt = (toEnd: boolean) => {
+    const el = stmtScrollRef.current;
+    if (el) el.scrollTo({ top: toEnd ? el.scrollHeight : 0 });
+  };
+  useEffect(() => {
+    const t1 = setTimeout(() => scrollStmt(true), 60);
+    const t2 = setTimeout(() => scrollStmt(true), 350);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [selectedSupplierCode, viewMode, filterStartDate, filterEndDate]);
 
   // Mobile Back Button handlers for modals & sub-views
   useBackHandler(() => setIsSupplierModalOpen(false), isSupplierModalOpen, 'suppliers-add-edit-modal');
@@ -138,6 +150,21 @@ export const Suppliers: React.FC = () => {
     });
     return map;
   }, [activeSuppliers, purchases]);
+
+  // ===== مراجعة الأرصدة: الرقم المخزّن مقابل رقم كشف الحساب =====
+  const [auditOpen, setAuditOpen] = useState(false);
+  const auditRows = useMemo(() => {
+    return activeSuppliers
+      .map(s => {
+        const stmt = Math.round(Number(supplierBalancesMap.get(s.code) ?? getSupplierBalance(s, purchases)) * 100) / 100;
+        const stored = Math.round((Number(s.balance) || 0) * 100) / 100;
+        return { s, stmt, stored, diff: Math.round((stmt - stored) * 100) / 100 };
+      })
+      .filter(r => r.diff !== 0);
+  }, [activeSuppliers, supplierBalancesMap, purchases]);
+  const applyAudit = async (code: string, value: number) => {
+    await updateSupplier(code, { balance: value });
+  };
 
   const handleOpenAddModal = () => {
     setIsEditing(false);
@@ -239,18 +266,6 @@ export const Suppliers: React.FC = () => {
       return;
     }
 
-    // Safety check: check if supplier has any purchases, non-zero balance, or history
-    const cleanCode = (supplier.code || '').trim().toLowerCase();
-    const hasPurchases = purchases.some(p => !p.isDeleted && (p.supplierCode || '').trim().toLowerCase() === cleanCode);
-    const hasBalance = Number(supplier.balance || 0) !== 0;
-    const hasHistory = Array.isArray(supplier.history) && supplier.history.length > 0;
-
-    if (hasPurchases || hasBalance || hasHistory) {
-      setDeleteWarningReason(`لا يمكن حذف المورد لوجود حركات مالية وفواتير مرتبطة به، يمكنك تعديل بياناته فقط.`);
-      setSupplierToDelete(supplier);
-      return;
-    }
-
     setDeleteWarningReason(null);
     setSupplierToDelete(supplier);
   };
@@ -275,6 +290,19 @@ export const Suppliers: React.FC = () => {
     } finally {
       setIsDeletingSupplier(false);
     }
+  };
+
+  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
+  const handleArchiveStatement = async () => {
+    if (!selectedSupplier) return;
+    const ok = await archiveSupplierStatement(selectedSupplier.code);
+    setShowArchiveConfirm(false);
+    if (ok) notify('تم الترحيل: كشف المورد بدأ من صفر. الفواتير باقية والمخزن والخزنة ما اتأثروش.');
+  };
+  const handleUndoArchive = async () => {
+    if (!selectedSupplier) return;
+    const ok = await undoArchiveSupplierStatement(selectedSupplier.code);
+    if (ok) notify('تم إلغاء الترحيل ورجع الكشف القديم.');
   };
 
   const handleClearLedger = async () => {
@@ -337,39 +365,11 @@ export const Suppliers: React.FC = () => {
   const totalItemizedCredit = statementResult.totalCredit;
   const totalItemizedDebit = statementResult.totalDebit;
   // دالة calculateSupplierBalance تعمل كـ useMemo وتعتمد على مصفوفة الحركات المفلترة للمورد الحالي فقط
+  // الرصيد الحالي الفعلي = نفس حساب الكشف الكامل (من غير فلتر تواريخ) عشان الرقم يطابق آخر الكشف دايماً
   const calculateSupplierBalance = useMemo((): number => {
     if (!selectedSupplier) return 0;
-
-    const isS005 = (selectedSupplier.code || '').trim().toUpperCase() === 'S005' || 
-                   (selectedSupplier.name && selectedSupplier.name.includes('أحمد تعيلب'));
-
-    // قراءة الرصيد الافتتاحي فقط من openingBalance بدون استخدام balance كبديل لمنع التكرار التلقائي
-    const rawOpening = !isS005 && typeof selectedSupplier.openingBalance === 'number' && !isNaN(selectedSupplier.openingBalance)
-      ? selectedSupplier.openingBalance
-      : 0;
-    const openingBal = Math.abs(rawOpening) > 100000000 ? 0 : (parseFloat(String(rawOpening)) || 0);
-
-    // تصفية الحركات: استبعاد سطر الرصيد الافتتاحي لأن openingBal هو القيمة الابتدائية للـ reduce
-    // واستبعاد أي حركات تالفة تتجاوز 100M
-    const filteredMovements = itemizedRows.filter(r => {
-      if (r.isOpeningBalance) return false;
-      const cred = Math.abs(parseFloat(String(r.credit || 0)) || 0);
-      const deb = Math.abs(parseFloat(String(r.debit || 0)) || 0);
-      if (cred > 100000000 || deb > 100000000) return false;
-      return true;
-    });
-
-    // استخدام reduce لحساب الرصيد التراكمي مع تحويل كافة قيم الدائن والمدين إلى float عبر parseFloat
-    const totalBalance = filteredMovements.reduce((acc: number, row) => {
-      const credit = parseFloat(String(row.credit || 0)) || 0;
-      const debit = parseFloat(String(row.debit || 0)) || 0;
-      // المعادلة المحاسبية المعتمدة: الرصيد = الرصيد الافتتاحي + السدادات (مدين/لنا) - التوريدات (دائن/علينا)
-      return acc + debit - credit;
-    }, openingBal);
-
-    // التأكد التام من إعادة قيمة عددية (number) وليس نصاً
-    return Math.round(Number(totalBalance) * 100) / 100;
-  }, [selectedSupplier, itemizedRows]);
+    return getSupplierBalance(selectedSupplier, purchases);
+  }, [selectedSupplier, purchases]);
 
   const statementFinalBalance = calculateSupplierBalance;
   const selectedSupplierBalance = calculateSupplierBalance;
@@ -483,7 +483,7 @@ export const Suppliers: React.FC = () => {
     if (!selectedSupplier) return;
 
     try {
-      const pId = row.purchaseId || (row.ref && row.ref.startsWith('R') ? row.ref : (row.ref && row.ref !== '-' && row.ref !== 'تسوية' ? row.ref : null));
+      const pId = row.linkedPayment ? null : row.purchaseId || (row.ref && row.ref.startsWith('R') ? row.ref : (row.ref && row.ref !== '-' && row.ref !== 'تسوية' ? row.ref : null));
       if (pId) {
         if (!await askConfirm(`هذا السطر تابع لفاتورة مشتريات #${pId}.\n\nهل تريد حذف فاتورة المشتريات بالكامل وخصم أصنافها من المخزن وعكس أثرها من الحساب والخزينة؟`)) {
           return;
@@ -626,7 +626,7 @@ export const Suppliers: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-2.5 h-[calc(100dvh-60px)] md:h-[calc(100vh-85px)] min-h-0">
+    <div className="flex flex-col gap-2.5 h-[calc(100dvh-60px)] md:h-[calc(100vh-40px)] min-h-0">
 
       {/* Sleek Compact Action Toolbar (Hidden on mobile when viewing supplier details) */}
       <div className={`bg-white px-3 py-2 rounded-xl shadow-xs border border-brand-100 flex-wrap justify-between items-center gap-2 ${
@@ -672,6 +672,16 @@ export const Suppliers: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {isFullAdmin(currentUser) && (
+            <button
+              onClick={() => setAuditOpen(true)}
+              className="flex items-center gap-1.5 bg-amber-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-amber-600 transition-colors shadow-xs"
+              title="مقارنة رقم كل مورد المخزّن برقم كشف حسابه"
+            >
+              <AlertTriangle size={15} /> مراجعة الأرصدة
+              {auditRows.length > 0 && <span className="bg-white text-amber-700 rounded-full px-1.5 text-[10px] font-black">{auditRows.length}</span>}
+            </button>
+          )}
           {canAddSupplier && (<button 
             onClick={handleOpenAddModal}
             className="flex items-center gap-1.5 bg-orange-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-orange-700 transition-colors shadow-xs"
@@ -1070,7 +1080,7 @@ export const Suppliers: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    {canDo(currentUser, 'ledger.clear') && (
+                    {canFeature(currentUser, 'clearStatement') && (
                       showClearLedgerConfirm ? (
                          <div className="flex items-center gap-1 bg-red-50 px-2 py-1 rounded-lg border border-red-200 animate-fade-in text-xs">
                            <AlertTriangle size={14} className="text-red-500" />
@@ -1096,6 +1106,35 @@ export const Suppliers: React.FC = () => {
                         >
                           <Trash2 size={13} /> تصفير
                         </button>
+                      )
+                    )}
+
+                    {canFeature(currentUser, 'archiveStatement') && (
+                      showArchiveConfirm ? (
+                        <div className="flex items-center gap-1 bg-amber-50 px-2 py-1 rounded-lg border border-amber-300 text-xs">
+                          <span className="font-bold text-amber-800">ترحيل وبدء كشف جديد من صفر؟ (مفيش مخزن ولا خزنة هتتأثر)</span>
+                          <button onClick={handleArchiveStatement} className="bg-amber-600 text-white px-2 py-0.5 rounded font-bold">نعم</button>
+                          <button onClick={() => setShowArchiveConfirm(false)} className="bg-white text-gray-600 px-2 py-0.5 rounded border font-bold">إلغاء</button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => setShowArchiveConfirm(true)}
+                            className="flex items-center gap-1 bg-amber-50 text-amber-800 px-2 py-1 rounded-md text-xs font-bold hover:bg-amber-100 border border-amber-300"
+                            title="تصفير الكشف وبدء كشف جديد من غير ما المخزن أو الخزنة يتأثروا، والفواتير تفضل في السجل"
+                          >
+                            ترحيل / كشف جديد
+                          </button>
+                          {(selectedSupplier?.archives?.length || 0) > 0 && (
+                            <button
+                              onClick={handleUndoArchive}
+                              className="flex items-center gap-1 bg-white text-gray-700 px-2 py-1 rounded-md text-xs font-bold hover:bg-gray-100 border border-gray-300"
+                              title="رجوع الكشف المرحّل الأخير"
+                            >
+                              إلغاء الترحيل
+                            </button>
+                          )}
+                        </>
                       )
                     )}
 
@@ -1141,8 +1180,13 @@ export const Suppliers: React.FC = () => {
                 </div>
               </div>
 
+              <div className="flex items-center gap-2 px-3 py-1 border-b border-gray-100 bg-white">
+                <button type="button" onClick={() => scrollStmt(false)} className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">⬆ أول الكشف</button>
+                <button type="button" onClick={() => scrollStmt(true)} className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">⬇ آخر حركة</button>
+              </div>
+
               {/* Statement Table Area - Scrollable with Pinned Header & Footer */}
-              <div className="flex-1 min-h-0 overflow-auto">
+              <div ref={stmtScrollRef} className="flex-1 min-h-0 overflow-auto">
                 {viewMode === 'ITEMS' ? (
                   /* ITEM-BY-ITEM DETAILED STATEMENT TABLE (EXACTLY AS IN PURCHASE INVOICE) */
                   <table className="w-full text-xs text-right border-collapse">
@@ -1184,13 +1228,13 @@ export const Suppliers: React.FC = () => {
                             <td className="p-2 text-center text-gray-500 font-mono border-l border-gray-100">{r.num}</td>
                             <td className="p-2 text-center text-gray-600 whitespace-nowrap font-mono border-l border-gray-100">{r.date}</td>
                             <td className="p-2 text-center font-mono border-l border-gray-100">
-                              {r.purchaseId ? (
+                              {(r.purchaseId || (r as any).linkedPurchaseId) ? (
                                 <button 
-                                  onClick={() => handleViewPurchaseDetails(`فاتورة #${r.purchaseId}`)}
+                                  onClick={() => handleViewPurchaseDetails(`فاتورة #${r.purchaseId || (r as any).linkedPurchaseId}`)}
                                   className="text-orange-700 hover:text-orange-900 bg-orange-50 hover:bg-orange-100 px-1.5 py-0.5 rounded text-[11px] font-bold inline-flex items-center gap-0.5 border border-orange-200"
                                   title="عرض تفاصيل الفاتورة"
                                 >
-                                  #{r.purchaseId}
+                                  #{r.purchaseId || (r as any).linkedPurchaseId}
                                   <Eye size={11} />
                                 </button>
                               ) : r.ref && r.ref !== '-' ? (
@@ -1266,7 +1310,7 @@ export const Suppliers: React.FC = () => {
                                   e.stopPropagation();
                                   e.preventDefault();
                                   
-                                  const invNo = r.invoiceNo || r.invoiceId || r.purchaseId || (r.ref && r.ref.startsWith('R') ? r.ref : (r.ref && r.ref !== '-' && r.ref !== 'تسوية' ? r.ref : null));
+                                  const invNo = (r as any).linkedPayment ? null : r.invoiceNo || r.invoiceId || r.purchaseId || (r.ref && r.ref.startsWith('R') ? r.ref : (r.ref && r.ref !== '-' && r.ref !== 'تسوية' ? r.ref : null));
                                   if (invNo) {
                                     if (!await askConfirm(`حذف هذا البند سيؤدي لحذف الفاتورة بالكامل رقم (${invNo}) وإعادة البضاعة للمخزن، هل أنت متأكد؟`)) {
                                       return;
@@ -1290,6 +1334,7 @@ export const Suppliers: React.FC = () => {
 
                                   try {
                                     await deleteSupplierLedgerMovement(selectedSupplier.code, {
+                                      ...((r as any).linkedPayment ? { id: (r as any).linkedHistoryId, paymentId: (r as any).linkedPaymentId } : {}),
                                       date: r.date,
                                       description: r.description || r.itemName,
                                       credit: r.credit,
@@ -1386,9 +1431,9 @@ export const Suppliers: React.FC = () => {
                                     </span>
                                   )}
                                 </div>
-                                {r.purchaseId && (
+                                {(r.purchaseId || (r as any).linkedPurchaseId) && (
                                   <button 
-                                    onClick={() => handleViewPurchaseDetails(`فاتورة #${r.purchaseId}`)}
+                                    onClick={() => handleViewPurchaseDetails(`فاتورة #${r.purchaseId || (r as any).linkedPurchaseId}`)}
                                     className="text-orange-600 hover:text-orange-800 bg-orange-50 hover:bg-orange-100 px-2 py-0.5 rounded text-xs font-bold inline-flex items-center gap-1"
                                     title="عرض تفاصيل الفاتورة"
                                   >
@@ -1428,7 +1473,7 @@ export const Suppliers: React.FC = () => {
                                   e.stopPropagation();
                                   e.preventDefault();
                                   
-                                  const invNo = r.invoiceNo || r.invoiceId || r.purchaseId || (r.ref && r.ref.startsWith('R') ? r.ref : (r.ref && r.ref !== '-' && r.ref !== 'تسوية' ? r.ref : null));
+                                  const invNo = (r as any).linkedPayment ? null : r.invoiceNo || r.invoiceId || r.purchaseId || (r.ref && r.ref.startsWith('R') ? r.ref : (r.ref && r.ref !== '-' && r.ref !== 'تسوية' ? r.ref : null));
                                   if (invNo) {
                                     if (!await askConfirm(`حذف هذا البند سيؤدي لحذف الفاتورة بالكامل رقم (${invNo}) وإعادة البضاعة للمخزن، هل أنت متأكد؟`)) {
                                       return;
@@ -1452,6 +1497,7 @@ export const Suppliers: React.FC = () => {
 
                                   try {
                                     await deleteSupplierLedgerMovement(selectedSupplier.code, {
+                                      ...((r as any).linkedPayment ? { id: (r as any).linkedHistoryId, paymentId: (r as any).linkedPaymentId } : {}),
                                       date: r.date,
                                       description: r.description || r.itemName,
                                       credit: r.credit,
@@ -1732,6 +1778,15 @@ export const Suppliers: React.FC = () => {
                   <span>إجمالي الفاتورة:</span>
                   <span className="text-base font-black font-mono text-orange-700">{viewPurchase.total.toLocaleString()} ج.م</span>
                 </div>
+                {(() => {
+                  const vp = withLinkedSupplierPaid(viewPurchase as any, selectedSupplier) as any;
+                  return Number(vp.paid || 0) > 0 ? (
+                    <div className="flex justify-between items-center text-xs font-bold text-emerald-700 border-t border-orange-200/60 pt-1.5">
+                      <span>دفعة مسددة:</span>
+                      <span className="font-mono">{Number(vp.paid).toLocaleString()} ج.م</span>
+                    </div>
+                  ) : null;
+                })()}
                 {viewPurchase.previousBalance !== undefined && (
                   <>
                     <div className="flex justify-between items-center text-[11px] text-gray-600 border-t border-orange-200/60 pt-1.5">
@@ -1740,7 +1795,7 @@ export const Suppliers: React.FC = () => {
                     </div>
                     <div className="flex justify-between items-center text-xs font-bold text-gray-900 border-t border-orange-200 pt-1.5">
                       <span>الرصيد بعد الفاتورة:</span>
-                      <span className="font-mono font-bold">{viewPurchase.currentBalance?.toLocaleString()} ج.م</span>
+                      <span className="font-mono font-bold">{((viewPurchase.currentBalance ?? 0) + getLinkedSupplierPaidTotal(viewPurchase, selectedSupplier)).toLocaleString()} ج.م</span>
                     </div>
                   </>
                 )}
@@ -1749,13 +1804,13 @@ export const Suppliers: React.FC = () => {
 
             <div className="bg-gray-50 p-3.5 border-t border-gray-200 flex flex-wrap justify-end gap-2">
               <button 
-                onClick={() => printPurchaseInvoice(viewPurchase)} 
+                onClick={() => printPurchaseInvoice(withLinkedSupplierPaid(viewPurchase as any, selectedSupplier) as any)} 
                 className="bg-orange-600 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold hover:bg-orange-700 flex items-center gap-1.5 shadow-sm"
               >
                 <Printer size={14} /> طباعة الفاتورة
               </button>
               <button 
-                onClick={() => sharePurchaseInvoicePdfViaWhatsApp(viewPurchase, companyLogo || undefined, selectedSupplier?.phone || undefined)} 
+                onClick={() => sharePurchaseInvoicePdfViaWhatsApp(withLinkedSupplierPaid(viewPurchase as any, selectedSupplier) as any, companyLogo || undefined, selectedSupplier?.phone || undefined)} 
                 className="bg-emerald-600 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold hover:bg-emerald-700 flex items-center gap-1.5 transition-colors shadow-2xs"
                 title="مشاركة الفاتورة عبر واتساب كملف PDF"
               >
@@ -1945,6 +2000,48 @@ export const Suppliers: React.FC = () => {
       />
 
       {/* Supplier Delete Confirmation / Safety Check Modal */}
+      {auditOpen && (
+        <div className="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center p-3" onClick={() => setAuditOpen(false)}>
+          <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl text-right" onClick={e => e.stopPropagation()}>
+            <div className="p-4 border-b flex items-center justify-between">
+              <div>
+                <h3 className="font-black text-gray-900">مراجعة أرصدة الموردين</h3>
+                <p className="text-xs text-gray-500">بتقارن الرقم المخزّن لكل مورد برقم كشف حسابه (اللي بيظهر في القائمة والكشف).</p>
+              </div>
+              <button onClick={() => setAuditOpen(false)} className="p-1.5 rounded-lg hover:bg-gray-100"><X size={18} /></button>
+            </div>
+            <div className="overflow-auto p-3">
+              {auditRows.length === 0 ? (
+                <div className="p-8 text-center text-emerald-700 font-bold text-sm">✔ كل أرصدة الموردين مطابقة لكشف الحساب</div>
+              ) : (
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50 text-gray-600">
+                    <tr><th className="p-2">المورد</th><th className="p-2">الرقم المخزّن</th><th className="p-2">رقم الكشف</th><th className="p-2">الفرق</th><th className="p-2"></th></tr>
+                  </thead>
+                  <tbody>
+                    {auditRows.map(r => (
+                      <tr key={r.s.code} className="border-t">
+                        <td className="p-2 font-bold">{r.s.name} <span className="font-mono text-gray-400">({r.s.code})</span></td>
+                        <td className="p-2 font-mono" dir="ltr">{r.stored.toLocaleString()}</td>
+                        <td className="p-2 font-mono font-bold" dir="ltr">{r.stmt.toLocaleString()}</td>
+                        <td className="p-2 font-mono text-red-600" dir="ltr">{r.diff.toLocaleString()}</td>
+                        <td className="p-2"><button onClick={() => applyAudit(r.s.code, r.stmt)} className="bg-amber-500 hover:bg-amber-600 text-white px-2 py-1 rounded-lg font-bold">اعتماد رقم الكشف</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            {auditRows.length > 0 && (
+              <div className="p-3 border-t flex items-center justify-between gap-2">
+                <span className="text-[11px] text-gray-500">"اعتماد" بيظبط الرقم المخزّن على رقم الكشف فقط، ما بيغيّر أي حركة ولا مشتريات.</span>
+                <button onClick={async () => { for (const r of auditRows) await applyAudit(r.s.code, r.stmt); }} className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs">اعتماد الكل</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {supplierToDelete && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-gray-100 text-right transform transition-all">
@@ -2016,16 +2113,16 @@ export const Suppliers: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-base font-black text-gray-900">تأكيد حذف المورد</h3>
-                    <p className="text-xs text-gray-500">لا يمكن التراجع عن هذا الإجراء</p>
+                    <p className="text-xs text-gray-500">نقل لسلة المهملات</p>
                   </div>
                 </div>
 
                 <div className="mb-4">
                   <p className="text-sm font-bold text-gray-800 leading-relaxed mb-2">
-                    هل أنت متأكد من حذف المورد ({supplierToDelete.name})؟ لا يمكن التراجع عن هذا الإجراء.
+                    هل أنت متأكد من حذف المورد ({supplierToDelete.name})؟
                   </p>
                   <p className="text-xs text-gray-500">
-                    تم التحقق من عدم وجود أي فواتير مشتريات أو رصيد مالي قائم أو حركات مسجلة بحساب المورد.
+                    هيتنقل لسلة المهملات بكل بياناته وتقدر ترجّعه منها. لو حذفته نهائياً من السلة بيتمسح تاريخه كله (فواتيره وكشفه) ويتحرر كوده لاستخدام جديد.
                   </p>
                 </div>
 

@@ -45,11 +45,11 @@ export function getInvoicePrintStyle(): string {
       margin: 0; 
       font-size: 26px; 
       font-weight: 900; 
-      line-height: 1.1; 
+      line-height: 1.3; 
       color: #000;
     }
     .company-info p { 
-      margin: 3px 0 0 0; 
+      margin: 10px 0 0 0; 
       font-size: 15px; 
       font-weight: 800; 
       color: #1f2937; 
@@ -269,10 +269,12 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
     ? 'فودافون كاش كيرلس'
     : 'خزنة (كاش)';
 
-  const paidAmount = invoice.paidAmount !== undefined ? invoice.paidAmount : (invoice.paid || 0);
-  const remainingAmount = invoice.remainingAmount !== undefined 
+  const linkedPaid = Number((invoice as any).linkedPaid || 0);
+  const basePaid = invoice.paidAmount !== undefined ? invoice.paidAmount : (invoice.paid || 0);
+  const paidAmount = basePaid + linkedPaid;
+  const remainingAmount = Math.max(0, (invoice.remainingAmount !== undefined 
     ? invoice.remainingAmount 
-    : (invoice.total - paidAmount);
+    : (invoice.total - basePaid)) - linkedPaid);
   const displayCustomerBalance = (invoice as any).liveCustomerBalance !== undefined 
     ? (invoice as any).liveCustomerBalance 
     : (invoice.currentBalance !== undefined ? invoice.currentBalance : 0);
@@ -285,6 +287,12 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
   let totalAfterInvoice = invoice.currentBalance !== undefined 
     ? invoice.currentBalance 
     : (oldDebt - remainingAmount);
+  // لو الأرقام اتحسبت من كشف الحساب نفسه نستخدمها (تطابق الكشف دايماً)
+  if ((invoice as any).statementPrev !== undefined && (invoice as any).statementAfter !== undefined) {
+    oldDebt = Number((invoice as any).statementPrev);
+    totalAfterInvoice = Number((invoice as any).statementAfter);
+    if (Object.is(oldDebt, -0) || Math.abs(oldDebt) < 0.0001) oldDebt = 0;
+  }
   if (Object.is(totalAfterInvoice, -0) || Math.abs(totalAfterInvoice) < 0.0001) totalAfterInvoice = 0;
 
   return `
@@ -348,6 +356,7 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
           
           <div class="totals-section">
             <div class="totals-box">
+              ${(invoice.discount || 0) > 0 ? `<div class="total-row"><span>إجمالي الأصناف:</span><span>${((invoice.total || 0) + (invoice.discount || 0)).toLocaleString()} ج.م</span></div><div class="total-row"><span>خصم${invoice.discountPct ? ` (${invoice.discountPct}%)` : ''}:</span><span>- ${Number(invoice.discount).toLocaleString()} ج.م</span></div>` : ''}
               <div class="total-row main">
                 <span>إجمالي الفاتورة:</span>
                 <strong>${invoice.total.toLocaleString()} ج.م</strong>
@@ -355,6 +364,10 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
               <div class="total-row" style="color: #1f2937;">
                 <span>المديونية السابقة:</span>
                 <span dir="ltr">${oldDebt.toLocaleString()} ج.م</span>
+              </div>
+              <div class="total-row" style="color: #1f2937; font-weight: 800;">
+                <span>الإجمالي قبل الدفعة:</span>
+                <span dir="ltr">${(() => { const v = Math.round((totalAfterInvoice - paidAmount) * 100) / 100; return (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(); })()} ج.م</span>
               </div>
               <div class="total-row" style="color: ${paidAmount > 0 ? '#047857' : '#4b5563'};">
                 <span>دفعة مسددة:</span>
@@ -364,6 +377,10 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
                 <span>الإجمالي:</span>
                 <span dir="ltr">${totalAfterInvoice.toLocaleString()} ج.م</span>
               </div>
+              ${(invoice as any).liveCustomerBalance !== undefined ? `<div class="total-row" style="background: #f1f5f9; color: #1f2937; font-size: 14px; border-top: 2px solid #000;">
+                <span>الرصيد الحالي:</span>
+                <span dir="ltr">${Number((invoice as any).liveCustomerBalance).toLocaleString()} ج.م</span>
+              </div>` : ''}
             </div>
           </div>
         </div>
@@ -596,7 +613,9 @@ export function getLedgerHtml(options: {
               <td><div class="cell-content">${r.num}</div></td>
               <td dir="ltr"><div class="cell-content" dir="ltr">${r.date}</div></td>
               <td><div class="cell-content">${r.ref ? (r.ref.includes('تسوية') ? 'تسوية' : r.ref) : '-'}</div></td>
-              <td style="font-weight: 900;"><div class="cell-content" style="font-weight: 900;">${cleanItemName}</div></td>
+              ${cleanItemName.length > 15
+                ? `<td style="font-weight: 900; white-space: normal; overflow: visible; word-break: break-word;"><div class="cell-content" style="font-weight: 900; white-space: normal; word-break: break-word; font-size: 12px; line-height: 1.3 !important; padding: 3px 3px 6px !important;">${cleanItemName}</div></td>`
+                : `<td style="font-weight: 900;"><div class="cell-content" style="font-weight: 900;">${cleanItemName}</div></td>`}
               <td><div class="cell-content">${typeof r.quantity === 'number' ? r.quantity.toLocaleString() : r.quantity}</div></td>
               <td><div class="cell-content">${typeof r.price === 'number' ? r.price.toLocaleString() : r.price}</div></td>
               <td style="font-weight: 900;"><div class="cell-content" style="font-weight: 900;">${r.lineTotal !== undefined && r.lineTotal !== '-' ? (typeof r.lineTotal === 'number' ? r.lineTotal.toLocaleString() : r.lineTotal) : '-'}</div></td>

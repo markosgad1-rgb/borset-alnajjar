@@ -70,9 +70,11 @@ export const ACTION_GROUPS: ActionGroup[] = [
   { title: 'كشوف الحساب والخزنة والتحويلات', items: [
     ac('ledger.deleteMovement', 'حذف حركة من كشف حساب (عميل / مورد)', open),
     ac('ledger.clear', 'تصفير كشف حساب كامل', p => !!p.canDeleteLedgers),
+    ac('transfer.review', 'مراجعة واعتماد التحويلات الجديدة (والتنبيه بها)', () => false),
     ac('transfer.delete', 'حذف تحويل', open),
     ac('treasury.manage', 'تحويل نقدية بين الإدارات / رصيد افتتاحي', p => !!p.canManageTreasury),
     ac('treasury.clear', 'تصفير الخزنة', p => !!p.canDeleteLedgers),
+    ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),
   ]},
   { title: 'سلة المهملات والنسخ الاحتياطي', items: [
     ac('trash.restore', 'استرجاع من سلة المهملات', p => !!(p.canDeleteInvoices || p.canDeleteCustomers || p.canDeleteSuppliers)),
@@ -104,7 +106,7 @@ export const canDo = (user: Partial<User> | null | undefined, key: string): bool
 };
 
 /** مزايا اختيارية: مفيش أحد غير الأدمن الأساسي بيشوفها إلا لو اتفعّلت له صراحةً */
-export const canFeature = (user: Partial<User> | null | undefined, f: 'clearStatement' | 'archiveStatement'): boolean => {
+export const canFeature = (user: Partial<User> | null | undefined, f: 'clearStatement' | 'archiveStatement' | 'invoiceDiscount' | 'voiceAssistant'): boolean => {
   if (!user) return false;
   if (user.username === 'admin') return true;
   return (user as any).features?.[f] === true;

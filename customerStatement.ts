@@ -93,6 +93,8 @@ export const getConsumedPaymentIndices = (history: Array<{ date: string; descrip
   return consumedIndices;
 };
 
+const amountPositive = (h: any) => Number(h?.amount) > 0;
+
 export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], startDate?: string, endDate?: string) => {
   if (!cust || !cust.history) return [];
 
@@ -113,7 +115,7 @@ export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], sta
 
         if (isInvoiceSale && invId && !invoice) continue; // Skip deleted invoice
         if (isInvoiceSale && invoice && invoice.items && invoice.items.length > 0) {
-          const invoiceTotal = invoice.items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
+          const invoiceTotal = invoice.items.reduce((sum, item) => sum + (item.quantity * item.price), 0) - Math.max(0, Number((invoice as any).discount || 0));
           const invoicePaid = Math.max(0, Number(invoice.paidAmount || 0));
           // Net debt increase from invoice = total - paid
           priorBalance -= (invoiceTotal - invoicePaid);
@@ -221,6 +223,33 @@ export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], sta
         });
       });
 
+      // 1.b سطر الخصم (لو الفاتورة عليها خصم): دائن بقيمة الخصم تحت أصناف الفاتورة مباشرة
+      const invDiscount = Math.max(0, Number((invoice as any).discount || 0));
+      if (invDiscount > 0) {
+        running += invDiscount;
+        const pct = Number((invoice as any).discountPct || 0);
+        rows.push({
+          id: `inv_disc_${invoice.id}`,
+          num: counter++,
+          date: invoice.date || h.date,
+          ref: invoice.id,
+          itemName: pct > 0 ? `خصم (${pct}%)` : 'خصم',
+          quantity: '-',
+          price: '-',
+          lineTotal: '-',
+          debit: 0,
+          credit: invDiscount,
+          runningBalance: running,
+          status: running < 0 ? 'مدين' : running > 0 ? 'دائن' : 'متزن',
+          isInvoiceItem: false,
+          invoiceId: invoice.id,
+          invoiceNo: invoice.id,
+          type: 'discount',
+          description: `خصم فاتورة بيع #${invoice.id}`,
+          amount: invDiscount
+        });
+      }
+
       // 2. Add the single dedicated payment row right below the last item of the invoice
       if (invoicePaid > 0) {
         // Payment credit reduces customer debt (+)
@@ -270,6 +299,11 @@ export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], sta
         refCol = 'تسوية';
       }
 
+      // تحصيل من صفحة التحصيل مربوط برقم فاتورة: يظهر برقم الفاتورة في الكشف (من غير ما يتحسب جزء من الفاتورة)
+      const linkedInvNo = (/^cust_pay_T_COL_/.test(String((h as any).id || '')) || /^T_COL_/.test(String((h as any).paymentId || ''))) && amountPositive(h)
+        ? String((h as any).invoiceId || (h as any).invoiceNo || '').trim().replace(/^#/, '') : '';
+      if (linkedInvNo) refCol = linkedInvNo;
+
       const isPay = h.description.includes('سداد') || h.description.includes('دفعة') || h.description.includes('تحصيل');
 
       rows.push({
@@ -287,8 +321,9 @@ export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], sta
         runningBalance: running,
         status: running < 0 ? 'مدين' : running > 0 ? 'دائن' : 'متزن',
         isInvoiceItem: false,
-        invoiceId: invId || undefined,
-        invoiceNo: invId || undefined,
+        invoiceId: linkedInvNo || invId || undefined,
+        invoiceNo: linkedInvNo ? undefined : (invId || undefined),
+        ...(linkedInvNo ? { linkedPayment: true, linkedPaymentId: (h as any).paymentId } : {}),
         type: isPay ? 'payment' : 'adjustment',
         description: h.description,
         amount: h.amount,
@@ -330,4 +365,36 @@ export const safeToAutoAlign = (cust: any, invoices: SalesInvoice[], stmt: numbe
   if (countOrphanSales(cust, invoices) > 0) return false;
   if (stored === 0 && stmt !== 0) return false;
   return true;
+};
+
+
+/**
+ * المديونية السابقة والإجمالي بعد الفاتورة، محسوبين من كشف الحساب نفسه (مش من رقم متخزّن وقت الإنشاء):
+ *   prev  = رصيد العميل في الكشف قبل أول سطر في الفاتورة
+ *   after = prev - إجمالي الفاتورة + (دفعتها + أي تحصيل مربوط بيها)
+ * عشان رقم الفاتورة يفضل مطابق للكشف حتى لو اتعدّلت أو اتحذفت حركات قبلها.
+ * بيرجّع null لو الفاتورة مش موجودة في الكشف.
+ */
+export const getInvoiceStatementBalances = (cust: any, invoices: SalesInvoice[], invoice: any): { prev: number; after: number } | null => {
+  try {
+    if (!cust || !invoice || !invoice.id) return null;
+    const rows = getItemizedRowsForRange(cust, invoices || []);
+    const id = String(invoice.id);
+    const mine = rows.filter((r: any) =>
+      String(r.invoiceId || '') === id &&
+      (r.isInvoiceItem || r.type === 'discount' || (r.type === 'payment' && String(r.id || '').startsWith('inv_pay_')) || r.linkedPayment === true)
+    );
+    if (!mine.length || !mine.some((r: any) => r.isInvoiceItem)) return null;
+    const first: any = mine[0];
+    const round = (n: number) => { const v = Math.round(n * 100) / 100; return Object.is(v, -0) ? 0 : v; };
+    const prev = round(Number(first.runningBalance) + Number(first.debit || 0) - Number(first.credit || 0));
+    const after = round(prev + mine.reduce((a: number, r: any) => a + Number(r.credit || 0) - Number(r.debit || 0), 0));
+    return { prev, after };
+  } catch { return null; }
+};
+
+/** حقول جاهزة تتضاف على نسخة الفاتورة قبل الطباعة/المشاركة */
+export const statementBalanceFields = (cust: any, invoices: SalesInvoice[], invoice: any): { statementPrev?: number; statementAfter?: number } => {
+  const b = getInvoiceStatementBalances(cust, invoices, invoice);
+  return b ? { statementPrev: b.prev, statementAfter: b.after } : {};
 };

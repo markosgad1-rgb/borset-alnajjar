@@ -3,6 +3,7 @@ import React, { createContext, useContext, useState, ReactNode, useEffect, useRe
 import { Product, Customer, CustomerHistory, Supplier, Employee, Purchase, SalesInvoice, TreasuryTransaction, InvoiceItem, User, PaymentMethod, SystemBackup, BranchId, LedgerTrashItem } from '../types';
 import { app, db, isFirebaseConfigured, firebaseConfig } from '../firebaseConfig';
 import * as XLSX from 'xlsx';
+import { getLinkedPaidTotal } from '../utils/linkedPayments';
 import { getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance } from '../utils/supplierStatement';
 import { 
   getFirestore, 
@@ -16,10 +17,11 @@ import {
   orderBy 
 } from 'firebase/firestore';
 import { setDoc, getDoc, updateDoc, deleteDoc } from '../utils/firestoreOffline';
+import { getDocFromServer as fsGetDocFromServer, documentId as fsDocumentId } from 'firebase/firestore';
 import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, opBranch, opChange, opItemLines, opItemDiff } from '../utils/auditLog';
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
 import { canDo, getPermLabel, canFeature } from '../utils/permissions';
-import { statementBalanceOf, safeToAutoAlign } from '../utils/customerStatement';
+import { statementBalanceOf, safeToAutoAlign, getInvoiceStatementBalances } from '../utils/customerStatement';
 import { getUserScope, inScope, customerInScope, UserScope } from '../utils/userScope';
 
 interface ERPContextType {
@@ -66,7 +68,7 @@ interface ERPContextType {
     date: string;
     notes?: string;
   }) => Promise<boolean>;
-  addPurchase: (purchase: Omit<Purchase, 'previousBalance' | 'currentBalance'>) => void;
+  addPurchase: (purchase: Omit<Purchase, 'previousBalance' | 'currentBalance'>) => Promise<string | void>;
   updatePurchase: (oldPurchase: Purchase, newPurchaseData: Purchase) => Promise<void>;
   finalizePurchasePrice: (purchaseId: string, updatedItems: InvoiceItem[], newTotal: number) => Promise<boolean>;
   deletePurchase: (id: string) => Promise<void>;
@@ -84,10 +86,13 @@ interface ERPContextType {
     paidAmount?: number;
     remainingAmount?: number;
     paymentMethod?: PaymentMethod;
-  }) => Promise<void>;
+    discount?: number;
+    discountPct?: number;
+  }) => Promise<string | void>;
   updateInvoice: (oldInvoice: SalesInvoice, newInvoiceData: SalesInvoice) => Promise<void>; 
   markInvoicesReviewed: (ids: string[]) => Promise<void>;
   markPurchasesReviewed: (ids: string[]) => Promise<void>;
+  markTransfersReviewed: (ids: string[]) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
   clearAllInvoices: () => Promise<boolean>; 
   addCollection: (data: {
@@ -112,6 +117,7 @@ interface ERPContextType {
     idOverride?: string;
     groupId?: string;
     descOverride?: string;
+    invoiceId?: string;
   }) => Promise<void>;
   addCustomerToSupplierTransfer: (data: { customerCode: string; supplierCode: string; amount: number; date: string; notes?: string; paymentMethod: PaymentMethod }) => Promise<{ success: boolean; message?: string }>;
   deleteTransfer: (id: string) => Promise<{ success: boolean; message?: string }>;
@@ -232,10 +238,14 @@ interface ERPContextType {
   clearLedger: (entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE', code: string) => Promise<boolean>;
   archiveCustomerStatement: (code: string) => Promise<boolean>;
   undoArchiveCustomerStatement: (code: string) => Promise<boolean>;
+  archiveSupplierStatement: (code: string) => Promise<boolean>;
+  undoArchiveSupplierStatement: (code: string) => Promise<boolean>;
   cleanCorruptedSupplierOpeningBalance: (code: string) => Promise<void>;
   clearTreasury: () => Promise<boolean>;
   findDuplicateTreasury: () => { key: string; keep: TreasuryTransaction; extras: TreasuryTransaction[] }[];
   removeTreasuryTransactions: (ids: string[]) => Promise<number>;
+  closeTreasuryDay: (data: { scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => Promise<{ closed: number; opened: number; groupId: string }>;
+  undoTreasuryClose: (groupId: string) => Promise<number>;
   exportBackupData: () => SystemBackup;
   restoreBackupData: (backup: SystemBackup) => Promise<{ success: boolean; message: string }>;
 
@@ -408,6 +418,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // الإصلاح الذاتي ما يشتغلش إلا بعد ما الموردين والمشتريات والخزنة يتأكدوا من السيرفر (يمنع تكرار حركات الخزنة)
   const syncedRef = useRef<{ s: boolean; p: boolean; t: boolean }>({ s: false, p: false, t: false });
   const healedRef = useRef<Set<string>>(new Set());
+  // عدد عمليات حفظ فواتير لسه شغالة في الخلفية (تحديث العميل/الخزنة/المخزن)
+  const pendingInvoiceWrites = useRef(0);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (pendingInvoiceWrites.current > 0) { e.preventDefault(); e.returnValue = ''; }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
   const [healReady, setHealReady] = useState(false);
   const markSynced = (k: 's' | 'p' | 't', snap: any) => {
     syncedRef.current[k] = true;
@@ -836,8 +855,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (!isOnline) { healedRef.current.delete(pId); return; }
             (async () => {
               try {
+                // حماية نهائية من السيرفر نفسه (مش من الكاش): بالرقم، وبالبيان، وبأي حركة رقمها بيبدأ بـ T_PUR_<الفاتورة>_
                 const chk = await getDocs(query(collection(db, 'treasury'), where('invoiceNumber', 'in', [pId, `#${pId}`])));
                 if (!chk.empty) return;
+                const chkDesc = await getDocs(query(collection(db, 'treasury'), where('description', '==', newTx.description)));
+                if (!chkDesc.empty) return;
+                const chkId = await getDocs(query(collection(db, 'treasury'), where(fsDocumentId(), '>=', `T_PUR_${pId}_`), where(fsDocumentId(), '<', `T_PUR_${pId}_\uf8ff`)));
+                if (!chkId.empty) return;
                 setTreasury(prev => prev.some(t => t.id === tId) ? prev : [newTx, ...prev]);
                 const who = p?.createdByName ? healUser(p) : ((await creatorFromAudit(String(p.id))) || healUser(p));
                 runAsSystem(() => setDoc(doc(db, 'treasury', tId), cleanDoc(newTx)).catch(() => {}), who);
@@ -1222,6 +1246,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addCustomer = async (customer: Customer) => {
     const cleanCode = (customer.code || '').trim();
     if (!cleanCode) return;
+    if (customers.some(c => c.isDeleted && (c.code || '').trim().toLowerCase() === cleanCode.toLowerCase())) {
+      alert(`الكود ${cleanCode} موجود في سلة المهملات لعميل محذوف. احذفه نهائياً من السلة الأول (أو استرجعه) علشان تقدر تستخدم الكود تاني.`);
+      return;
+    }
     {
       const sc = getUserScope(currentUser);
       if (sc.restricted) {
@@ -1304,6 +1332,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addSupplier = async (supplier: Supplier) => {
     const cleanCode = (supplier.code || '').trim();
     if (!cleanCode) return;
+    if (suppliers.some(s => s.isDeleted && (s.code || '').trim().toLowerCase() === cleanCode.toLowerCase())) {
+      alert(`الكود ${cleanCode} موجود في سلة المهملات لمورد محذوف. احذفه نهائياً من السلة الأول (أو استرجعه) علشان تقدر تستخدم الكود تاني.`);
+      return;
+    }
     const today = new Date().toISOString().split('T')[0];
     const opBal = typeof supplier.openingBalance === 'number'
       ? supplier.openingBalance
@@ -1404,21 +1436,6 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const supplier = suppliers.find(s => (s.code || '').trim().toLowerCase() === cleanCode.toLowerCase());
     if (!supplier) {
       return { success: false, message: 'المورد غير موجود بالبيانات.' };
-    }
-
-    // Safety checks: check if supplier has purchases, balance, or history
-    const hasPurchases = purchases.some(p => !p.isDeleted && (p.supplierCode || '').trim().toLowerCase() === cleanCode.toLowerCase());
-    const hasBalance = Number(supplier.balance || 0) !== 0;
-    const hasHistory = Array.isArray(supplier.history) && supplier.history.length > 0;
-
-    if (hasPurchases || hasBalance || hasHistory) {
-      const reason = hasPurchases 
-        ? 'لوجود فواتير مشتريات مسجلة باسم هذا المورد' 
-        : hasBalance 
-        ? `لوجود رصيد مالي قائم (${supplier.balance.toLocaleString()} ج.م)` 
-        : 'لوجود حركات مالية مسجلة بكشف حسابه';
-      const msg = `لا يمكن حذف المورد (${supplier.name}) ${reason}، يمكنك تعديل بياناته فقط.`;
-      return { success: false, message: msg };
     }
 
     // الحذف بينقل المورد لسلة المهملات (بكل بياناته) ويختفي من كل الصفحات، والاسترجاع بيرجّعه بكل حاجته
@@ -1676,6 +1693,24 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         await setDoc(doc(db, 'purchases', cleanId), cleanDoc(newPurchase));
         
+        // دفعة المورد والحركة المالية تتكتب مع الفاتورة على طول (قبل تحديث المخزن) عشان الرصيد ما يظهرش غلط على أي جهاز لحد ما الكتابة تخلص
+        if (cleanSupplierCode) {
+          const supplierRef = doc(db, 'suppliers', supplier?.code || cleanSupplierCode);
+          const supplierSnap = await getDoc(supplierRef);
+          if (supplierSnap.exists()) {
+            const s = supplierSnap.data() as Supplier;
+            const currentDocHistory = Array.isArray(s.history) ? s.history : [];
+            const docCleanHistory = currentDocHistory.filter(h => !h.description?.includes(`#${cleanId}`));
+            const docUpdatedHistory = [...docCleanHistory, ...newHistoryEntries];
+            const docAccurateBal = calculateSupplierBalance({ ...s, history: docUpdatedHistory }, updatedPurchasesList);
+            await updateDoc(supplierRef, cleanDoc({ balance: docAccurateBal, history: docUpdatedHistory }));
+          }
+        }
+
+        if (treasuryTransaction) {
+          await setDoc(doc(db, 'treasury', tId), cleanDoc(treasuryTransaction));
+        }
+
         for (const item of purchaseData.items) {
           const productRef = doc(db, 'products', item.itemCode);
           const productSnap = await getDoc(productRef);
@@ -1708,22 +1743,6 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
 
-        if (cleanSupplierCode) {
-          const supplierRef = doc(db, 'suppliers', supplier?.code || cleanSupplierCode);
-          const supplierSnap = await getDoc(supplierRef);
-          if (supplierSnap.exists()) {
-            const s = supplierSnap.data() as Supplier;
-            const currentDocHistory = Array.isArray(s.history) ? s.history : [];
-            const docCleanHistory = currentDocHistory.filter(h => !h.description?.includes(`#${cleanId}`));
-            const docUpdatedHistory = [...docCleanHistory, ...newHistoryEntries];
-            const docAccurateBal = calculateSupplierBalance({ ...s, history: docUpdatedHistory }, updatedPurchasesList);
-            await updateDoc(supplierRef, cleanDoc({ balance: docAccurateBal, history: docUpdatedHistory }));
-          }
-        }
-
-        if (treasuryTransaction) {
-          await setDoc(doc(db, 'treasury', tId), cleanDoc(treasuryTransaction));
-        }
       } catch (e) { handleFirebaseError(e); }
     }
   };
@@ -1827,6 +1846,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updatePurchase = async (oldPurchase: Purchase, newPurchaseData: Purchase) => {
+    if (oldPurchase.archivedAt || purchases.find(p => p.id === oldPurchase.id)?.archivedAt) {
+      alert('فاتورة المشتريات دي مُرحّلة مع كشف قديم للمورد، فمينفعش تتعدّل. لو محتاج تعدلها ألغِ ترحيل كشف المورد الأول.');
+      return;
+    }
     const cleanId = String(newPurchaseData.id || oldPurchase.id).trim().replace(/^#/, '');
     const cleanSupplierCode = (newPurchaseData.supplierCode || oldPurchase.supplierCode || '').trim();
     
@@ -2304,6 +2327,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try { setDoc(doc(db, 'ledgerTrash', full.id), cleanDoc(full)).catch(() => {}); } catch { /* ignore */ }
   };
 
+  const discountBypassRef = useRef(false);
   const restoreLedgerMovement = async (id: string): Promise<{ success: boolean; message?: string }> => {
     const item = ledgerTrash.find(x => x.id === id);
     if (!item) return { success: false, message: 'الحركة غير موجودة في السلة.' };
@@ -2316,13 +2340,17 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (!cu || cu.isDeleted) return { success: false, message: 'العميل الخاص بالفاتورة غير موجود أو محذوف. استرجع العميل أولاً.' };
         if (invoices.some(i => String(i.id).toLowerCase() === String(inv.id).toLowerCase())) return { success: false, message: 'يوجد فاتورة بنفس الرقم حالياً، لا يمكن استرجاعها.' };
         // نعيد تسجيل الفاتورة بنفس بياناتها: بترجّع حساب العميل والخزنة والمخزن زي ما كانت
-        await quietOps(async () => {
-          await addInvoice({
-            id: inv.id, branchId: inv.branchId, area: inv.area, date: inv.date, time: inv.time,
-            customerCode: inv.customerCode, customerName: inv.customerName, items: inv.items || [], total: inv.total,
-            paidAmount: inv.paidAmount, remainingAmount: inv.remainingAmount, paymentMethod: inv.paymentMethod
+        discountBypassRef.current = true;
+        try {
+          await quietOps(async () => {
+            await addInvoice({
+              id: inv.id, branchId: inv.branchId, area: inv.area, date: inv.date, time: inv.time,
+              customerCode: inv.customerCode, customerName: inv.customerName, items: inv.items || [], total: inv.total,
+              paidAmount: inv.paidAmount, remainingAmount: inv.remainingAmount, paymentMethod: inv.paymentMethod,
+              ...(inv.discount ? { discount: inv.discount, discountPct: inv.discountPct } : {})
+            });
           });
-        });
+        } finally { discountBypassRef.current = false; }
         const keep: any = { createdBy: inv.createdBy, createdByName: inv.createdByName, reviewStatus: inv.reviewStatus, reviewedBy: inv.reviewedBy, reviewedAt: inv.reviewedAt };
         Object.keys(keep).forEach(k => keep[k] === undefined && delete keep[k]);
         if (Object.keys(keep).length) {
@@ -2436,7 +2464,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     ], customer.code);
 
     // If an invoice payment is being removed, update the invoice's paidAmount to 0
-    if (targetInvId && movement.paymentId) {
+    const isCollectionPay = /^(cust_pay_T_COL_|T_COL_)/.test(String(movement.id || '')) || /^T_COL_/.test(String(movement.paymentId || ''));
+    if (targetInvId && movement.paymentId && !isCollectionPay) {
       const cleanInvId = targetInvId.replace(/^#/, '').trim();
       setInvoices(prev => prev.map(inv => {
         if (String(inv.id).replace(/^#/, '').trim() === cleanInvId) {
@@ -2503,7 +2532,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // Check if matched a Treasury transaction (e.g. collection/cash receipt)
     const amountVal = Math.abs(movement.amount);
     let matchedTreasuryId: string | null = null;
-    if (targetInvId) {
+    if (targetInvId && !(isCollectionPay && movement.paymentId && treasury.some(t => t.id === movement.paymentId))) {
       const invTreasury = treasury.find(t => t.invoiceNumber === targetInvId || t.id.includes(targetInvId) || (t.description && t.description.includes(targetInvId)));
       if (invTreasury) matchedTreasuryId = invTreasury.id;
     }
@@ -2734,7 +2763,21 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     paidAmount?: number;
     remainingAmount?: number;
     paymentMethod?: PaymentMethod;
+    discount?: number;
+    discountPct?: number;
   }) => {
+    {
+      const disc = Number(invoiceData.discount || 0);
+      if (disc !== 0) {
+        const sub = Math.round(invoiceData.items.reduce((a, it) => a + it.quantity * it.price, 0) * 100) / 100;
+        if (!discountBypassRef.current && !canFeature(currentUser, 'invoiceDiscount')) { alert('ليس لديك صلاحية الخصم على الفواتير.'); return; }
+        if (!(disc > 0) || disc > sub) { alert('قيمة الخصم غير صحيحة.'); return; }
+        invoiceData = { ...invoiceData, discount: Math.round(disc * 100) / 100, total: Math.round((sub - disc) * 100) / 100 };
+      } else {
+        const { discount: _d, discountPct: _p, ...rest } = invoiceData as any;
+        invoiceData = rest;
+      }
+    }
     {
       const sc = getUserScope(currentUser);
       if (sc.restricted) {
@@ -2746,7 +2789,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const { id, total } = invoiceData;
     logOp('create', `إنشاء فاتورة بيع ${id} - العميل ${invoiceData.customerName} - إجمالي ${opMoney(total)}`, [
       `العميل: ${invoiceData.customerName} (${invoiceData.customerCode})`,
-      `الإجمالي: ${opMoney(total)}`,
+      ...((invoiceData.discount || 0) > 0 ? [`إجمالي الأصناف: ${opMoney(total + (invoiceData.discount || 0))}`, `الخصم: ${opMoney(invoiceData.discount || 0)}${invoiceData.discountPct ? ` (${invoiceData.discountPct}%)` : ''}`] : []),
+      `الإجمالي${(invoiceData.discount || 0) > 0 ? ' بعد الخصم' : ''}: ${opMoney(total)}`,
       `المدفوع: ${opMoney(invoiceData.paidAmount || 0)}`,
       `المتبقي (يُضاف على حساب العميل): ${opMoney(invoiceData.remainingAmount ?? (total - (invoiceData.paidAmount || 0)))}`,
       ...(invoiceData.paymentMethod && (invoiceData.paidAmount || 0) > 0 ? [`حساب الدفع: ${opPm(invoiceData.paymentMethod)}`] : []),
@@ -2785,6 +2829,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         total: item.total
       })),
       total: invoiceData.total,
+      ...((invoiceData.discount || 0) > 0 ? { discount: invoiceData.discount, ...(invoiceData.discountPct ? { discountPct: invoiceData.discountPct } : {}) } : {}),
       paidAmount,
       remainingAmount,
       previousBalance: prevBalance,
@@ -2886,48 +2931,70 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
 
     if (isOnline) {
+      const perfT0 = Date.now();
       try {
+        // الفاتورة الأول زي ما كانت
         await setDoc(doc(db, 'invoices', id), cleanDoc(newInvoice));
-        
-        const customerRef = doc(db, 'customers', invoiceData.customerCode);
-        const customerSnap = await getDoc(customerRef);
-        
-        if (customerSnap.exists()) {
-          const c = customerSnap.data() as Customer;
-          const updatedHistory = [...(c.history || []), ...historyEntries];
-          await updateDoc(customerRef, cleanDoc({ balance: newCustomerBalance, history: updatedHistory }));
-        } else {
-          await setDoc(customerRef, cleanDoc({
-            code: invoiceData.customerCode, 
-            name: invoiceData.customerName, 
-            branchId,
-            area,
-            balance: newCustomerBalance, 
-            history: historyEntries
-          }));
-        }
+        console.log(`[perf] الفاتورة ${id} اتكتبت: ${Date.now() - perfT0}ms`);
 
-        // Write Treasury transaction if payment was made
-        if (treasuryTx) {
-          await setDoc(doc(db, 'treasury', treasuryTx.id), cleanDoc(treasuryTx));
-        }
-
+        // الباقي (العميل / الخزنة / الأصناف) كتابات مستقلة عن بعض → بتتنفذ مع بعض بدل ورا بعض،
+        // ومن غير ما شاشة الحفظ/الطباعة تستناها (الواجهة اتحدثت محلياً بالفعل). بنتابعها عشان نحذّر لو الصفحة اتقفلت قبل ما تخلص.
+        pendingInvoiceWrites.current += 1;
+        void (async () => {
+          try {
+        const customerTask = async () => {
+          const customerRef = doc(db, 'customers', invoiceData.customerCode);
+          const customerSnap = await getDoc(customerRef);
+          if (customerSnap.exists()) {
+            const c = customerSnap.data() as Customer;
+            const updatedHistory = [...(c.history || []), ...historyEntries];
+            await updateDoc(customerRef, cleanDoc({ balance: newCustomerBalance, history: updatedHistory }));
+          } else {
+            await setDoc(customerRef, cleanDoc({
+              code: invoiceData.customerCode,
+              name: invoiceData.customerName,
+              branchId,
+              area,
+              balance: newCustomerBalance,
+              history: historyEntries
+            }));
+          }
+        };
+        const treasuryTask = async () => {
+          if (treasuryTx) await setDoc(doc(db, 'treasury', treasuryTx.id), cleanDoc(treasuryTx));
+        };
+        // نفس الصنف لو اتكرر في الفاتورة بنجمّع كمياته في تحديث واحد (عشان تحديثين متزامنين مايمسحوش بعض)
+        const qtyByCode = new Map<string, number>();
         for (const item of invoiceData.items) {
-          const pRef = doc(db, 'products', item.itemCode);
+          qtyByCode.set(item.itemCode, (qtyByCode.get(item.itemCode) || 0) + Number(item.quantity || 0));
+        }
+        const productTask = async (code: string, qty: number) => {
+          const pRef = doc(db, 'products', code);
           const pSnap = await getDoc(pRef);
           if (pSnap.exists()) {
             const p = pSnap.data() as Product;
             const oldMarg = p.quantityMarg !== undefined ? Number(p.quantityMarg) : Number(p.quantity || 0);
             const oldNozha = p.quantityNozha !== undefined ? Number(p.quantityNozha) : 0;
-            const newMarg = branchId === 'MARG' ? oldMarg - item.quantity : oldMarg;
-            const newNozha = branchId === 'NOZHA' ? oldNozha - item.quantity : oldNozha;
-            await updateDoc(pRef, { 
-              quantityMarg: newMarg, 
-              quantityNozha: newNozha, 
-              quantity: newMarg + newNozha 
+            const newMarg = branchId === 'MARG' ? oldMarg - qty : oldMarg;
+            const newNozha = branchId === 'NOZHA' ? oldNozha - qty : oldNozha;
+            await updateDoc(pRef, {
+              quantityMarg: newMarg,
+              quantityNozha: newNozha,
+              quantity: newMarg + newNozha
             });
           }
-        }
+        };
+        const results = await Promise.allSettled([
+          customerTask(),
+          treasuryTask(),
+          ...Array.from(qtyByCode.entries()).map(([code, qty]) => productTask(code, qty))
+        ]);
+        const failed = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+        if (failed) throw failed.reason;
+        console.log(`[perf] حفظ فاتورة ${id} كامل: ${Date.now() - perfT0}ms (${qtyByCode.size} صنف)`);
+          } catch (e) { handleFirebaseError(e); }
+          finally { pendingInvoiceWrites.current = Math.max(0, pendingInvoiceWrites.current - 1); }
+        })();
       } catch (e) { handleFirebaseError(e); }
     }
   };
@@ -2960,6 +3027,19 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       alert('الفاتورة دي مُرحّلة مع كشف قديم للعميل، فمينفعش تتعدّل. لو محتاج تعدلها ألغِ ترحيل كشف العميل الأول.');
       return;
     }
+    {
+      const oldD = Number(oldInvoice.discount || 0);
+      const newD = Number(newInvoiceData.discount || 0);
+      if (Math.abs(oldD - newD) > 0.001 && !canFeature(currentUser, 'invoiceDiscount')) { alert('ليس لديك صلاحية تعديل الخصم على الفواتير.'); return; }
+      if (newD > 0) {
+        const sub = Math.round(newInvoiceData.items.reduce((a, it) => a + it.quantity * it.price, 0) * 100) / 100;
+        if (newD > sub) { alert('قيمة الخصم أكبر من إجمالي الأصناف.'); return; }
+        newInvoiceData = { ...newInvoiceData, discount: Math.round(newD * 100) / 100, total: Math.round((sub - newD) * 100) / 100 };
+      } else {
+        const { discount: _d, discountPct: _p, ...rest } = newInvoiceData as any;
+        newInvoiceData = rest;
+      }
+    }
     const oldPaid = Number(oldInvoice.paidAmount || 0);
     const newPaid = Number(newInvoiceData.paidAmount || 0);
     const oldRemaining = oldInvoice.total - oldPaid;
@@ -2968,6 +3048,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const debtDifference = oldRemaining - newRemaining; 
     logOp('update', `تعديل فاتورة بيع ${oldInvoice.id} - العميل ${oldInvoice.customerName}`, [
       `العميل: ${oldInvoice.customerName} (${oldInvoice.customerCode})`,
+      ...opChange('الخصم', Number(oldInvoice.discount || 0), Number(newInvoiceData.discount || 0), true),
       ...opChange('الإجمالي', oldInvoice.total, newInvoiceData.total, true),
       ...opChange('المدفوع', oldPaid, newPaid, true),
       ...opChange('المتبقي', oldRemaining, newRemaining, true),
@@ -3220,6 +3301,23 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         await updateDoc(doc(db, 'purchases', id), { reviewStatus: 'REVIEWED', reviewedBy, reviewedAt });
       } catch (e) { console.error('purchase review mark failed', id, e); }
+    }
+  };
+
+  // اعتماد تحويلات بعد مراجعتها (التحويل المزدوج عميل ← مورد بيتعتمد بالجزئين مع بعض)
+  const markTransfersReviewed = async (ids: string[]) => {
+    const reviewedBy = String(currentUser?.fullName || currentUser?.username || '');
+    const reviewedAt = new Date().toISOString();
+    const base = new Set(ids);
+    const groups = new Set(treasury.filter(t => base.has(t.id) && t.groupId).map(t => t.groupId));
+    const all = treasury.filter(t => base.has(t.id) || (t.groupId && groups.has(t.groupId))).map(t => t.id);
+    const set = new Set(all);
+    logOp('update', `اعتماد ومراجعة ${all.length} حركة تحويل`, treasury.filter(t => set.has(t.id)).slice(0, 15).map(t => `${t.date} - ${t.description} - ${opMoney(t.amount || t.debit || t.credit)}`), all.join(','));
+    setTreasury(prev => prev.map(t => set.has(t.id) ? { ...t, reviewStatus: 'REVIEWED' as const, reviewedBy, reviewedAt } : t));
+    for (const id of all) {
+      try {
+        await updateDoc(doc(db, 'treasury', id), { reviewStatus: 'REVIEWED', reviewedBy, reviewedAt });
+      } catch (e) { console.error('transfer review mark failed', id, e); }
     }
   };
 
@@ -3581,17 +3679,47 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     logOp('delete', `حذف نهائي من سلة المهملات: ${type === 'customer' ? 'عميل' : type === 'supplier' ? 'مورد' : type === 'invoice' ? 'فاتورة بيع' : 'فاتورة مشتريات'} ${cleanId}`, [`النوع: ${type === 'customer' ? 'عميل' : type === 'supplier' ? 'مورد' : type === 'invoice' ? 'فاتورة بيع' : 'فاتورة مشتريات'}`, `الكود / الرقم: ${cleanId}`, 'حذف نهائي لا يمكن التراجع عنه'], cleanId);
 
     try {
+      const codeL = cleanId.toLowerCase();
+      const sameCode = (v: any) => String(v || '').trim().toLowerCase() === codeL;
+      // مسح كل تاريخ العميل/المورد (فواتير/مشتريات + سجلات السلة) وفصل حركات الخزنة عن الكود، عشان الكود يتعاد استخدامه من الصفر
+      // (المخزن وأرصدة الخزنة ما بتتأثرش)
+      const purgeTrashFor = async (match: (x: LedgerTrashItem) => boolean) => {
+        const ids = ledgerTrash.filter(match).map(x => x.id);
+        if (ids.length === 0) return;
+        const set = new Set(ids);
+        setLedgerTrash(prev => prev.filter(x => !set.has(x.id)));
+        if (isOnline) for (const id of ids) { await deleteDoc(doc(db, 'ledgerTrash', id)).catch(() => {}); }
+      };
+      const detachTreasury = async (entity: 'CUSTOMER' | 'SUPPLIER') => {
+        const ids = treasury.filter(t => t.entityType === entity && sameCode(t.entityCode)).map(t => t.id);
+        if (ids.length === 0) return;
+        const set = new Set(ids);
+        setTreasury(prev => prev.map(t => set.has(t.id) ? { ...t, entityCode: '' } : t));
+        if (isOnline) for (const id of ids) { await updateDoc(doc(db, 'treasury', id), { entityCode: '' }).catch(() => {}); }
+      };
       if (type === 'customer') {
-        setCustomers(prev => prev.filter(c => (c.code || '').trim().toLowerCase() !== cleanId.toLowerCase()));
+        const invIds = invoices.filter(i => sameCode(i.customerCode)).map(i => String(i.id));
+        const iset = new Set(invIds);
+        if (invIds.length) setInvoices(prev => prev.filter(i => !iset.has(String(i.id))));
+        setCustomers(prev => prev.filter(c => !sameCode(c.code)));
         if (isOnline) {
+          for (const id of invIds) { await deleteDoc(doc(db, 'invoices', id)).catch(() => {}); }
           await deleteDoc(doc(db, 'customers', cleanId));
         }
+        await purgeTrashFor(x => sameCode(x.entityCode) || (!!x.invoice && sameCode(x.invoice.customerCode)));
+        await detachTreasury('CUSTOMER');
         return { success: true };
       } else if (type === 'supplier') {
-        setSuppliers(prev => prev.filter(s => (s.code || '').trim().toLowerCase() !== cleanId.toLowerCase()));
+        const purIds = purchases.filter(p => sameCode(p.supplierCode)).map(p => String(p.id));
+        const pset = new Set(purIds);
+        if (purIds.length) setPurchases(prev => prev.filter(p => !pset.has(String(p.id))));
+        setSuppliers(prev => prev.filter(s => !sameCode(s.code)));
         if (isOnline) {
+          for (const id of purIds) { await deleteDoc(doc(db, 'purchases', id)).catch(() => {}); }
           await deleteDoc(doc(db, 'suppliers', cleanId));
         }
+        await purgeTrashFor(x => sameCode(x.entityCode));
+        await detachTreasury('SUPPLIER');
         return { success: true };
       } else if (type === 'purchase') {
         setPurchases(prev => prev.filter(p => p.id !== cleanId));
@@ -3813,8 +3941,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const addTransfer = async (data: { branchId?: BranchId; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; entityCode: string; amount: number; type: 'IN' | 'OUT'; date: string; notes?: string; paymentMethod: PaymentMethod; idOverride?: string; groupId?: string; descOverride?: string }) => {
+  const addTransfer = async (data: { branchId?: BranchId; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; entityCode: string; amount: number; type: 'IN' | 'OUT'; date: string; notes?: string; paymentMethod: PaymentMethod; idOverride?: string; groupId?: string; descOverride?: string; invoiceId?: string }) => {
       const { entityType, entityCode, amount, type, date, notes, paymentMethod, groupId, descOverride } = data;
+      const linkedPurchaseId = entityType === 'SUPPLIER' && type === 'OUT' && data.invoiceId ? String(data.invoiceId).trim().replace(/^#/, '') : '';
       const tId = data.idOverride || `TR${Date.now()}`;
       if (!data.groupId) {
         const ent: any = entityType === 'CUSTOMER' ? customers.find(x => x.code === entityCode) : entityType === 'SUPPLIER' ? suppliers.find(x => x.code === entityCode) : employees.find(x => x.code === entityCode);
@@ -3825,6 +3954,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           `الاتجاه: ${type === 'IN' ? 'داخل للخزنة' : 'خارج من الخزنة'}`,
           `المبلغ: ${opMoney(amount)}`,
           `حساب الخزنة: ${opPm(paymentMethod)}`,
+          ...(linkedPurchaseId ? [`مرتبط بفاتورة المشتريات: ${linkedPurchaseId}`] : []),
           ...(entityType === 'CUSTOMER' && ent ? [`رصيد العميل: ${opMoney(ent.balance)} ← ${opMoney((ent.balance || 0) + (type === 'IN' ? amount : -amount))}`] : []),
           `التاريخ: ${date}`,
           ...(notes ? [`ملاحظات: ${notes}`] : [])
@@ -3892,6 +4022,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 date: entryDate, 
                 description: descOverride || supplierHistDesc, 
                 amount: change,
+                ...(linkedPurchaseId ? { linkedPurchaseId } : {}),
                 ...(groupId ? { groupId } : {})
               }];
               await updateSupplier(entityCode, { balance: newBalance, history: newHistory });
@@ -3948,7 +4079,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           entityCode,
           entityName,
           transferType: type,
-          ...(groupId ? { groupId } : {})
+          ...(linkedPurchaseId ? { invoiceNumber: linkedPurchaseId } : {}),
+          ...(groupId ? { groupId } : {}),
+          // التحويل الجديد بانتظار المراجعة إلا لو اللي سجّله عنده صلاحية المراجعة
+          reviewStatus: canDo(currentUser, 'transfer.review') ? 'REVIEWED' : 'PENDING_REVIEW'
       };
       if (descOverride) transaction.description = descOverride;
       
@@ -4314,6 +4448,66 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
+  // ترحيل كشف مورد: الكشف يبدأ من صفر، الفواتير تفضل، المخزن والخزنة ما بيتأثروش
+  const archiveSupplierStatement = async (code: string): Promise<boolean> => {
+    const cleanCode = (code || '').trim().toLowerCase();
+    const sup = suppliers.find(s => (s.code || '').trim().toLowerCase() === cleanCode);
+    if (!sup) return false;
+    const at = new Date().toISOString();
+    const stmt = calculateSupplierBalance(sup, purchases);
+    const pIds = purchases.filter(p => !p.isDeleted && !p.archivedAt && String(p.supplierCode || '').trim().toLowerCase() === cleanCode).map(p => String(p.id));
+    logOp('update', `ترحيل كشف حساب المورد ${sup.name} (بدء كشف جديد)`, [
+      `المورد: ${sup.name} (${sup.code})`,
+      `رقم الكشف وقت الترحيل: ${opMoney(stmt)}`,
+      `عدد الحركات المرحّلة: ${(sup.history || []).length}`,
+      `عدد فواتير المشتريات المرحّلة (باقية في السجل): ${pIds.length}`,
+      'المخزن والخزنة ما اتأثروش',
+      'بعد الترحيل: الكشف والرصيد = 0'
+    ], sup.code);
+    return quietOps(async () => {
+      const set = new Set(pIds);
+      setPurchases(prev => prev.map(p => set.has(String(p.id)) ? { ...p, archivedAt: at } : p));
+      for (const id of pIds) {
+        try { await updateDoc(doc(db, 'purchases', id), { archivedAt: at }); } catch (e) { console.error('archive purchase failed', id, e); }
+      }
+      await updateSupplier(sup.code, {
+        archives: [...(sup.archives || []), { at, balance: stmt, openingBalance: Number(sup.openingBalance) || 0, history: sup.history || [], purchaseIds: pIds }],
+        history: [],
+        balance: 0,
+        openingBalance: 0
+      });
+      return true;
+    });
+  };
+
+  const undoArchiveSupplierStatement = async (code: string): Promise<boolean> => {
+    const cleanCode = (code || '').trim().toLowerCase();
+    const sup = suppliers.find(s => (s.code || '').trim().toLowerCase() === cleanCode);
+    const list = sup?.archives || [];
+    if (!sup || list.length === 0) return false;
+    const last = list[list.length - 1];
+    logOp('update', `إلغاء ترحيل كشف المورد ${sup.name}`, [
+      `المورد: ${sup.name} (${sup.code})`,
+      `رجوع الكشف المرحّل بتاريخ: ${last.at.slice(0, 10)}`,
+      `عدد الحركات الراجعة: ${last.history.length}`,
+      `عدد الفواتير الراجعة للكشف: ${last.purchaseIds.length}`
+    ], sup.code);
+    return quietOps(async () => {
+      const set = new Set(last.purchaseIds);
+      setPurchases(prev => prev.map(p => set.has(String(p.id)) ? (({ archivedAt, ...rest }) => rest as any)(p) : p));
+      for (const id of last.purchaseIds) {
+        try { await updateDoc(doc(db, 'purchases', id), { archivedAt: null as any }); } catch (e) { console.error('unarchive purchase failed', id, e); }
+      }
+      await updateSupplier(sup.code, {
+        archives: list.slice(0, -1),
+        history: [...last.history, ...(sup.history || [])],
+        balance: (Number(sup.balance) || 0) + (Number(last.balance) || 0),
+        openingBalance: (Number(sup.openingBalance) || 0) + (Number(last.openingBalance) || 0)
+      });
+      return true;
+    });
+  };
+
   const undoArchiveCustomerStatement = async (code: string): Promise<boolean> => {
     const cleanCode = (code || '').trim().toLowerCase();
     const cust = customers.find(c => (c.code || '').trim().toLowerCase() === cleanCode);
@@ -4419,6 +4613,73 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return n;
   };
 
+  // إقفال اليوم: بيسجّل حركة "إقفال" لكل حساب رصيده مش صفر (بالعكس) فالرصيد يبقى صفر، من غير ما يمسح أي سجل.
+  // وبعدها (اختياري) حركة "رصيد افتتاحي" لبداية اليوم. الحركتين معلّمين source DAY_CLOSE / DAY_OPEN عشان مايدخلوش في إجمالي الوارد/الصادر.
+  const closeTreasuryDay = async (data: { scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const now = Date.now();
+    const groupId = `CLOSE_${now}`;
+    const day = data.date || new Date().toISOString().split('T')[0];
+    const timeStr = new Date().toTimeString().split(' ')[0];
+    const fullDate = day.includes(':') ? day : `${day} ${timeStr}`;
+    const branches: BranchId[] = data.scopeBranch === 'ALL' ? ['MARG', 'NOZHA'] : [data.scopeBranch];
+    const docs: TreasuryTransaction[] = [];
+    let seq = 0;
+    for (const b of branches) {
+      for (const pm of data.accounts) {
+        const bal = r2(treasury
+          .filter(t => (t.branchId || 'MARG') === b && (t.paymentMethod || 'CASH') === pm)
+          .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0));
+        if (bal === 0) continue;
+        seq++;
+        docs.push({
+          id: `CLS${now}_${b}_${pm}`, branchId: b, date: fullDate,
+          credit: bal < 0 ? -bal : 0, debit: bal > 0 ? bal : 0, balance: 0,
+          paymentMethod: pm, source: 'DAY_CLOSE', groupId, amount: Math.abs(bal),
+          description: `إقفال اليوم - تصفير رصيد ${opPm(pm)}${data.notes ? ` - ${data.notes}` : ''}`,
+          createdAt: new Date(now).toISOString(), timestamp: now + seq
+        } as TreasuryTransaction);
+      }
+    }
+    const closed = docs.length;
+    let opened = 0;
+    for (const pm of data.accounts) {
+      const amt = r2(Number(data.openings?.[pm]) || 0);
+      if (amt <= 0) continue;
+      seq++; opened++;
+      docs.push({
+        id: `OPN${now}_${data.openingBranch}_${pm}`, branchId: data.openingBranch, date: fullDate,
+        credit: amt, debit: 0, balance: 0, paymentMethod: pm, source: 'DAY_OPEN', groupId, amount: amt,
+        description: `رصيد افتتاحي - بداية يوم${data.notes ? ` - ${data.notes}` : ''}`,
+        createdAt: new Date(now).toISOString(), timestamp: now + 1000 + seq
+      } as TreasuryTransaction);
+    }
+    if (docs.length === 0) return { closed: 0, opened: 0, groupId };
+    logOp('create', `إقفال الخزنة وبدء يوم جديد (${closed} إقفال، ${opened} رصيد افتتاحي)`, docs.map(d =>
+      `${d.source === 'DAY_CLOSE' ? 'إقفال' : 'افتتاحي'} - ${opBranch(d.branchId || 'MARG')} - ${opPm(d.paymentMethod)} - ${opMoney(d.amount || 0)}`));
+    if (isOnline) {
+      for (const d of docs) {
+        try { await setDoc(doc(db, 'treasury', d.id), cleanDoc(d)); } catch (e) { handleFirebaseError(e); }
+      }
+    } else {
+      setTreasury(prev => [...prev, ...docs]);
+    }
+    return { closed, opened, groupId };
+  };
+
+  const undoTreasuryClose = async (groupId: string): Promise<number> => {
+    const rows = treasury.filter(t => t.groupId === groupId && (t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN'));
+    if (rows.length === 0) return 0;
+    logOp('delete', `التراجع عن إقفال الخزنة (${rows.length} حركة)`, rows.map(t => `${t.description} - ${opMoney(t.amount || 0)}`));
+    let n = 0;
+    for (const t of rows) {
+      try { if (isOnline) await deleteDoc(doc(db, 'treasury', t.id)); n++; } catch (e) { handleFirebaseError(e); }
+    }
+    const ids = new Set(rows.map(t => t.id));
+    setTreasury(prev => prev.filter(t => !ids.has(t.id)));
+    return n;
+  };
+
   const seedDatabase = async () => {
     // Disabled to protect real cloud database from being polluted with test/mock items
     console.warn("Seeding mock data is permanently disabled to protect real cloud Firestore data.");
@@ -4489,12 +4750,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       margin: 0; 
       font-size: 38px; 
       font-weight: 900; 
-      line-height: 1.1; 
+      line-height: 1.3; 
       color: #000; 
       letter-spacing: -0.5px;
     }
     .company-info p { 
-      margin: 3px 0 0 0; 
+      margin: 10px 0 0 0; 
       color: #1f2937; 
       font-size: 20px; 
       font-weight: 800; 
@@ -4665,10 +4926,11 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const liveCustomerBalance = (invoice as any).liveCustomerBalance !== undefined
       ? (invoice as any).liveCustomerBalance
       : (cust ? cust.balance : (invoice.currentBalance !== undefined ? invoice.currentBalance : 0));
-    const paidAmount = invoice.paidAmount !== undefined ? invoice.paidAmount : (invoice.paid || 0);
-    const remainingAmount = invoice.remainingAmount !== undefined
+    const linkedPaid = getLinkedPaidTotal(invoice, cust);
+    const paidAmount = (invoice.paidAmount !== undefined ? invoice.paidAmount : (invoice.paid || 0)) + linkedPaid;
+    const remainingAmount = Math.max(0, (invoice.remainingAmount !== undefined
       ? invoice.remainingAmount
-      : (invoice.total - paidAmount);
+      : (invoice.total - (paidAmount - linkedPaid))) - linkedPaid);
 
     // 1. حساب قديم / مديونية سابقة: الاعتماد على القيمة المسجلة وقت إصدار الفاتورة
     let oldDebt = invoice.previousBalance !== undefined ? invoice.previousBalance : 0;
@@ -4676,8 +4938,14 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // 2. إجمالي الحساب بعد الفاتورة = الحساب القديم + المتبقي من الفاتورة
     let totalAfterInvoice = invoice.currentBalance !== undefined
-      ? invoice.currentBalance
+      ? invoice.currentBalance + ((invoice as any).liveCustomerBalance !== undefined ? 0 : linkedPaid)
       : (oldDebt - remainingAmount);
+    // رصيد العميل الحالي (دلوقتي) في كشف الحساب: بيتعرض لوحده تحت إجمالي وقت الإصدار
+    const currentLiveBal: number | undefined = cust ? customerBalanceOf(cust) : (invoice as any).liveCustomerBalance;
+    // الأرقام من كشف الحساب نفسه (تطابق الكشف دايماً حتى لو حركات قبل الفاتورة اتعدّلت)
+    const stmtBal = getInvoiceStatementBalances(cust, invoices, invoice);
+    if (stmtBal) { oldDebt = stmtBal.prev; totalAfterInvoice = stmtBal.after; }
+    if (Object.is(oldDebt, -0) || Math.abs(oldDebt) < 0.0001) oldDebt = 0;
     if (Object.is(totalAfterInvoice, -0) || Math.abs(totalAfterInvoice) < 0.0001) totalAfterInvoice = 0;
 
     const printWindow = window.open('', '_blank', 'width=1000,height=800');
@@ -4741,6 +5009,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             <div class="totals-section">
               <div style="flex: 1;"></div>
               <div class="totals-box">
+                ${(invoice.discount || 0) > 0 ? `<div class="total-row"><span>إجمالي الأصناف:</span><span>${((invoice.total || 0) + (invoice.discount || 0)).toLocaleString()} ج.م</span></div><div class="total-row"><span>خصم${invoice.discountPct ? ` (${invoice.discountPct}%)` : ''}:</span><span>- ${Number(invoice.discount).toLocaleString()} ج.م</span></div>` : ''}
                 <div class="total-row main">
                   <span>إجمالي الفاتورة:</span>
                   <strong>${invoice.total.toLocaleString()} ج.م</strong>
@@ -4749,14 +5018,22 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   <span>المديونية السابقة:</span>
                   <span style="direction: ltr;">${oldDebt.toLocaleString()} ج.م</span>
                 </div>
-                <div class="total-row" style="color: ${(invoice.paidAmount !== undefined && invoice.paidAmount > 0) ? '#047857' : '#4b5563'}; font-size: 17.5px;">
+                <div class="total-row" style="color: #1f2937; font-weight: 800;">
+                  <span>الإجمالي قبل الدفعة:</span>
+                  <span style="direction: ltr;">${(() => { const v = Math.round((totalAfterInvoice - paidAmount) * 100) / 100; return (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(); })()} ج.م</span>
+                </div>
+                <div class="total-row" style="color: ${paidAmount > 0 ? '#047857' : '#4b5563'}; font-size: 17.5px;">
                   <span>دفعة مسددة:</span>
-                  <strong>${(invoice.paidAmount !== undefined ? invoice.paidAmount : (invoice.paid || 0)).toLocaleString()} ج.م</strong>
+                  <strong>${paidAmount.toLocaleString()} ج.م</strong>
                 </div>
                 <div class="total-row final">
                   <span>الإجمالي:</span>
                   <span style="direction: ltr;">${totalAfterInvoice.toLocaleString()} ج.م</span>
                 </div>
+              ${currentLiveBal !== undefined ? `<div class="total-row" style="background: #f1f5f9; color: #1f2937; font-size: 14px; border-top: 2px solid #000;">
+                <span>الرصيد الحالي:</span>
+                <span dir="ltr">${Number(currentLiveBal).toLocaleString()} ج.م</span>
+              </div>` : ''}
               </div>
             </div>
           </div>
@@ -4855,6 +5132,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               <div style="flex: 1;"></div>
               <div class="totals-box">
                 <div class="total-row final"><span>الإجمالي:</span><strong>${purchase.total.toLocaleString()}</strong></div>
+                ${((purchase as any).linkedPaid || 0) > 0 ? `<div class="total-row" style="color: #047857;"><span>دفعة مسددة:</span><strong>${Number(purchase.paid || 0).toLocaleString()}</strong></div>` : ''}
                 ${purchase.previousBalance !== undefined ? `
                   <div class="total-row" style="color: #333;"><span>رصيد سابق:</span><span>${purchase.previousBalance.toLocaleString()}</span></div>
                   <div class="total-row main"><span>الرصيد الحالي:</span><span>${purchase.currentBalance?.toLocaleString()}</span></div>
@@ -4944,8 +5222,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; direction: rtl; margin: 0; padding: 10px; color: #000; font-size: 13px; line-height: 1.25; }
           .header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; border-bottom: 2.5px solid #000; padding-bottom: 8px; margin-bottom: 8px; }
           .company-info { text-align: right; }
-          .company-info h1 { margin: 0; font-size: 26px; font-weight: 900; line-height: 1.1; }
-          .company-info p { margin: 2px 0 0 0; font-size: 15px; font-weight: 800; color: #1f2937; }
+          .company-info h1 { margin: 0; font-size: 26px; font-weight: 900; line-height: 1.3; }
+          .company-info p { margin: 8px 0 0 0; font-size: 15px; font-weight: 800; color: #1f2937; }
           .logo-box { display: flex; justify-content: center; align-items: center; text-align: center; }
           .logo-box img { max-height: 70px; max-width: 200px; object-fit: contain; }
           .statement-title { text-align: left; }
@@ -5122,8 +5400,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; direction: rtl; margin: 0; padding: 10px; color: #000; font-size: 12px; line-height: 1.25; }
           .header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; border-bottom: 2.5px solid #000; padding-bottom: 8px; margin-bottom: 8px; }
           .company-info { text-align: right; }
-          .company-info h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.1; }
-          .company-info p { margin: 2px 0 0 0; font-size: 14px; font-weight: 800; color: #1f2937; }
+          .company-info h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.3; }
+          .company-info p { margin: 8px 0 0 0; font-size: 14px; font-weight: 800; color: #1f2937; }
           .logo-box { display: flex; justify-content: center; align-items: center; text-align: center; }
           .logo-box img { max-height: 65px; max-width: 180px; object-fit: contain; }
           .statement-title { text-align: left; }
@@ -5463,6 +5741,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gTransferCash = gate('treasury.manage', transferCashBetweenBranches, false);
   const gAddOpeningBalance = gate('treasury.manage', addOpeningBalance);
   const gClearTreasury = gate('treasury.clear', clearTreasury, false);
+  const gCloseTreasuryDay = gate('treasury.close', closeTreasuryDay, { closed: 0, opened: 0, groupId: '' });
+  const gUndoTreasuryClose = gate('treasury.close', undoTreasuryClose, 0);
   const gRemoveTreasuryTx = gate('treasury.clear', removeTreasuryTransactions, false);
   const gUpdatePurchase = gate('purchase.edit', updatePurchase);
   const gFinalizePrice = gate('purchase.edit', finalizePurchasePrice, false);
@@ -5471,6 +5751,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gDeleteInvoice = gate('invoice.delete', deleteInvoice);
   const gMarkReviewed = gate('invoice.review', markInvoicesReviewed);
   const gMarkPurchasesReviewed = gate('purchase.review', markPurchasesReviewed);
+  const gMarkTransfersReviewed = gate('transfer.review', markTransfersReviewed);
   const gClearAllInvoices = gate('invoice.clearAll', clearAllInvoices, false);
   const gDeleteTransfer = gate('transfer.delete', deleteTransfer, noPerm('transfer.delete'));
   const gAddCustomer = gate('customer.add', addCustomer);
@@ -5487,8 +5768,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gClearLedger = gate('ledger.clear', clearLedger, false);
   const gArchiveStmt = async (code: string) => canFeature(currentUser, 'archiveStatement') ? archiveCustomerStatement(code) : false;
   const gUndoArchiveStmt = async (code: string) => canFeature(currentUser, 'archiveStatement') ? undoArchiveCustomerStatement(code) : false;
+  const gArchiveSup = async (code: string) => canFeature(currentUser, 'archiveStatement') ? archiveSupplierStatement(code) : false;
+  const gUndoArchiveSup = async (code: string) => canFeature(currentUser, 'archiveStatement') ? undoArchiveSupplierStatement(code) : false;
   const gClearLedgerX = async (t: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE', code: string) =>
-    t === 'CUSTOMER' ? (canFeature(currentUser, 'clearStatement') ? clearLedger(t, code) : false) : gClearLedger(t, code);
+    (t === 'CUSTOMER' || t === 'SUPPLIER') ? (canFeature(currentUser, 'clearStatement') ? clearLedger(t, code) : false) : gClearLedger(t, code);
   const gRestoreEntity = gate('trash.restore', restoreEntity, noPerm('trash.restore'));
   const gRestoreLedger = gate('trash.restore', restoreLedgerMovement, noPerm('trash.restore'));
   const gPurgeLedger = gate('trash.purge', purgeLedgerMovement, noPerm('trash.purge'));
@@ -5545,13 +5828,56 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try { return await fn(a, ...rest); }
     catch (e) { if (key) dupRef.current.delete(key); throw e; }
   };
+  // ضمان إن رقم الفاتورة مايتكررش أبداً (حتى لو الجهاز أوفلاين أو الداتا عنده قديمة):
+  //  - لو السيرفر أكد إن الرقم فاضي  → نستخدمه.
+  //  - لو الرقم مستخدم (على السيرفر أو عندنا) → ناخد الرقم اللي بعده.
+  //  - لو مقدرناش نتأكد من السيرفر (أوفلاين) → نضيف كود الجهاز للرقم (مثال N240-KQ) فيبقى مستحيل يتصادم مع جهاز تاني.
+  const getDeviceTagCtx = () => {
+    try {
+      let t = localStorage.getItem('erp_device_tag');
+      if (!t) {
+        const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        t = L[Math.floor(Math.random() * L.length)] + L[Math.floor(Math.random() * L.length)];
+        localStorage.setItem('erp_device_tag', t);
+      }
+      return t;
+    } catch { return 'XX'; }
+  };
+  const resolveUniqueDocId = async (col: 'invoices' | 'purchases', wanted: string, localHas: (id: string) => boolean): Promise<string> => {
+    const raw = String(wanted || '').trim().replace(/^#/, '');
+    const m = raw.match(/^([A-Za-z]*)(\d+)(-[A-Za-z]{2})?$/);
+    if (!m) return raw;
+    const prefix = m[1]; const width = m[2].length; let num = parseInt(m[2], 10); let tagged = !!m[3];
+    const tag = getDeviceTagCtx();
+    const build = () => `${prefix}${String(num).padStart(width, '0')}${tagged ? '-' + (m[3] ? m[3].slice(1) : tag) : ''}`;
+    let id = build();
+    for (let i = 0; i < 60; i++) {
+      let serverHas: boolean | null = null;
+      if (isOnline) {
+        try { serverHas = (await fsGetDocFromServer(doc(db, col, id))).exists(); } catch { serverHas = null; }
+      }
+      const localTaken = localHas(id);
+      if (serverHas === false && !localTaken) return id;
+      if (serverHas === null) {
+        if (!tagged) { tagged = true; id = `${prefix}${String(num).padStart(width, '0')}-${tag}`; continue; }
+        if (!localTaken) return id;
+      }
+      num += 1; id = build();
+    }
+    return id;
+  };
   const sInvoice = dg(a => `inv|${a.id}`, 120000, async (a: any, ...r: any[]) => {
-    if (a?.id && invoices.some(i => String(i.id) === String(a.id))) { console.warn('فاتورة بنفس الرقم موجودة، اتمنع التكرار:', a.id); return; }
-    return (addInvoice as any)(a, ...r);
+    const finalId = discountBypassRef.current ? a.id : await resolveUniqueDocId('invoices', a.id, (x) => invoices.some(i => String(i.id) === x));
+    await (addInvoice as any)({ ...a, id: finalId }, ...r);
+    return finalId;
   });
-  const sPurchase = dg(a => `pur|${a.id}`, 120000, addPurchase);
+  const sPurchase = dg(a => `pur|${a.id}`, 120000, async (a: any, ...r: any[]) => {
+    const finalId = await resolveUniqueDocId('purchases', a.id, (x) => purchases.some(p => String(p.id) === x));
+    await (addPurchase as any)({ ...a, id: finalId }, ...r);
+    return finalId;
+  });
   const sCollection = dg(a => `col|${a.customerCode}|${a.amount}|${a.date}|${a.paymentMethod}|${a.invoiceId || ''}|${a.notes || ''}`, 8000, addCollection);
-  const sTransfer = dg(a => `tr|${a.entityType}|${a.entityCode}|${a.type}|${a.amount}|${a.date}|${a.paymentMethod}|${a.notes || ''}|${a.groupId || ''}`, 8000, addTransfer);
+  const sTransfer = dg(a => `tr|${a.entityType}|${a.entityCode}|${a.type}|${a.amount}|${a.date}|${a.paymentMethod}|${a.notes || ''}|${a.groupId || ''}|${a.invoiceId || ''}`, 8000, addTransfer);
   const sC2S = dg(a => `c2s|${a.customerCode}|${a.supplierCode}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, addCustomerToSupplierTransfer, { success: true });
   const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}`, 8000, addExpense);
   const sOpening = dg(a => `open|${a.branchId || ''}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, gAddOpeningBalance);
@@ -5588,10 +5914,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice,
-      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
+      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
-      seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, updateSystemLogo,
+      seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,
       currentTreasuryBalance: userScope.restricted ? sumTr(scopedTreasury) : currentTreasuryBalance,
       currentTreasuryBalanceMarg: userScope.restricted && userScope.branch !== 'MARG' ? 0 : currentTreasuryBalanceMarg,

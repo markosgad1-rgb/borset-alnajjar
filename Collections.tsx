@@ -6,7 +6,7 @@ import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas 
 import { useDialog } from '../utils/useDialog';
 
 export const Collections: React.FC = () => {
-  const { customers, addCollection, treasury, customerBalanceOf, userScope } = useERP();
+  const { customers, invoices, addCollection, treasury, customerBalanceOf, userScope } = useERP();
   const { notify, dialog } = useDialog();
   
   const [selectedBranch, setSelectedBranch] = useState<BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'MARG');
@@ -23,9 +23,25 @@ export const Collections: React.FC = () => {
   });
 
   const [customerSearchText, setCustomerSearchText] = useState('');
+  const [colSearch, setColSearch] = useState('');
+  const [colFrom, setColFrom] = useState('');
+  const [colTo, setColTo] = useState('');
+  const [colPm, setColPm] = useState('');
+
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const customerDropdownRef = useRef<HTMLDivElement>(null);
   const [customerBalance, setCustomerBalance] = useState<number | null>(null);
+
+  // آخر 3 فواتير للعميل المختار (للربط الاختياري بالتحصيل)
+  const customerRecentInvoices = useMemo(() => {
+    const code = (formData.customerCode || '').trim().toLowerCase();
+    if (!code) return [];
+    return (invoices || [])
+      .filter(i => !i.isDeleted && !i.archivedAt && (i.customerCode || '').trim().toLowerCase() === code)
+      .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`))
+      .slice(0, 3);
+  }, [invoices, formData.customerCode]);
+  const selectedInvoiceId = customerRecentInvoices.some(i => i.id === formData.invoiceId) ? formData.invoiceId : '';
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -202,6 +218,23 @@ export const Collections: React.FC = () => {
       });
   }, [treasury]);
 
+
+  const colActive = !!(colSearch.trim() || colFrom || colTo || colPm);
+  const colFiltered = useMemo(() => {
+    if (!colActive) return recentCollections;
+    const q = colSearch.trim().toLowerCase().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/,/g, '');
+    const pmLabel: any = { CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس' };
+    return recentCollections.filter((t: any) => {
+      const d = String(t.date || '').slice(0, 10);
+      if (colFrom && d < colFrom) return false;
+      if (colTo && d > colTo) return false;
+      if (colPm && t.paymentMethod !== colPm) return false;
+      if (!q) return true;
+      const hay = [t.description, t.date, t.amount, t.credit, t.debit, t.paymentMethod, pmLabel[t.paymentMethod], t.entityName, t.customerName, t.supplierName, t.invoiceNumber].filter(v => v !== undefined && v !== null).join(' ').toLowerCase().replace(/,/g, '');
+      return q.split(/\s+/).every(w => hay.includes(w));
+    });
+  }, [recentCollections, colActive, colSearch, colFrom, colTo, colPm]);
+
   const handleSubmitLock = useRef(false);
   const handleSubmit = async (e: React.FormEvent) => {
     if (handleSubmitLock.current) { e?.preventDefault?.(); return; }
@@ -225,7 +258,7 @@ export const Collections: React.FC = () => {
       await addCollection({
         customerCode: formData.customerCode,
         customerName: formData.customerName,
-        invoiceId: formData.invoiceId?.trim() || undefined,
+        invoiceId: selectedInvoiceId || undefined,
         amount: amount,
         date: formData.date,
         paymentMethod: formData.paymentMethod,
@@ -557,14 +590,20 @@ export const Collections: React.FC = () => {
 
               <div className="space-y-2">
                 <label className="block text-sm font-bold text-gray-700">رقم الفاتورة (مرجع)</label>
-                <input 
-                  type="text"
-                  className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none"
-                  placeholder="اختياري (مثال: N005)"
-                  value={formData.invoiceId}
+                <select
+                  className="w-full p-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                  value={selectedInvoiceId}
+                  disabled={!formData.customerCode}
                   onChange={e => setFormData({...formData, invoiceId: e.target.value})}
-                />
-                <p className="text-xs text-gray-500">اتركه فارغاً إذا كانت دفعة عامة</p>
+                >
+                  <option value="">{formData.customerCode ? 'بدون فاتورة (دفعة عامة)' : 'اختار العميل الأول'}</option>
+                  {customerRecentInvoices.map(i => (
+                    <option key={i.id} value={i.id}>
+                      #{i.id} — {i.date} — {Number(i.total || 0).toLocaleString()} ج.م
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-gray-500">لو اخترت فاتورة، الدفعة بتظهر فيها لما تطبعها. لو سيبتها فاضية بتنزل تحصيل عادي في الكشف.</p>
               </div>
 
               <div className="space-y-2">
@@ -655,10 +694,33 @@ export const Collections: React.FC = () => {
             محدثة تلقائياً والأحدث دائماً في الأعلى
           </span>
         </div>
+
+        <div className="p-3 bg-white border-b border-gray-100 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input type="text" value={colSearch} onChange={e => setColSearch(e.target.value)}
+              placeholder="ابحث بالاسم / البيان / المبلغ / التاريخ / الخزنة..."
+              className="w-full pr-9 pl-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-brand-400 outline-none" />
+          </div>
+          <input type="date" value={colFrom} onChange={e => setColFrom(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="من تاريخ" />
+          <input type="date" value={colTo} onChange={e => setColTo(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="إلى تاريخ" />
+          <select value={colPm} onChange={e => setColPm(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs bg-white">
+            <option value="">كل الخزن</option>
+            <option value="CASH">خزنة كاش</option>
+            <option value="BANK_AHLY">البنك الأهلي</option>
+            <option value="BANK_MISR">بنك مصر</option>
+            <option value="VF_CASH_AYMAN">فودافون أيمن</option>
+            <option value="VF_CASH_KYRILLOS">فودافون كيرلس</option>
+          </select>
+          {(colSearch || colFrom || colTo || colPm) && (
+            <button type="button" onClick={() => { setColSearch(''); setColFrom(''); setColTo(''); setColPm(''); }} className="px-3 py-2 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700">مسح الفلتر</button>
+          )}
+        </div>
         
-        {recentCollections.length === 0 ? (
+        {colActive && <div className="px-4 py-2 text-xs text-brand-800 bg-brand-50/60 border-b border-brand-100 font-bold">نتائج البحث: {colFiltered.length} من {recentCollections.length} • إجمالي المبالغ: {colFiltered.reduce((s: number, t: any) => s + (t.credit > 0 ? t.credit : (t.amount || 0)), 0).toLocaleString()} ج.م</div>}
+        {(colActive ? colFiltered : recentCollections).length === 0 ? (
           <div className="p-8 text-center text-gray-400">
-            <p>لا توجد عمليات تحصيل مسجلة بعد</p>
+            <p>{colActive ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد عمليات تحصيل مسجلة بعد'}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -673,7 +735,7 @@ export const Collections: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {recentCollections.slice(0, 30).map((t, idx) => (
+                {(colActive ? colFiltered : recentCollections.slice(0, 30)).map((t, idx) => (
                   <tr key={t.id} className="hover:bg-brand-50/40 transition-colors">
                     <td className="p-3 text-center text-gray-400 font-mono text-xs">{idx + 1}</td>
                     <td className="p-3 text-gray-600 whitespace-nowrap">

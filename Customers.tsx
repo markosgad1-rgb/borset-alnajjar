@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
 import { 
   UserPlus, FileText, Edit, X, Check, Download, Phone, Trash2, 
@@ -11,10 +11,11 @@ import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas 
 import { ConsolidatedLedgerModal } from '../components/ConsolidatedLedgerModal';
 import { shareCustomerStatementPdfViaWhatsApp, shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { useDialog } from '../utils/useDialog';
+import { getLinkedPaidTotal } from '../utils/linkedPayments';
 import { useBackHandler } from '../utils/backNavigation';
 import { canDo, isFullAdmin, canFeature } from '../utils/permissions';
 import { logOp, opMoney, opChange } from '../utils/auditLog';
-import { formatCustomerMovementDesc, getConsumedPaymentIndices as getConsumedPaymentIndicesUtil, getItemizedRowsForRange as getItemizedRowsUtil } from '../utils/customerStatement';
+import { formatCustomerMovementDesc, getConsumedPaymentIndices as getConsumedPaymentIndicesUtil, getItemizedRowsForRange as getItemizedRowsUtil, getInvoiceStatementBalances, statementBalanceFields } from '../utils/customerStatement';
 
 export const Customers: React.FC = () => {
   const { 
@@ -90,6 +91,17 @@ export const Customers: React.FC = () => {
 
   // View Mode for Ledger: 'ITEMS' (default, itemized statement) or 'INVOICES' (summary)
   const [viewMode, setViewMode] = useState<'ITEMS' | 'INVOICES'>('ITEMS');
+  // الكشف يفتح على آخر الحركات؛ بيتكرر بس عند تغيير الحساب / شكل العرض / فلتر التاريخ (مش عند حذف حركة أو تعديلها)
+  const stmtScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollStmt = (toEnd: boolean) => {
+    const el = stmtScrollRef.current;
+    if (el) el.scrollTo({ top: toEnd ? el.scrollHeight : 0 });
+  };
+  useEffect(() => {
+    const t1 = setTimeout(() => scrollStmt(true), 60);
+    const t2 = setTimeout(() => scrollStmt(true), 350);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [selectedCustomerCode, viewMode, filterStartDate, filterEndDate]);
 
   // Manual Transaction / Adjustment Modal State
   const [isManualTxModalOpen, setIsManualTxModalOpen] = useState(false);
@@ -442,7 +454,7 @@ export const Customers: React.FC = () => {
     if (!selectedCustomer) return;
 
     try {
-      const invId = row.invoiceId || (row.ref && row.ref !== '-' && row.ref !== 'افتتاحي' && row.ref !== 'تسوية' ? row.ref : null);
+      const invId = row.linkedPayment ? null : (row.invoiceId || (row.ref && row.ref !== '-' && row.ref !== 'افتتاحي' && row.ref !== 'تسوية' ? row.ref : null));
       if (row.isInvoiceItem || invId) {
         const targetInvId = row.invoiceId || invId;
         const confirmMsg = `هذا البند تابع لفاتورة بيع رقم #${targetInvId}.\n\nهل تريد حذف هذه الفاتورة بالكامل نهائياً من كشف الحساب والمخزن والخزينة؟`;
@@ -780,7 +792,7 @@ export const Customers: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col gap-2.5 h-[calc(100dvh-60px)] md:h-[calc(100vh-85px)] min-h-0">
+    <div className="flex flex-col gap-2.5 h-[calc(100dvh-60px)] md:h-[calc(100vh-40px)] min-h-0">
       
       {/* Sleek Compact Action Toolbar (Hidden on mobile when viewing customer details) */}
       <div className={`bg-white px-3 py-2 rounded-xl shadow-xs border border-brand-100 flex-wrap justify-between items-center gap-2 ${
@@ -1400,8 +1412,13 @@ export const Customers: React.FC = () => {
                 </div>
               </div>
 
+              <div className="flex items-center gap-2 px-3 py-1 border-b border-gray-100 bg-white">
+                <button type="button" onClick={() => scrollStmt(false)} className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">⬆ أول الكشف</button>
+                <button type="button" onClick={() => scrollStmt(true)} className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">⬇ آخر حركة</button>
+              </div>
+
               {/* Statement Table Area - Scrollable with Pinned Header & Footer */}
-              <div className="flex-1 min-h-0 overflow-auto">
+              <div ref={stmtScrollRef} className="flex-1 min-h-0 overflow-auto">
                 {viewMode === 'ITEMS' ? (
                   /* ITEM-BY-ITEM DETAILED STATEMENT TABLE (EXACTLY AS IN SALES INVOICE) */
                   <table className="w-full text-xs text-right border-collapse">
@@ -1506,7 +1523,7 @@ export const Customers: React.FC = () => {
                                   e.stopPropagation();
                                   e.preventDefault();
                                   
-                                  const invNo = r.invoiceNo || r.invoiceId || (r.ref && r.ref !== '-' && r.ref !== 'افتتاحي' && r.ref !== 'تسوية' ? r.ref : null);
+                                  const invNo = (r as any).linkedPayment ? null : (r.invoiceNo || r.invoiceId || (r.ref && r.ref !== '-' && r.ref !== 'افتتاحي' && r.ref !== 'تسوية' ? r.ref : null));
                                   if (invNo) {
                                     if (!await askConfirm(`حذف هذا البند سيؤدي لحذف الفاتورة بالكامل رقم (${invNo}) وإعادة البضاعة للمخزن، هل أنت متأكد؟`)) {
                                       return;
@@ -1530,6 +1547,7 @@ export const Customers: React.FC = () => {
 
                                   try {
                                     await deleteCustomerLedgerMovement(selectedCustomer.code, {
+                                      ...((r as any).linkedPayment ? { id: r.id, paymentId: (r as any).linkedPaymentId } : {}),
                                       date: r.date,
                                       description: r.description || r.itemName,
                                       amount: r.amount !== undefined ? r.amount : ((r.debit && r.debit > 0) ? -r.debit : (r.credit || 0))
@@ -2013,10 +2031,11 @@ export const Customers: React.FC = () => {
                    <span className="text-base text-amber-400 font-mono">{viewInvoice.total.toLocaleString()} ج.م</span>
                 </div>
                 {(() => {
-                  const paid = viewInvoice.paidAmount || 0;
-                  const remaining = viewInvoice.remainingAmount !== undefined 
+                  const linkedPaid = getLinkedPaidTotal(viewInvoice, customers.find(c => c.code === viewInvoice.customerCode));
+                  const paid = (viewInvoice.paidAmount || 0) + linkedPaid;
+                  const remaining = Math.max(0, (viewInvoice.remainingAmount !== undefined 
                     ? viewInvoice.remainingAmount 
-                    : (viewInvoice.total - paid);
+                    : (viewInvoice.total - (viewInvoice.paidAmount || 0))) - linkedPaid);
 
                   // حساب قديم / مديونية سابقة: الاعتماد على القيمة المسجلة وقت إصدار الفاتورة
                   let oldDebt = viewInvoice.previousBalance !== undefined 
@@ -2026,8 +2045,11 @@ export const Customers: React.FC = () => {
 
                   // إجمالي الحساب بعد الفاتورة = الحساب القديم + المتبقي من الفاتورة
                   let totalAfterInvoice = viewInvoice.currentBalance !== undefined
-                    ? viewInvoice.currentBalance
+                    ? viewInvoice.currentBalance + linkedPaid
                     : (oldDebt - remaining);
+                  // الأرقام من كشف الحساب نفسه عشان تطابقه دايماً
+                  const stmtBal = getInvoiceStatementBalances(customers.find(c => c.code === viewInvoice.customerCode), invoices, viewInvoice);
+                  if (stmtBal) { oldDebt = stmtBal.prev; totalAfterInvoice = stmtBal.after; }
                   if (Object.is(totalAfterInvoice, -0) || Math.abs(totalAfterInvoice) < 0.0001) totalAfterInvoice = 0;
 
                   // مديونية العميل الحالية الآن (تشمل جميع الحركات والتحصيلات اللاحقة)
@@ -2045,6 +2067,12 @@ export const Customers: React.FC = () => {
                       <div className="flex justify-between items-center text-xs text-gray-300 bg-gray-800 px-2.5 py-1.5 rounded">
                         <span>المديونية السابقة:</span>
                         <span className="font-bold font-mono" dir="ltr">{oldDebt.toLocaleString()} ج.م</span>
+                      </div>
+
+                      {/* الإجمالي قبل الدفعة = المديونية السابقة + الفاتورة */}
+                      <div className="flex justify-between items-center text-xs text-gray-100 bg-gray-800 px-2.5 py-1.5 rounded">
+                         <span>الإجمالي قبل الدفعة:</span>
+                         <span className="font-bold font-mono" dir="ltr">{(() => { const v = Math.round((totalAfterInvoice - paid) * 100) / 100; return (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(); })()} ج.م</span>
                       </div>
 
                       {/* السطر الثالث: دفعة مسددة */}
@@ -2084,7 +2112,9 @@ export const Customers: React.FC = () => {
                       await shareSalesInvoicePdfViaWhatsApp({
                         ...viewInvoice,
                         currentBalance: curBal,
-                        liveCustomerBalance: curBal
+                        liveCustomerBalance: curBal,
+                        linkedPaid: getLinkedPaidTotal(viewInvoice, customers.find(c => c.code === viewInvoice.customerCode)),
+                        ...statementBalanceFields(customers.find(c => c.code === viewInvoice.customerCode), invoices, viewInvoice)
                       } as any, companyLogo, selectedCustomer.phone);
                     } finally {
                       setIsSharingPdf(false);
@@ -2108,7 +2138,9 @@ export const Customers: React.FC = () => {
                       await shareSalesInvoiceImageViaWhatsApp({
                         ...viewInvoice,
                         currentBalance: curBal,
-                        liveCustomerBalance: curBal
+                        liveCustomerBalance: curBal,
+                        linkedPaid: getLinkedPaidTotal(viewInvoice, customers.find(c => c.code === viewInvoice.customerCode)),
+                        ...statementBalanceFields(customers.find(c => c.code === viewInvoice.customerCode), invoices, viewInvoice)
                       } as any, companyLogo, selectedCustomer.phone);
                     } finally {
                       setIsSharingImage(false);
