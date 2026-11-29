@@ -206,6 +206,9 @@ export const Treasury: React.FC = () => {
             const parsed = Date.parse(item.createdAt);
             if (!isNaN(parsed)) return parsed;
           }
+          // وقت الإنشاء من الـ id (T_INV_N395_1764412345678) للحركات اللي مالهاش timestamp، قبل ما نرجع لتاريخ اليوم (الساعة 12 بالليل)
+          const idm = String(item.id || '').match(/(\d{13})(?!\d)/);
+          if (idm && Number(idm[1]) > 1.4e12 && Number(idm[1]) < 4e12) return Number(idm[1]);
           if (item.date) {
             const parsed = Date.parse(item.date);
             if (!isNaN(parsed)) return parsed;

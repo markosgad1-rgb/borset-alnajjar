@@ -211,8 +211,9 @@ export const Collections: React.FC = () => {
         t.description.startsWith('تحصيل')
       )
       .sort((a, b) => {
-        const timeA = a.timestamp || (a.createdAt ? new Date(a.createdAt).getTime() : (a.date ? new Date(a.date).getTime() : 0));
-        const timeB = b.timestamp || (b.createdAt ? new Date(b.createdAt).getTime() : (b.date ? new Date(b.date).getTime() : 0));
+        const idTs = (t: any) => { const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = m ? Number(m[1]) : 0; return n > 1.4e12 && n < 4e12 ? n : 0; };
+        const timeA = a.timestamp || (a.createdAt ? new Date(a.createdAt).getTime() : (idTs(a) || (a.date ? new Date(a.date).getTime() : 0)));
+        const timeB = b.timestamp || (b.createdAt ? new Date(b.createdAt).getTime() : (idTs(b) || (b.date ? new Date(b.date).getTime() : 0)));
         if (timeB !== timeA) return timeB - timeA;
         return (b.date || '').localeCompare(a.date || '');
       });
