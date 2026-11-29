@@ -616,6 +616,7 @@ export const Treasury: React.FC = () => {
           </div>
           <div className="flex flex-wrap gap-3 text-xs font-bold">
             <span className="text-gray-500">المعروض: {sortedTransactions.length} حركة</span>
+            <span className="text-gray-300 text-[10px]">ترتيب v95</span>
             <span className="text-green-700">إجمالي الوارد: {shownTotals.inc.toLocaleString()} ج.م</span>
             <span className="text-red-600">إجمالي الصادر: {shownTotals.out.toLocaleString()} ج.م</span>
           </div>
@@ -746,7 +747,7 @@ export const Treasury: React.FC = () => {
                   const bId = t.branchId || 'MARG';
                   return (
                     <tr key={t.id} className="hover:bg-gray-50 transition-colors">
-                      <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{t.date}</td>
+                      <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{t.date}{(() => { if (/\d{2}:\d{2}/.test(String(t.date || ''))) return null; const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = typeof t.timestamp === 'number' ? t.timestamp : (m ? Number(m[1]) : 0); return n > 1.4e12 && n < 4e12 ? <div className="text-[10px] text-gray-400">{new Date(n).toLocaleTimeString('en-GB')}</div> : null; })()}</td>
                       <td className="p-3.5">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
                           bId === 'NOZHA'
