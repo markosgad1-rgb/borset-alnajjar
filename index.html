@@ -45,6 +45,61 @@
       }
     </script>
     <style>
+      /* تمييز الصف اللي الماوس واقف عليه في كل الجداول (عرض فقط - مفيش أي تأثير على الحسابات) */
+      @media screen {
+        table tbody tr:hover > td,
+        table tbody tr:focus-within > td,
+        table tbody tr.row-picked > td {
+          background-color: #FFE29A !important;
+          color: #1c1917;
+          transition: background-color .08s ease;
+        }
+        table tbody tr:hover > td:first-child,
+        table tbody tr:focus-within > td:first-child,
+        table tbody tr.row-picked > td:first-child { box-shadow: inset -5px 0 0 #E8590C; }
+        table tbody tr:hover > td,
+        table tbody tr.row-picked > td { border-top: 1px solid #F2B84B; border-bottom: 1px solid #F2B84B; }
+        table tbody tr.row-picked > td { background-color: #FFD27A !important; }
+        table.no-row-hl tbody tr:hover > td { background-color: inherit !important; box-shadow: none !important; border-color: inherit !important; }
+      }
+      /* تصغير ارتفاع صفوف جداول الفواتير في الموبايل: الخانات بتتجاور بدل ما تتراص (عرض فقط) */
+      @media screen and (max-width: 767px) {
+        table.m-compact { display: block; width: 100%; }
+        table.m-compact thead { display: none; }
+        table.m-compact tbody { display: block; }
+        table.m-compact tbody tr {
+          display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+          padding: 8px 10px; border-bottom: 1px solid #e5e7eb;
+        }
+        table.m-compact tbody tr > td {
+          display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+          padding: 0 !important; width: auto; text-align: right; border: 0 !important; min-width: 0;
+        }
+        table.m-compact td[data-label]::before { content: attr(data-label) ":"; font-size: 10px; color: #9ca3af; font-weight: 400; font-family: inherit; }
+        table.m-compact td span.block { display: inline-block; margin: 0 !important; }
+        /* فواتير البيع: رقم + وقت + إدارة + حالة في سطر، العميل في سطر، الأرقام في سطر، الأزرار في سطر */
+        table.m-sales tbody tr > td:nth-child(1) { order: 1; font-size: 13px; }
+        table.m-sales tbody tr > td:nth-child(2) { order: 2; }
+        table.m-sales tbody tr > td:nth-child(4) { order: 3; }
+        table.m-sales tbody tr > td:nth-child(9) { order: 4; margin-inline-start: auto; }
+        table.m-sales tbody tr > td:nth-child(3) { order: 5; flex: 1 1 100%; }
+        table.m-sales tbody tr > td:nth-child(5) { order: 6; }
+        table.m-sales tbody tr > td:nth-child(6) { order: 7; }
+        table.m-sales tbody tr > td:nth-child(7) { order: 8; }
+        table.m-sales tbody tr > td:nth-child(8) { order: 9; }
+        table.m-sales tbody tr > td:nth-child(10) { order: 10; flex: 1 1 100%; justify-content: flex-start; gap: 6px; }
+        table.m-sales td:nth-child(7) > div, table.m-sales td:nth-child(7) > div > span { display: inline; }
+        table.m-sales td:nth-child(3) > div > div { margin: 0; }
+        /* فواتير الشراء */
+        table.m-purch tbody tr > td:nth-child(1) { order: 1; font-size: 13px; }
+        table.m-purch tbody tr > td:nth-child(2) { order: 2; }
+        table.m-purch tbody tr > td:nth-child(4) { order: 3; }
+        table.m-purch tbody tr > td:nth-child(7) { order: 4; margin-inline-start: auto; }
+        table.m-purch tbody tr > td:nth-child(3) { order: 5; font-weight: 700; flex: 1 1 100%; }
+        table.m-purch tbody tr > td:nth-child(5) { order: 6; }
+        table.m-purch tbody tr > td:nth-child(6) { order: 7; margin-inline-start: auto; }
+        table.m-purch tbody tr > td:nth-child(8) { order: 8; flex: 1 1 100%; justify-content: flex-start; gap: 6px; }
+      }
       @media print {
         @page {
           size: A4 portrait;
@@ -121,6 +176,19 @@
           window.addEventListener('load', registerSW);
         }
       }
+    </script>
+    <script>
+      (function(){
+        document.addEventListener('click', function(e){
+          try{
+            var tr = e.target && e.target.closest ? e.target.closest('table tbody tr') : null;
+            if(!tr) return;
+            var prev = tr.closest('tbody').querySelector('tr.row-picked');
+            if(prev && prev!==tr) prev.classList.remove('row-picked');
+            tr.classList.toggle('row-picked');
+          }catch(_){}
+        }, true);
+      })();
     </script>
   </body>
 </html>

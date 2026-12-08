@@ -1027,7 +1027,7 @@ export const Purchases: React.FC = () => {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
+          <table className="w-full text-right text-sm m-compact m-purch">
             <thead className="bg-brand-50 text-brand-700">
               <tr>
                 <th className="p-4">رقم الفاتورة</th>

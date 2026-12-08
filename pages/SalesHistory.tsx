@@ -579,7 +579,7 @@ export const SalesHistory: React.FC = () => {
            </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs sm:text-sm">
+          <table className="w-full text-right text-xs sm:text-sm m-compact m-sales">
             <thead className="bg-gray-50 text-gray-700 font-bold border-b">
               <tr>
                 <th className="p-3 w-20"># الرقم</th>
@@ -654,9 +654,9 @@ export const SalesHistory: React.FC = () => {
                         <Building size={11} /> {bId === 'NOZHA' ? 'النزهة' : 'المرج'}
                       </span>
                     </td>
-                    <td className="p-3 text-center text-gray-600 font-mono">{inv.items.length}</td>
-                    <td className="p-3 text-center font-bold text-gray-900 font-mono">{inv.total.toLocaleString()}</td>
-                    <td className="p-3 text-center font-bold text-emerald-600 font-mono">
+                    <td data-label="الأصناف" className="p-3 text-center text-gray-600 font-mono">{inv.items.length}</td>
+                    <td data-label="الإجمالي" className="p-3 text-center font-bold text-gray-900 font-mono">{inv.total.toLocaleString()}</td>
+                    <td data-label="المدفوع" className="p-3 text-center font-bold text-emerald-600 font-mono">
                       {paid > 0 ? (
                         <div className="flex flex-col">
                           <span>{paid.toLocaleString()}</span>
@@ -666,7 +666,7 @@ export const SalesHistory: React.FC = () => {
                         <span className="text-gray-400 font-normal">0</span>
                       )}
                     </td>
-                    <td className="p-3 text-center font-bold text-amber-700 font-mono">
+                    <td data-label="المتبقي" className="p-3 text-center font-bold text-amber-700 font-mono">
                       {remaining > 0 ? remaining.toLocaleString() : <span className="text-gray-400 font-normal">0</span>}
                     </td>
                     <td className="p-3 text-center">
