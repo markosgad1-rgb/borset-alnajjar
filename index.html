@@ -69,6 +69,9 @@
         .overflow-x-auto > table td .flex-wrap,
         .overflow-x-auto > table td.flex-wrap,
         .overflow-x-auto > table th .flex-wrap { flex-wrap: nowrap !important; }
+        .overflow-x-auto > table td [class*="max-w-"],
+        .overflow-x-auto > table th [class*="max-w-"] { max-width: none !important; }
+        .overflow-x-auto > table td .flex-wrap { width: max-content; }
         .overflow-x-auto > table th,
         .overflow-x-auto > table td { padding-top: 8px !important; padding-bottom: 8px !important; }
       }
