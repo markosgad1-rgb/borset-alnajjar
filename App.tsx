@@ -19,6 +19,7 @@ import { SalesHistory } from './pages/SalesHistory';
 import { Reports } from './pages/Reports';
 import { Trash } from './pages/Trash';
 import { ActivityLog } from './pages/ActivityLog';
+import { Assistant } from './pages/Assistant';
 import { SystemAdmin } from './pages/SystemAdmin';
 import { PageView, User, UserPermissions } from './types';
 import { setupBackNavigation, clearAllBackHandlers } from './utils/backNavigation';
@@ -109,6 +110,7 @@ const AppContent: React.FC = () => {
       case 'trash': return <Trash />;
       case 'users': return <UserManagement />;
       case 'activity': return <ActivityLog />;
+      case 'assistant': return <Assistant />;
       case 'system': return <SystemAdmin />;
       default: return <Dashboard />;
     }

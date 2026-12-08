@@ -25,6 +25,7 @@ export const PAGE_DEFS: Def[] = [
   pg('reports', 'التقارير', p => !!p.canViewReports),
   pg('trash', 'سلة المهملات', p => !!(p.canDeleteInvoices || p.canDeleteCustomers || p.canDeleteSuppliers)),
   pg('activity', 'سجل النشاط', () => false),
+  pg('assistant', 'المساعد الذكي (تنبيهات ومتابعة العملاء)', () => false),
 ];
 
 export interface ActionGroup { title: string; items: Def[] }
@@ -75,6 +76,9 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('treasury.manage', 'تحويل نقدية بين الإدارات / رصيد افتتاحي', p => !!p.canManageTreasury),
     ac('treasury.clear', 'تصفير الخزنة', p => !!p.canDeleteLedgers),
     ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),
+  ]},
+  { title: 'المساعد الذكي', items: [
+    ac('assistant.usage', 'متابعة نشاط المستخدمين (مدة الاستخدام وعدد الفواتير)', () => false),
   ]},
   { title: 'سلة المهملات والنسخ الاحتياطي', items: [
     ac('trash.restore', 'استرجاع من سلة المهملات', p => !!(p.canDeleteInvoices || p.canDeleteCustomers || p.canDeleteSuppliers)),
