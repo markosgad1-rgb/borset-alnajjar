@@ -611,13 +611,13 @@ export const SalesHistory: React.FC = () => {
                     <td className="p-3 font-mono font-bold text-brand-700">
                       {inv.id}
                       {inv.archivedAt && (
-                        <span className="block mt-1 w-fit px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold font-sans">مُرحّلة (كشف قديم)</span>
+                        <span className="block mt-1 w-fit px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-xs font-bold font-sans">مُرحّلة (كشف قديم)</span>
                       )}
                       {inv.reviewStatus === 'PENDING_REVIEW' && (
-                        <span className="block mt-1 w-fit px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold font-sans">جديدة - لم تُراجع</span>
+                        <span className="block mt-1 w-fit px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-xs font-bold font-sans">جديدة - لم تُراجع</span>
                       )}
-                      {inv.createdByName && <span className="block text-[10px] font-normal text-gray-500 font-sans">بواسطة: {inv.createdByName}</span>}
-                      {inv.reviewStatus === 'REVIEWED' && inv.reviewedBy && <span className="block text-[10px] font-normal text-emerald-700 font-sans">راجعها: {inv.reviewedBy}</span>}
+                      {inv.createdByName && <span className="block text-xs font-normal text-gray-500 font-sans">بواسطة: {inv.createdByName}</span>}
+                      {inv.reviewStatus === 'REVIEWED' && inv.reviewedBy && <span className="block text-xs font-normal text-emerald-700 font-sans">راجعها: {inv.reviewedBy}</span>}
                     </td>
                     <td className="p-3 text-gray-500 font-mono">{inv.time}</td>
                     <td className="p-3">
@@ -625,7 +625,7 @@ export const SalesHistory: React.FC = () => {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-gray-900 block">{inv.customerName}</span>
                           <span 
-                            className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${
+                            className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${
                               (cust ? customerBalanceOf(cust) : (inv.currentBalance || 0)) < 0 
                                 ? 'bg-red-50 text-red-700 border-red-200' 
                                 : (cust ? customerBalanceOf(cust) : (inv.currentBalance || 0)) > 0
@@ -639,14 +639,14 @@ export const SalesHistory: React.FC = () => {
                           </span>
                         </div>
                         {areaName && (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                          <span className="inline-flex items-center gap-1 text-xs text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
                             <MapPin size={10} className="text-gray-400" /> {areaName}
                           </span>
                         )}
                       </div>
                     </td>
                     <td className="p-3">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold ${
                         bId === 'NOZHA'
                           ? 'bg-purple-100 text-purple-800 border border-purple-200'
                           : 'bg-blue-100 text-blue-800 border border-blue-200'
@@ -660,7 +660,7 @@ export const SalesHistory: React.FC = () => {
                       {paid > 0 ? (
                         <div className="flex flex-col">
                           <span>{paid.toLocaleString()}</span>
-                          <span className="text-[10px] text-gray-400 font-normal">{getPaymentMethodLabel(inv.paymentMethod)}</span>
+                          <span className="text-xs text-gray-400 font-normal">{getPaymentMethodLabel(inv.paymentMethod)}</span>
                         </div>
                       ) : (
                         <span className="text-gray-400 font-normal">0</span>
@@ -671,20 +671,20 @@ export const SalesHistory: React.FC = () => {
                     </td>
                     <td className="p-3 text-center">
                       {isFullyPaid ? (
-                        <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-green-100 text-green-800">
+                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-bold bg-green-100 text-green-800">
                           خالص
                         </span>
                       ) : isPartial ? (
-                        <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
                           جزئي
                         </span>
                       ) : (
-                        <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800">
+                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800">
                           آجل
                         </span>
                       )}
                     </td>
-                    <td className="p-3 flex gap-1.5 items-center justify-center">
+                    <td className="p-3 align-middle"><div className="flex gap-1.5 items-center justify-center">
                       <button 
                         onClick={() => setSelectedInvoice(inv)}
                         className="bg-brand-50 text-brand-700 hover:bg-brand-100 p-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
@@ -708,7 +708,7 @@ export const SalesHistory: React.FC = () => {
                         <button
                           disabled={reviewing}
                           onClick={() => handleReview([inv.id])}
-                          className="bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1"
+                          className="bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 px-2 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
                           title="تمت المراجعة - اعتماد الفاتورة"
                         >
                           <Check size={14} /> تمت المراجعة
@@ -771,6 +771,7 @@ export const SalesHistory: React.FC = () => {
                           </button>
                         )
                       )}
+                      </div>
                     </td>
                   </tr>
                 );

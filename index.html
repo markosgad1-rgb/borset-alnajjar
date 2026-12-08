@@ -62,43 +62,15 @@
         table tbody tr.row-picked > td { background-color: #FFD27A !important; }
         table.no-row-hl tbody tr:hover > td { background-color: inherit !important; box-shadow: none !important; border-color: inherit !important; }
       }
-      /* تصغير ارتفاع صفوف جداول الفواتير في الموبايل: الخانات بتتجاور بدل ما تتراص (عرض فقط) */
+      /* الموبايل: الجداول تفضل جدول عادي بصفوف قليلة الارتفاع، والباقي بالسحب يمين وشمال (عرض فقط) */
       @media screen and (max-width: 767px) {
-        table.m-compact { display: block; width: 100%; }
-        table.m-compact thead { display: none; }
-        table.m-compact tbody { display: block; }
-        table.m-compact tbody tr {
-          display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
-          padding: 8px 10px; border-bottom: 1px solid #e5e7eb;
-        }
-        table.m-compact tbody tr > td {
-          display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
-          padding: 0 !important; width: auto; text-align: right; border: 0 !important; min-width: 0;
-        }
-        table.m-compact td[data-label]::before { content: attr(data-label) ":"; font-size: 10px; color: #9ca3af; font-weight: 400; font-family: inherit; }
-        table.m-compact td span.block { display: inline-block; margin: 0 !important; }
-        /* فواتير البيع: رقم + وقت + إدارة + حالة في سطر، العميل في سطر، الأرقام في سطر، الأزرار في سطر */
-        table.m-sales tbody tr > td:nth-child(1) { order: 1; font-size: 13px; }
-        table.m-sales tbody tr > td:nth-child(2) { order: 2; }
-        table.m-sales tbody tr > td:nth-child(4) { order: 3; }
-        table.m-sales tbody tr > td:nth-child(9) { order: 4; margin-inline-start: auto; }
-        table.m-sales tbody tr > td:nth-child(3) { order: 5; flex: 1 1 100%; }
-        table.m-sales tbody tr > td:nth-child(5) { order: 6; }
-        table.m-sales tbody tr > td:nth-child(6) { order: 7; }
-        table.m-sales tbody tr > td:nth-child(7) { order: 8; }
-        table.m-sales tbody tr > td:nth-child(8) { order: 9; }
-        table.m-sales tbody tr > td:nth-child(10) { order: 10; flex: 1 1 100%; justify-content: flex-start; gap: 6px; }
-        table.m-sales td:nth-child(7) > div, table.m-sales td:nth-child(7) > div > span { display: inline; }
-        table.m-sales td:nth-child(3) > div > div { margin: 0; }
-        /* فواتير الشراء */
-        table.m-purch tbody tr > td:nth-child(1) { order: 1; font-size: 13px; }
-        table.m-purch tbody tr > td:nth-child(2) { order: 2; }
-        table.m-purch tbody tr > td:nth-child(4) { order: 3; }
-        table.m-purch tbody tr > td:nth-child(7) { order: 4; margin-inline-start: auto; }
-        table.m-purch tbody tr > td:nth-child(3) { order: 5; font-weight: 700; flex: 1 1 100%; }
-        table.m-purch tbody tr > td:nth-child(5) { order: 6; }
-        table.m-purch tbody tr > td:nth-child(6) { order: 7; margin-inline-start: auto; }
-        table.m-purch tbody tr > td:nth-child(8) { order: 8; flex: 1 1 100%; justify-content: flex-start; gap: 6px; }
+        .overflow-x-auto > table th,
+        .overflow-x-auto > table td { white-space: nowrap; }
+        .overflow-x-auto > table td .flex-wrap,
+        .overflow-x-auto > table td.flex-wrap,
+        .overflow-x-auto > table th .flex-wrap { flex-wrap: nowrap !important; }
+        .overflow-x-auto > table th,
+        .overflow-x-auto > table td { padding-top: 8px !important; padding-bottom: 8px !important; }
       }
       @media print {
         @page {

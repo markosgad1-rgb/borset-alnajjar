@@ -1037,7 +1037,7 @@ export const Purchases: React.FC = () => {
                 <th className="p-4">الأصناف</th>
                 <th className="p-4">الإجمالي</th>
                 <th className="p-4">حالة الفاتورة</th>
-                <th className="p-4 w-48">إجراءات</th>
+                <th className="p-4">إجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -1094,7 +1094,7 @@ export const Purchases: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    <td className="p-4 flex gap-1.5 items-center flex-wrap">
+                    <td className="p-4 align-middle"><div className="flex gap-1.5 items-center flex-nowrap">
                       {canReviewPurchases && purchase.reviewStatus === 'PENDING_REVIEW' && (
                         <button
                           type="button"
@@ -1182,6 +1182,7 @@ export const Purchases: React.FC = () => {
                       >
                         <Trash2 size={18} />
                       </button>
+                      </div>
                     </td>
                   </tr>
                 );
