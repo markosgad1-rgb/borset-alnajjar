@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
-import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
+import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel, buildInvoiceTsMap, withInvoiceTs } from '../utils/businessDay';
 import { 
   Calendar, 
   Search, 
@@ -32,7 +32,8 @@ import { getInvoiceStatementBalances, statementBalanceFields } from '../utils/cu
 import { useDialog } from '../utils/useDialog';
 
 export const SalesHistory: React.FC = () => {
-  const { customerBalanceOf, invoices, products, customers, printInvoice, deleteInvoice, clearAllInvoices, updateInvoice, markInvoicesReviewed, currentUser, companyLogo, userScope } = useERP();
+  const { customerBalanceOf, invoices, products, customers, printInvoice, deleteInvoice, clearAllInvoices, updateInvoice, markInvoicesReviewed, currentUser, companyLogo, userScope, treasury: __treasury } = useERP();
+  const invTsMap = useMemo(() => buildInvoiceTsMap(__treasury || []), [__treasury]);
   
   const canDeleteInvoices = canDo(currentUser, 'invoice.delete');
   const canEditInvoices = canDo(currentUser, 'invoice.edit');
@@ -211,7 +212,7 @@ export const SalesHistory: React.FC = () => {
       if (inv.isDeleted) return false;
       // فواتير عميل محذوف (في سلة المهملات) متظهرش، وبترجع مع استرجاعه
       if (customers.some(c => c.isDeleted && c.code === inv.customerCode)) return false;
-      const matchesDate = reviewFilter === 'PENDING' || businessKey(inv) === selectedDate;
+      const matchesDate = reviewFilter === 'PENDING' || businessKey(withInvoiceTs(inv, invTsMap)) === selectedDate;
       const isPendingReview = inv.reviewStatus === 'PENDING_REVIEW';
       if (reviewFilter === 'PENDING' && !isPendingReview) return false;
       if (reviewFilter === 'REVIEWED' && isPendingReview) return false;
@@ -228,7 +229,10 @@ export const SalesHistory: React.FC = () => {
 
       return matchesDate && matchesSearch && matchesBranch && matchesArea;
     });
-  }, [invoices, selectedDate, searchTerm, selectedBranchFilter, selectedAreaFilter, customers, reviewFilter]);
+  }, [invoices, selectedDate, searchTerm, selectedBranchFilter, selectedAreaFilter, customers, reviewFilter, invTsMap]);
+
+  // فواتير تاريخها هو اليوم المختار لكن وقتها قبل 8 ص (اتحسبت على يوم العمل اللي قبله) — للتوضيح فقط
+  const shiftedOut = useMemo(() => invoices.filter(inv => !inv.isDeleted && inv.date === selectedDate && businessKey(withInvoiceTs(inv, invTsMap)) !== selectedDate && (selectedBranchFilter === 'ALL' || (inv.branchId || 'MARG') === selectedBranchFilter)), [invoices, selectedDate, invTsMap, selectedBranchFilter]);
 
   const pendingReviewTotal = useMemo(() => invoices.filter(i => !i.isDeleted && i.reviewStatus === 'PENDING_REVIEW').length, [invoices]);
 
@@ -527,6 +531,11 @@ export const SalesHistory: React.FC = () => {
               onChange={e => setSelectedDate(e.target.value)}
             />
             {selectedDate && reviewFilter !== 'PENDING' && <div className="text-[11px] text-gray-500 mt-1">{businessWindowLabel(selectedDate, selectedDate)}</div>}
+            {selectedDate && reviewFilter !== 'PENDING' && shiftedOut.length > 0 && (
+              <div className="text-[11px] text-amber-700 mt-1">
+                {shiftedOut.length} فاتورة تاريخها {selectedDate} لكن وقتها قبل 8 ص فاتحسبت على اليوم اللي قبله: {shiftedOut.slice(0, 12).map(i => `${String(i.id).replace(/^#/, '')} (${i.time || '--'})`).join('، ')}{shiftedOut.length > 12 ? ' ...' : ''}
+              </div>
+            )}
           </div>
 
           <div>

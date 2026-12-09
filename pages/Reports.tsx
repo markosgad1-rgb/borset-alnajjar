@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
-import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
+import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel, buildInvoiceTsMap, withInvoiceTs } from '../utils/businessDay';
 import { 
   BarChart3, 
   TrendingUp, 
@@ -30,7 +30,8 @@ type DateFilterOption = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL' | 'CUSTOM';
 type ActiveTab = 'SALES' | 'PURCHASES' | 'CUSTOMERS';
 
 export const Reports: React.FC = () => {
-  const { invoices, purchases, products, customers, companyLogo, customerBalanceOf } = useERP();
+  const { invoices, purchases, products, customers, companyLogo, customerBalanceOf, treasury: __treasury } = useERP();
+  const invTsMap = useMemo(() => buildInvoiceTsMap(__treasury || []), [__treasury]);
 
   // Top Filter State
   const [selectedBranch, setSelectedBranch] = useState<'ALL' | BranchId>('ALL');
@@ -97,7 +98,7 @@ export const Reports: React.FC = () => {
   const filteredInvoices = useMemo(() => {
     return invoices.filter(inv => {
       // Date Check
-      if (!isDateInRange(inv)) return false;
+      if (!isDateInRange(withInvoiceTs(inv, invTsMap))) return false;
 
       // Branch Check
       const invBranch = inv.branchId || 'MARG';
@@ -110,7 +111,7 @@ export const Reports: React.FC = () => {
 
       return true;
     });
-  }, [invoices, selectedBranch, selectedArea, dateFilter, customStartDate, customEndDate, customers]);
+  }, [invoices, selectedBranch, selectedArea, dateFilter, customStartDate, customEndDate, customers, invTsMap]);
 
   // --- Filtered Purchases ---
   const filteredPurchases = useMemo(() => {

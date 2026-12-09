@@ -27,8 +27,21 @@ export const Sales: React.FC = () => {
 
   // Main Invoice State
   const [invoiceId, setInvoiceId] = useState('N001');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
-  const [invoiceTime, setInvoiceTime] = useState(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+  // التاريخ بالتوقيت المحلي (مش UTC) والوقت بيتحدّث لوحده طول ما إنت ما غيّرتوش بإيدك،
+  // وساعة الحفظ بنسجّل الوقت الفعلي. (قبل كده كان بيتثبّت وقت فتح الصفحة.)
+  const nowLocalDate = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; };
+  const nowLocalTime = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const [invoiceDate, setInvoiceDate] = useState(nowLocalDate());
+  const [invoiceTime, setInvoiceTime] = useState(nowLocalTime());
+  const dateTouchedRef = useRef(false);
+  const timeTouchedRef = useRef(false);
+  useEffect(() => {
+    const iv = setInterval(() => {
+      if (!dateTouchedRef.current) setInvoiceDate(nowLocalDate());
+      if (!timeTouchedRef.current) setInvoiceTime(nowLocalTime());
+    }, 20000);
+    return () => clearInterval(iv);
+  }, []);
   const [customerCode, setCustomerCode] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerBalance, setCustomerBalance] = useState(0);
@@ -461,8 +474,8 @@ export const Sales: React.FC = () => {
     const resolvedArea = selectedArea !== 'ALL' ? selectedArea : (cust?.area || '');
     const invoiceData: any = {
       id: invoiceId,
-      date: invoiceDate,
-      time: invoiceTime,
+      date: dateTouchedRef.current ? invoiceDate : nowLocalDate(),
+      time: timeTouchedRef.current ? invoiceTime : nowLocalTime(),
       branchId: selectedBranch,
       area: resolvedArea,
       customerCode,
@@ -888,7 +901,7 @@ export const Sales: React.FC = () => {
                 type="date"
                 className="w-full p-1.5 border rounded bg-gray-50 text-xs"
                 value={invoiceDate}
-                onChange={e => setInvoiceDate(e.target.value)}
+                onChange={e => { dateTouchedRef.current = true; setInvoiceDate(e.target.value); }}
               />
             </div>
             <div className="col-span-2 md:col-span-1">
@@ -897,7 +910,7 @@ export const Sales: React.FC = () => {
                 type="text"
                 className="w-full p-1.5 border rounded bg-gray-50 text-xs font-mono"
                 value={invoiceTime}
-                onChange={e => setInvoiceTime(e.target.value)}
+                onChange={e => { timeTouchedRef.current = true; setInvoiceTime(e.target.value); }}
               />
             </div>
           </div>

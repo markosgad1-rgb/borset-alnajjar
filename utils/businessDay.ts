@@ -21,25 +21,34 @@ export function entryMs(item: any): number {
 
   if (dm) {
     const y = Number(dm[1]), mo = Number(dm[2]) - 1, d = Number(dm[3]);
-    // وقت مكتوب في نص التاريخ نفسه
-    const tm = raw.slice(dm[0].length).match(/(\d{1,2}):(\d{2})/);
-    // أو في حقل time (الفواتير)
-    const tm2 = tm || (typeof item.time === 'string' ? item.time.match(/(\d{1,2}):(\d{2})/) : null);
-    if (tm2) return new Date(y, mo, d, Number(tm2[1]), Number(tm2[2])).getTime();
+    const dateStr = `${dm[1]}-${dm[2]}-${dm[3]}`;
 
-    // تاريخ بس: نستعين بوقت التسجيل لو بيخص نفس اليوم، وإلا نعتبرها منتصف النهار (جوه يومها)
-    const noon = new Date(y, mo, d, 12, 0).getTime();
+    // وقت التسجيل الحقيقي (لو موجود): بيتقبل بس لو بيخص نفس التاريخ المكتوب.
+    // مهم لأن التاريخ في البرنامج ساعات بيتسجل بتوقيت جرينتش (UTC) فبين 12 بالليل و2-3 الفجر بيطلع تاريخ اليوم اللي قبله.
     const cands: number[] = [];
     if (isTs(item.timestamp)) cands.push(item.timestamp);
     if (item.createdAt) { const p = Date.parse(item.createdAt); if (!isNaN(p)) cands.push(p); }
     const idm = String(item.id || '').match(/(\d{13})(?!\d)/);
     if (idm && isTs(Number(idm[1]))) cands.push(Number(idm[1]));
-    const dateStr = `${dm[1]}-${dm[2]}-${dm[3]}`;
     for (const c of cands) {
       const dt = new Date(c);
       if (localDateStr(dt) === dateStr || dt.toISOString().slice(0, 10) === dateStr) return c;
     }
-    return noon;
+
+    // وقت مكتوب في نص التاريخ نفسه
+    const tm = raw.slice(dm[0].length).match(/(\d{1,2}):(\d{2})/);
+    // أو في حقل time (الفواتير)
+    const tm2 = tm || (typeof item.time === 'string' ? item.time.match(/(\d{1,2}):(\d{2})/) : null);
+    if (tm2) {
+      let hh = Number(tm2[1]);
+      const tail = String(typeof item.time === 'string' && !tm ? item.time : raw.slice(dm[0].length));
+      if (/(م|PM|pm)/.test(tail) && hh < 12) hh += 12;
+      else if (/(ص|AM|am)/.test(tail) && hh === 12) hh = 0;
+      return new Date(y, mo, d, hh, Number(tm2[2])).getTime();
+    }
+
+    // تاريخ بس من غير وقت: منتصف النهار (جوه يومها)
+    return new Date(y, mo, d, 12, 0).getTime();
   }
 
   if (isTs(item.timestamp)) return item.timestamp;
@@ -87,4 +96,23 @@ export function businessWindowLabel(from?: string, to?: string): string {
   if (from && !to) return `${f} وما بعده`;
   if (!from && to) return `${t} وما قبله`;
   return `${f} ${t}`;
+}
+
+/** رقم الفاتورة -> وقت تسجيلها الحقيقي، من حركة الخزنة اللي اتسجلت معاها (T_INV_...). للعرض والفلترة فقط. */
+export function buildInvoiceTsMap(treasury: any[]): Map<string, number> {
+  const m = new Map<string, number>();
+  (treasury || []).forEach((t: any) => {
+    if (!t || !/^T_INV_/.test(String(t.id || ''))) return;
+    const inv = String(t.invoiceNumber || '').replace(/^#/, '').trim();
+    if (!inv || !isTs(t.timestamp)) return;
+    const cur = m.get(inv);
+    if (!cur || t.timestamp < cur) m.set(inv, t.timestamp);
+  });
+  return m;
+}
+
+/** الفاتورة بوقت تسجيلها الحقيقي لو معروف (علشان الفلترة بيوم العمل تبقى دقيقة) */
+export function withInvoiceTs<T extends { id?: any }>(inv: T, tsMap: Map<string, number>): T {
+  const ts = tsMap.get(String(inv?.id ?? '').replace(/^#/, '').trim());
+  return ts ? ({ ...inv, timestamp: ts } as T) : inv;
 }
