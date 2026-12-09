@@ -1,3 +1,4 @@
+import { BUSINESS_DAY_START_HOUR } from '../utils/businessDay';
 import React, { useEffect, useMemo, useState } from 'react';
 import { collection, query, orderBy, limit as qLimit, where, onSnapshot } from 'firebase/firestore';
 import { Activity, Search, Download, ChevronDown, ChevronUp, WifiOff } from 'lucide-react';
@@ -43,7 +44,8 @@ const showVal = (v: any) => (v === null || v === undefined || v === '' ? '—' :
 
 const startOf = (r: Range): number => {
   const now = new Date();
-  if (r === 'today') { now.setHours(0, 0, 0, 0); return now.getTime(); }
+  // اليوم = من الساعة 8 ص (يوم العمل الحالي)، مش من منتصف الليل
+  if (r === 'today') { const d = new Date(Date.now() - BUSINESS_DAY_START_HOUR * 3600 * 1000); d.setHours(BUSINESS_DAY_START_HOUR, 0, 0, 0); return d.getTime(); }
   if (r === '7d') return Date.now() - 7 * 86400000;
   if (r === '30d') return Date.now() - 30 * 86400000;
   return 0;
