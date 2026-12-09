@@ -2776,7 +2776,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     paymentMethod?: PaymentMethod;
     discount?: number;
     discountPct?: number;
+    crossBranch?: boolean;
   }) => {
+    let crossOk = false;
     {
       const disc = Number(invoiceData.discount || 0);
       if (disc !== 0) {
@@ -2793,8 +2795,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const sc = getUserScope(currentUser);
       if (sc.restricted) {
         const cu = customers.find(c => c.code === invoiceData.customerCode);
-        if (cu && !customerInScope(sc, cu)) { console.warn('addInvoice: العميل خارج نطاق المستخدم'); return; }
+        if (cu && !customerInScope(sc, cu)) {
+          // مسموح بس لو الفاتورة "عميل من فرع تاني" والعميل فعلاً مسجّل في فرع غير فرع المستخدم، والمستخدم معاه الصلاحية
+          if (invoiceData.crossBranch && canDo(currentUser, 'invoice.crossBranch') && (cu.branchId || 'MARG') !== sc.branch) crossOk = true;
+          else { console.warn('addInvoice: العميل خارج نطاق المستخدم'); return; }
+        }
         invoiceData = { ...invoiceData, branchId: sc.branch as BranchId };
+      } else if (invoiceData.crossBranch) {
+        const cu = customers.find(c => c.code === invoiceData.customerCode);
+        if (cu && (cu.branchId || 'MARG') !== (invoiceData.branchId || 'MARG')) crossOk = true;
       }
     }
     const { id, total } = invoiceData;
@@ -2806,6 +2815,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       `المتبقي (يُضاف على حساب العميل): ${opMoney(invoiceData.remainingAmount ?? (total - (invoiceData.paidAmount || 0)))}`,
       ...(invoiceData.paymentMethod && (invoiceData.paidAmount || 0) > 0 ? [`حساب الدفع: ${opPm(invoiceData.paymentMethod)}`] : []),
       `الفرع: ${opBranch(invoiceData.branchId || 'MARG')}`,
+      ...(crossOk ? ['عميل مسجّل في فرع تاني — الفاتورة والمخزن والخزنة على فرع البيع'] : []),
       `التاريخ: ${invoiceData.date}`,
       ...opItemLines(invoiceData.items)
     ], id);
@@ -2817,7 +2827,11 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const currentCustomer = customers.find(c => c.code === invoiceData.customerCode);
     const prevBalance = currentCustomer ? currentCustomer.balance : 0;
     const branchId: BranchId = invoiceData.branchId || currentCustomer?.branchId || 'MARG';
-    const area = invoiceData.area || currentCustomer?.area || (branchId === 'NOZHA' ? 'النزهة الجديدة' : 'المرج القديمة');
+    const defaultAreaOf = (b: BranchId) => (b === 'NOZHA' ? 'النزهة الجديدة' : 'المرج القديمة');
+    const scX = getUserScope(currentUser);
+    const area = crossOk
+      ? ((scX.restricted && scX.areas.length ? scX.areas[0] : '') || invoiceData.area || defaultAreaOf(branchId))
+      : (invoiceData.area || currentCustomer?.area || defaultAreaOf(branchId));
 
     // Customer balance: debt is -total, payment is +paidAmount => net change is -total + paidAmount
     // إذا كان المدفوع أكبر من إجمالي الفاتورة، يُخصم الفائض تلقائياً من إجمالي مديونية العميل السابقة
@@ -2832,6 +2846,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       time: invoiceData.time,
       customerCode: invoiceData.customerCode,
       customerName: invoiceData.customerName,
+      ...(crossOk ? { crossBranch: true, customerBranchId: ((currentCustomer?.branchId || 'MARG') as BranchId) } : {}),
       items: invoiceData.items.map(item => ({
         itemCode: item.itemCode,
         itemName: item.itemName,

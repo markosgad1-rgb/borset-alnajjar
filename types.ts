@@ -245,6 +245,9 @@ export interface SalesInvoice {
   customerCode: string;
   customerName: string;
   customerPhone?: string;
+  /** فاتورة بيعت من فرع غير فرع تسجيل العميل (العميل يفضل على فرعه الأصلي، والفاتورة والمخزن والخزنة على فرع البيع) */
+  crossBranch?: boolean;
+  customerBranchId?: BranchId;
   items: InvoiceItem[];
   total: number;
   paid?: number;

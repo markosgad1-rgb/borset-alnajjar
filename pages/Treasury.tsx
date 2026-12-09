@@ -870,6 +870,7 @@ export const Treasury: React.FC = () => {
         <TreasuryAccountsPanel
           treasury={treasury as any[]}
           invoices={invoices as any[]}
+          initialBranch={selectedBranchFilter as any}
           onClose={() => setShowAccountsPanel(false)}
           onShowInLog={(method, branch, from, to) => {
             setSelectedFilter(method as any);

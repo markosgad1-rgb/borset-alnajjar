@@ -12,7 +12,7 @@ import { CartNumberInput } from '../components/CartNumberInput';
 import { canDo, canFeature } from '../utils/permissions';
 
 export const Sales: React.FC = () => {
-  const { addInvoice, products, customers, invoices, rawInvoices, userScope, printInvoice, companyLogo, currentUser, customerBalanceOf } = useERP();
+  const { addInvoice, products, customers, rawCustomers, invoices, rawInvoices, userScope, printInvoice, companyLogo, currentUser, customerBalanceOf } = useERP();
   const netUp = useNetworkStatus();
   
   const canEditPrices = canDo(currentUser, 'price.edit');
@@ -22,6 +22,7 @@ export const Sales: React.FC = () => {
   const [discountInput, setDiscountInput] = useState('');
 
   // Cascading Branch & Area State
+  const [crossBranch, setCrossBranch] = useState(false);
   const [selectedBranch, setSelectedBranch] = useState<BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'MARG');
   const [selectedArea, setSelectedArea] = useState<string>('ALL');
 
@@ -158,6 +159,10 @@ export const Sales: React.FC = () => {
   const activeCustomers = useMemo(() => {
     return customers.filter(c => !c.isDeleted);
   }, [customers]);
+  // مجموعة العملاء اللي ينفع نختارهم: الفرع الحالي (عادي)، أو عملاء الفرع التاني لما "عميل من فرع تاني" مفعّل
+  const customerPool = useMemo(() => crossBranch
+    ? (rawCustomers || customers).filter(c => !c.isDeleted && (c.branchId || 'MARG') !== selectedBranch)
+    : activeCustomers, [crossBranch, rawCustomers, customers, activeCustomers, selectedBranch]);
 
   // Dynamic list of areas for selected branch (default + any custom entered areas)
   const availableBranchAreas = useMemo(() => {
@@ -166,12 +171,13 @@ export const Sales: React.FC = () => {
 
   // Cascading Available Customers based on Step 1 (Branch) and Step 2 (Area) - Strictly active
   const availableCustomers = useMemo(() => {
+    if (crossBranch) return customerPool;
     let list = activeCustomers.filter(c => (c.branchId || 'MARG') === selectedBranch);
     if (selectedArea && selectedArea !== 'ALL') {
       list = list.filter(c => (c.area || '') === selectedArea);
     }
     return list;
-  }, [activeCustomers, selectedBranch, selectedArea]);
+  }, [activeCustomers, customerPool, crossBranch, selectedBranch, selectedArea]);
 
   // Format customer option label: [Code] Name - Area (example: [C079] مرقص - عين شمس)
   const formatCustomerLabel = (c: Customer): string => {
@@ -179,6 +185,7 @@ export const Sales: React.FC = () => {
   };
 
   const handleBranchChange = (newBranch: BranchId) => {
+    setCrossBranch(false);
     setSelectedBranch(newBranch);
     setSelectedArea('ALL');
     setCustomerCode('');
@@ -204,10 +211,10 @@ export const Sales: React.FC = () => {
       setCustomerName(customer.name);
       setCustomerBalance(customerBalanceOf(customer));
       setCustomerSearchText(formatCustomerLabel(customer));
-      if (customer.branchId && customer.branchId !== selectedBranch) {
+      if (!crossBranch && customer.branchId && customer.branchId !== selectedBranch) {
         setSelectedBranch(customer.branchId);
       }
-      if (customer.area && customer.area !== selectedArea) {
+      if (!crossBranch && customer.area && customer.area !== selectedArea) {
         setSelectedArea(customer.area);
       }
     } else {
@@ -230,15 +237,15 @@ export const Sales: React.FC = () => {
       return;
     }
     // Only search active (non-deleted) customers
-    const customer = activeCustomers.find(c => c.code.toLowerCase() === trimmed);
+    const customer = customerPool.find(c => c.code.toLowerCase() === trimmed);
     if (customer) {
       setCustomerName(customer.name);
       setCustomerBalance(customerBalanceOf(customer));
       setCustomerSearchText(formatCustomerLabel(customer));
-      if (customer.branchId && customer.branchId !== selectedBranch) {
+      if (!crossBranch && customer.branchId && customer.branchId !== selectedBranch) {
         setSelectedBranch(customer.branchId);
       }
-      if (customer.area && customer.area !== selectedArea) {
+      if (!crossBranch && customer.area && customer.area !== selectedArea) {
         setSelectedArea(customer.area);
       }
     } else {
@@ -264,7 +271,7 @@ export const Sales: React.FC = () => {
     const bracketMatch = trimmed.match(/^\[([A-Za-z0-9_-]+)\]/);
     if (bracketMatch) {
       const extractedCode = bracketMatch[1].toLowerCase();
-      const customer = activeCustomers.find(c => c.code.toLowerCase() === extractedCode);
+      const customer = customerPool.find(c => c.code.toLowerCase() === extractedCode);
       if (customer) {
         selectCustomer(customer);
         return;
@@ -272,7 +279,7 @@ export const Sales: React.FC = () => {
     }
 
     // 2. Check if string directly matches an active customer code
-    const byCode = activeCustomers.find(c => c.code.toLowerCase() === trimmed.toLowerCase());
+    const byCode = customerPool.find(c => c.code.toLowerCase() === trimmed.toLowerCase());
     if (byCode) {
       selectCustomer(byCode);
       return;
@@ -283,7 +290,7 @@ export const Sales: React.FC = () => {
     if (matchesByName.length === 1) {
       selectCustomer(matchesByName[0]);
     } else if (matchesByName.length === 0) {
-      const allActiveByName = activeCustomers.filter(c => c.name.trim().toLowerCase() === trimmed.toLowerCase());
+      const allActiveByName = customerPool.filter(c => c.name.trim().toLowerCase() === trimmed.toLowerCase());
       if (allActiveByName.length === 1) {
         selectCustomer(allActiveByName[0]);
       }
@@ -294,6 +301,7 @@ export const Sales: React.FC = () => {
   const filteredCustomerSuggestions = useMemo(() => {
     const q = customerSearchText.trim().toLowerCase();
     const cleanQ = q.replace(/^\[[a-z0-9_-]+\]\s*/i, '');
+    if (crossBranch && cleanQ.length < 2) return [];
     if (!cleanQ) return availableCustomers.slice(0, 30);
 
     return availableCustomers.filter(c => {
@@ -303,7 +311,7 @@ export const Sales: React.FC = () => {
       const phoneMatch = (c.phone || '').includes(cleanQ);
       return codeMatch || nameMatch || areaMatch || phoneMatch;
     }).slice(0, 35);
-  }, [availableCustomers, customerSearchText]);
+  }, [availableCustomers, customerSearchText, crossBranch]);
 
   // Handle Item Selection (By Code)
   const handleItemCode = (code: string) => {
@@ -470,14 +478,17 @@ export const Sales: React.FC = () => {
       return;
     }
 
-    const cust = activeCustomers.find(c => c.code === customerCode) || customers.find(c => c.code === customerCode);
-    const resolvedArea = selectedArea !== 'ALL' ? selectedArea : (cust?.area || '');
+    const cust = customerPool.find(c => c.code === customerCode) || activeCustomers.find(c => c.code === customerCode) || (rawCustomers || customers).find(c => c.code === customerCode);
+    const isCrossInvoice = !!cust && (cust.branchId || 'MARG') !== selectedBranch;
+    if (isCrossInvoice && !crossBranch) { alert('العميل ده من فرع تاني. فعّل "عميل من فرع تاني" الأول.'); return; }
+    const resolvedArea = isCrossInvoice ? '' : (selectedArea !== 'ALL' ? selectedArea : (cust?.area || ''));
     const invoiceData: any = {
       id: invoiceId,
       date: dateTouchedRef.current ? invoiceDate : nowLocalDate(),
       time: timeTouchedRef.current ? invoiceTime : nowLocalTime(),
       branchId: selectedBranch,
       area: resolvedArea,
+      ...(isCrossInvoice ? { crossBranch: true } : {}),
       customerCode,
       customerName,
       customerPhone: cust?.phone || '',
@@ -767,15 +778,39 @@ export const Sales: React.FC = () => {
               </div>
             </div>
 
+            {/* عميل من فرع تاني */}
+            {(!userScope.restricted || canDo(currentUser, 'invoice.crossBranch')) && (
+              <div className="pt-2 border-t border-blue-200/50">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCrossBranch(v => !v);
+                    setCustomerCode(''); setCustomerName(''); setCustomerSearchText(''); setCustomerBalance(0);
+                    setIsCustomerDropdownOpen(false);
+                  }}
+                  className={`w-full py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${crossBranch ? 'bg-amber-500 text-white border-amber-600 shadow' : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-50'}`}
+                >
+                  {crossBranch
+                    ? `✔ عميل من فرع تاني — الفاتورة والمخزن والخزنة على ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} (اضغط للإلغاء)`
+                    : `عميل مسجّل في ${selectedBranch === 'NOZHA' ? 'المرج' : 'النزهة'}؟ بيع له من ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'}`}
+                </button>
+                {crossBranch && (
+                  <div className="mt-1.5 text-[11px] text-amber-800 font-medium">
+                    اكتب كود العميل أو اسمه (حرفين على الأقل). الفاتورة بتنزل من مخزن {selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} وتتحسب في فواتيره وخزنته، والعميل يفضل على فرعه الأصلي وحسابه واحد.
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Step 3: Cascading Customer Selection */}
             <div className="pt-2 border-t border-blue-200/50">
               <label className="text-xs font-bold text-blue-900 flex items-center justify-between mb-1.5">
                 <span className="flex items-center gap-1.5">
                   <span className="w-5 h-5 rounded-full bg-blue-600 text-white inline-flex items-center justify-center text-[11px] font-bold">3</span>
-                  اختيار العميل (مفلتر حسب {selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} {selectedArea !== 'ALL' ? `- ${selectedArea}` : ''})
+                  {crossBranch ? `اختيار العميل (من ${selectedBranch === 'NOZHA' ? 'المرج' : 'النزهة'} — بالبحث)` : `اختيار العميل (مفلتر حسب ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} ${selectedArea !== 'ALL' ? `- ${selectedArea}` : ''})`}
                 </span>
                 <span className="text-[11px] text-blue-600 font-medium">
-                  ({availableCustomers.length} عميل نشط)
+                  {crossBranch ? '' : `(${availableCustomers.length} عميل نشط)`}
                 </span>
               </label>
 
@@ -806,7 +841,7 @@ export const Sales: React.FC = () => {
                   </div>
 
                   <datalist id="customerNamesList">
-                    {availableCustomers.map(c => (
+                    {(crossBranch ? [] : availableCustomers).map(c => (
                       <option key={`cust_name_${c.code}`} value={formatCustomerLabel(c)}>
                         رصيد سابق: {customerBalanceOf(c).toLocaleString()} ج.م
                       </option>
@@ -1459,7 +1494,7 @@ export const Sales: React.FC = () => {
 
               {/* شريط سفلي مستقل: رصيد العميل الحالي في كشف الحساب */}
               {(() => {
-                const __lc = customers.find(c => c.code === lastSavedInvoice?.customerCode);
+                const __lc = (rawCustomers || customers).find(c => c.code === lastSavedInvoice?.customerCode);
                 const liveCustBal = __lc ? customerBalanceOf(__lc) : (lastSavedInvoice?.currentBalance ?? 0);
                 return (
                   <div className="mt-2 pt-2 border-t border-gray-200 bg-white p-2 rounded-lg text-[11px] flex justify-between items-center">
