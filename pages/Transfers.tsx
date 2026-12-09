@@ -15,7 +15,8 @@ import { calculateSupplierBalance } from '../utils/supplierStatement';
 import { CustomerToSupplierTransfer } from '../components/CustomerToSupplierTransfer';
 
 export const Transfers: React.FC = () => {
-  const { customers, suppliers, employees, treasury, rawPurchases: purchases, addTransfer, deleteTransfer, editTreasuryEntry, markTransfersReviewed, customerBalanceOf, userScope } = useERP();
+  const { customers, suppliers, employees, treasury, rawPurchases: purchases, addTransfer, deleteTransfer, editTreasuryEntry, markTransfersReviewed, customerBalanceOf, userScope, rawCustomers } = useERP();
+  const [crossBranch, setCrossBranch] = useState(false);
   // رصيد المورد بيتحسب من كشف حسابه (نفس المصدر في صفحة الموردين)، مش من الرقم المخزّن
   const balanceOf = (e: any): number => (entityType === 'SUPPLIER' ? calculateSupplierBalance(e as Supplier, purchases) : entityType === 'CUSTOMER' ? customerBalanceOf(e) : e.balance);
   const __me = useERP().currentUser;
@@ -72,6 +73,10 @@ export const Transfers: React.FC = () => {
 
   // Exclude deleted entities strictly
   const activeCustomers = useMemo(() => customers.filter(c => !c.isDeleted), [customers]);
+  // لما "عميل من فرع تاني" مفعّل: عملاء الفرع التاني (من القائمة الكاملة)
+  const customerPool = useMemo(() => crossBranch
+    ? (rawCustomers || customers).filter(c => !c.isDeleted && (c.branchId || 'MARG') !== selectedBranch)
+    : activeCustomers, [crossBranch, rawCustomers, customers, activeCustomers, selectedBranch]);
   const activeSuppliers = useMemo(() => suppliers.filter(s => !s.isDeleted), [suppliers]);
   const activeEmployees = useMemo(() => employees.filter(e => !(e as any).isDeleted), [employees]);
 
@@ -82,12 +87,13 @@ export const Transfers: React.FC = () => {
 
   // Customers filtered by branch and area
   const availableCustomers = useMemo(() => {
+    if (crossBranch) return customerPool;
     let list = activeCustomers.filter(c => (c.branchId || 'MARG') === selectedBranch);
     if (selectedArea && selectedArea !== 'ALL') {
       list = list.filter(c => (c.area || '') === selectedArea);
     }
     return list;
-  }, [activeCustomers, selectedBranch, selectedArea]);
+  }, [activeCustomers, customerPool, crossBranch, selectedBranch, selectedArea]);
 
   // Display list based on entityType
   const currentDisplayList = useMemo(() => {
@@ -98,10 +104,10 @@ export const Transfers: React.FC = () => {
 
   // All active entities of this type (for direct code lookup regardless of filters)
   const allActiveOfType = useMemo(() => {
-    if (entityType === 'CUSTOMER') return activeCustomers;
+    if (entityType === 'CUSTOMER') return customerPool;
     if (entityType === 'SUPPLIER') return activeSuppliers;
     return activeEmployees;
-  }, [entityType, activeCustomers, activeSuppliers, activeEmployees]);
+  }, [entityType, customerPool, activeSuppliers, activeEmployees]);
 
   // Unified Label format: [Code] Name - Area/Phone/Role (e.g. [C079] مرقص - عين شمس)
   const formatEntityLabel = (e: Customer | Supplier | Employee): string => {
@@ -120,6 +126,7 @@ export const Transfers: React.FC = () => {
   // Interactive suggestions
   const filteredSuggestions = useMemo(() => {
     const q = entitySearchText.trim().toLowerCase();
+    if (crossBranch && entityType === 'CUSTOMER' && q.replace(/^\[[a-z0-9_-]+\]\s*/i, '').length < 2) return [];
     if (!q) return currentDisplayList.slice(0, 50);
     return currentDisplayList.filter(e => {
       const codeMatch = e.code.toLowerCase().includes(q);
@@ -135,7 +142,7 @@ export const Transfers: React.FC = () => {
       }
       return codeMatch || nameMatch || labelMatch || extraMatch;
     }).slice(0, 50);
-  }, [currentDisplayList, entitySearchText, entityType]);
+  }, [currentDisplayList, entitySearchText, entityType, crossBranch]);
 
   const selectEntity = (entity: Customer | Supplier | Employee | null) => {
     if (entity && !(entity as any).isDeleted) {
@@ -149,10 +156,10 @@ export const Transfers: React.FC = () => {
 
       if (entityType === 'CUSTOMER') {
         const c = entity as Customer;
-        if (c.branchId && c.branchId !== selectedBranch) {
+        if (!crossBranch && c.branchId && c.branchId !== selectedBranch) {
           setSelectedBranch(c.branchId);
         }
-        if (c.area && c.area !== selectedArea) {
+        if (!crossBranch && c.area && c.area !== selectedArea) {
           setSelectedArea(c.area);
         }
       }
@@ -224,10 +231,10 @@ export const Transfers: React.FC = () => {
       setEntitySearchText(formatEntityLabel(entity));
       if (entityType === 'CUSTOMER') {
         const c = entity as Customer;
-        if (c.branchId && c.branchId !== selectedBranch) {
+        if (!crossBranch && c.branchId && c.branchId !== selectedBranch) {
           setSelectedBranch(c.branchId);
         }
-        if (c.area && c.area !== selectedArea) {
+        if (!crossBranch && c.area && c.area !== selectedArea) {
           setSelectedArea(c.area);
         }
       }
@@ -368,6 +375,7 @@ export const Transfers: React.FC = () => {
       setIsSubmitting(true);
       await addTransfer({
         branchId: entityType === 'CUSTOMER' ? selectedBranch : undefined,
+        ...(entityType === 'CUSTOMER' && crossBranch ? { crossBranch: true } : {}),
         entityType: entityType,
         entityCode: formData.code,
         amount: amount,
@@ -615,6 +623,7 @@ export const Transfers: React.FC = () => {
                             key={b.id}
                             type="button"
                             onClick={() => {
+                              setCrossBranch(false);
                               setSelectedBranch(b.id);
                               setSelectedArea('ALL');
                               setFormData(prev => ({ ...prev, code: '', name: '' }));
@@ -683,15 +692,34 @@ export const Transfers: React.FC = () => {
                   </div>
                 </div>
 
+                {(!userScope.restricted || canDo(__me, 'invoice.crossBranch')) && (
+                  <div className="pt-2 border-t border-purple-200/50">
+                    <button
+                      type="button"
+                      onClick={() => { setCrossBranch(v => !v); setFormData(prev => ({ ...prev, code: '', name: '' })); setEntitySearchText(''); setCurrentBalance(null); setIsDropdownOpen(false); }}
+                      className={`w-full py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${crossBranch ? 'bg-amber-500 text-white border-amber-600 shadow' : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-50'}`}
+                    >
+                      {crossBranch
+                        ? `✔ عميل من فرع تاني — الحركة والخزنة على ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} (اضغط للإلغاء)`
+                        : `عميل مسجّل في ${selectedBranch === 'NOZHA' ? 'المرج' : 'النزهة'}؟ حصّل منه في ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'}`}
+                    </button>
+                    {crossBranch && (
+                      <div className="mt-1.5 text-[11px] text-amber-800 font-medium">
+                        اكتب كود العميل أو اسمه (حرفين على الأقل). الفلوس بتدخل خزنة {selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} والرصيد بيتخصم من كشف العميل الأصلي.
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Step 3: Cascading Customer Selection */}
                 <div className="pt-2 border-t border-purple-200/50">
                   <label className="text-xs font-bold text-purple-900 flex items-center justify-between mb-1.5">
                     <span className="flex items-center gap-1.5">
                       <span className="w-5 h-5 rounded-full bg-purple-600 text-white inline-flex items-center justify-center text-[11px] font-bold">3</span>
-                      اختيار العميل بالاسم أو الكود (مفلتر حسب {selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} {selectedArea !== 'ALL' ? `- ${selectedArea}` : ''})
+                      {crossBranch ? `اختيار العميل (من ${selectedBranch === 'NOZHA' ? 'المرج' : 'النزهة'} — بالبحث)` : `اختيار العميل بالاسم أو الكود (مفلتر حسب ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} ${selectedArea !== 'ALL' ? `- ${selectedArea}` : ''})`}
                     </span>
                     <span className="text-[11px] text-purple-600 font-medium">
-                      ({availableCustomers.length} عميل نشط)
+                      {crossBranch ? '' : `(${availableCustomers.length} عميل نشط)`}
                     </span>
                   </label>
 
@@ -723,7 +751,7 @@ export const Transfers: React.FC = () => {
                       </div>
 
                       <datalist id="transfersEntityList">
-                        {availableCustomers.map(c => (
+                        {(crossBranch ? [] : availableCustomers).map(c => (
                           <option key={`tr_cust_${c.code}`} value={formatEntityLabel(c)}>
                             رصيد سابق: {customerBalanceOf(c).toLocaleString()} ج.م
                           </option>

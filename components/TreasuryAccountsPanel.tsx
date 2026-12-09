@@ -237,9 +237,9 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
                     return (
                       <tr key={m.id}>
                         <td className="p-2 font-bold whitespace-nowrap">{m.name}</td>
-                        <td className="p-2 text-center font-mono cursor-pointer text-brand-700 underline decoration-dotted" dir="ltr" onClick={() => { setDetailQ(''); setDetail({ method: m.id, branch: 'MARG', scope: 'BAL' }); }}>{fmt(b.MARG)}</td>
-                        <td className="p-2 text-center font-mono cursor-pointer text-brand-700 underline decoration-dotted" dir="ltr" onClick={() => { setDetailQ(''); setDetail({ method: m.id, branch: 'NOZHA', scope: 'BAL' }); }}>{fmt(b.NOZHA)}</td>
-                        <td className="p-2 text-center font-mono font-bold cursor-pointer text-brand-700 underline decoration-dotted" dir="ltr" onClick={() => { setDetailQ(''); setDetail({ method: m.id, branch: 'ALL', scope: 'BAL' }); }}>{fmt(b.MARG + b.NOZHA)}</td>
+                        <td className="p-2 text-center font-mono cursor-pointer text-brand-700 hover:bg-brand-50 rounded" dir="ltr" onClick={() => { setDetailQ(''); setDetail({ method: m.id, branch: 'MARG', scope: 'BAL' }); }}>{fmt(b.MARG)}</td>
+                        <td className="p-2 text-center font-mono cursor-pointer text-brand-700 hover:bg-brand-50 rounded" dir="ltr" onClick={() => { setDetailQ(''); setDetail({ method: m.id, branch: 'NOZHA', scope: 'BAL' }); }}>{fmt(b.NOZHA)}</td>
+                        <td className="p-2 text-center font-mono font-bold cursor-pointer text-brand-700 hover:bg-brand-50 rounded" dir="ltr" onClick={() => { setDetailQ(''); setDetail({ method: m.id, branch: 'ALL', scope: 'BAL' }); }}>{fmt(b.MARG + b.NOZHA)}</td>
                       </tr>
                     );
                   })}

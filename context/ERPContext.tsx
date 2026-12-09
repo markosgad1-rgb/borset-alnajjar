@@ -89,6 +89,7 @@ interface ERPContextType {
     paymentMethod?: PaymentMethod;
     discount?: number;
     discountPct?: number;
+    crossBranch?: boolean;
   }) => Promise<string | void>;
   updateInvoice: (oldInvoice: SalesInvoice, newInvoiceData: SalesInvoice) => Promise<void>; 
   markInvoicesReviewed: (ids: string[]) => Promise<void>;
@@ -104,6 +105,8 @@ interface ERPContextType {
     date: string;
     paymentMethod: PaymentMethod;
     notes?: string;
+    branchId?: BranchId;
+    crossBranch?: boolean;
   }) => Promise<void>;
   addTreasuryTransaction: (data: Omit<TreasuryTransaction, 'id' | 'balance'> & { id?: string }) => Promise<TreasuryTransaction>;
   addTransfer: (data: {
@@ -119,6 +122,7 @@ interface ERPContextType {
     groupId?: string;
     descOverride?: string;
     invoiceId?: string;
+    crossBranch?: boolean;
   }) => Promise<void>;
   addCustomerToSupplierTransfer: (data: { customerCode: string; supplierCode: string; amount: number; date: string; notes?: string; paymentMethod: PaymentMethod }) => Promise<{ success: boolean; message?: string }>;
   deleteTransfer: (id: string) => Promise<{ success: boolean; message?: string }>;
@@ -3890,13 +3894,22 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     date: string; 
     paymentMethod: PaymentMethod;
     notes?: string;
+    branchId?: BranchId;
+    crossBranch?: boolean;
   }) => {
     const { customerCode, invoiceId, amount, date, paymentMethod, notes } = data;
+    // تحصيل من عميل مسجّل في فرع تاني: الخزنة على فرع التحصيل، والرصيد على كشف العميل الأصلي
+    let colBranchOverride: BranchId | null = null;
     {
       const sc0 = getUserScope(currentUser);
+      const cu0 = customers.find(c => (c.code || '').trim().toLowerCase() === String(customerCode || '').trim().toLowerCase());
       if (sc0.restricted) {
-        const cu0 = customers.find(c => (c.code || '').trim().toLowerCase() === String(customerCode || '').trim().toLowerCase());
-        if (cu0 && !customerInScope(sc0, cu0)) { console.warn('addCollection: العميل خارج نطاق المستخدم'); return; }
+        if (cu0 && !customerInScope(sc0, cu0)) {
+          if (data.crossBranch && canDo(currentUser, 'invoice.crossBranch') && (cu0.branchId || 'MARG') !== sc0.branch) colBranchOverride = sc0.branch as BranchId;
+          else { console.warn('addCollection: العميل خارج نطاق المستخدم'); return; }
+        }
+      } else if (data.crossBranch && data.branchId && cu0 && (cu0.branchId || 'MARG') !== data.branchId) {
+        colBranchOverride = data.branchId;
       }
     }
     {
@@ -3906,6 +3919,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         `المبلغ المحصّل: ${opMoney(amount)}`,
         ...(cu ? [`رصيد العميل: ${opMoney(cu.balance)} ← ${opMoney((cu.balance || 0) + amount)}`] : []),
         `حساب الاستلام: ${opPm(paymentMethod)}`,
+        ...(colBranchOverride ? [`عميل مسجّل في فرع تاني — التحصيل على خزنة ${opBranch(colBranchOverride)}`] : []),
         ...(invoiceId ? [`مرتبط بالفاتورة: ${invoiceId}`] : []),
         `التاريخ: ${date}`,
         ...(notes ? [`ملاحظات: ${notes}`] : [])
@@ -3918,7 +3932,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const cleanCode = (customerCode || '').trim();
     const customer = customers.find(c => c.code.toLowerCase() === cleanCode.toLowerCase());
     const displayName = customer?.name || data.customerName || cleanCode;
-    const branchId: BranchId = customer?.branchId || 'MARG';
+    const branchId: BranchId = colBranchOverride || customer?.branchId || 'MARG';
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]
     let description = `تحصيل من عميل: ${displayName} (${cleanCode})`;
@@ -3971,8 +3985,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const addTransfer = async (data: { branchId?: BranchId; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; entityCode: string; amount: number; type: 'IN' | 'OUT'; date: string; notes?: string; paymentMethod: PaymentMethod; idOverride?: string; groupId?: string; descOverride?: string; invoiceId?: string }) => {
+  const addTransfer = async (data: { branchId?: BranchId; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; entityCode: string; amount: number; type: 'IN' | 'OUT'; date: string; notes?: string; paymentMethod: PaymentMethod; idOverride?: string; groupId?: string; descOverride?: string; invoiceId?: string; crossBranch?: boolean }) => {
       const { entityType, entityCode, amount, type, date, notes, paymentMethod, groupId, descOverride } = data;
+      // عميل من فرع تاني: الخزنة على فرع الحركة (مش فرع العميل). للمقيَّد: فرعه + صلاحية.
+      let keepDataBranch = false;
+      if (entityType === 'CUSTOMER' && data.crossBranch && !groupId) {
+        const scT = getUserScope(currentUser);
+        if (scT.restricted) { if (canDo(currentUser, 'invoice.crossBranch')) { data = { ...data, branchId: scT.branch as BranchId }; keepDataBranch = true; } }
+        else if (data.branchId) keepDataBranch = true;
+      }
       const linkedPurchaseId = entityType === 'SUPPLIER' && type === 'OUT' && data.invoiceId ? String(data.invoiceId).trim().replace(/^#/, '') : '';
       const tId = data.idOverride || `TR${Date.now()}`;
       if (!data.groupId) {
@@ -4005,7 +4026,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       if (entityType === 'CUSTOMER') {
           const c = customers.find(x => x.code === entityCode);
-          if (c?.branchId) branchId = c.branchId;
+          if (c?.branchId && !keepDataBranch) branchId = c.branchId;
           const customerName = c?.name || entityCode;
           entityName = customerName;
           const change = type === 'IN' ? amount : -amount;
