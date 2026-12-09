@@ -44,6 +44,10 @@ export function entryMs(item: any): number {
       const tail = String(typeof item.time === 'string' && !tm ? item.time : raw.slice(dm[0].length));
       if (/(م|PM|pm)/.test(tail) && hh < 12) hh += 12;
       else if (/(ص|AM|am)/.test(tail) && hh === 12) hh = 0;
+      // فاتورة (تاريخها بتوقيت UTC) من غير وقت تسجيل حقيقي: لو وقتها قبل فرق التوقيت (2-3 ص) يبقى اتسجلت فعلياً بعد منتصف الليل بتاريخ اليوم اللي بعده
+      if (!tm && typeof item.time === 'string' && hh < -new Date(y, mo, d, 12).getTimezoneOffset() / 60) {
+        return new Date(y, mo, d + 1, hh, Number(tm2[2])).getTime();
+      }
       return new Date(y, mo, d, hh, Number(tm2[2])).getTime();
     }
 

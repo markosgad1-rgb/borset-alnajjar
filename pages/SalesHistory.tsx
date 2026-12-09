@@ -231,8 +231,25 @@ export const SalesHistory: React.FC = () => {
     });
   }, [invoices, selectedDate, searchTerm, selectedBranchFilter, selectedAreaFilter, customers, reviewFilter, invTsMap]);
 
-  // فواتير تاريخها هو اليوم المختار لكن وقتها قبل 8 ص (اتحسبت على يوم العمل اللي قبله) — للتوضيح فقط
-  const shiftedOut = useMemo(() => invoices.filter(inv => !inv.isDeleted && inv.date === selectedDate && businessKey(withInvoiceTs(inv, invTsMap)) !== selectedDate && (selectedBranchFilter === 'ALL' || (inv.branchId || 'MARG') === selectedBranchFilter)), [invoices, selectedDate, invTsMap, selectedBranchFilter]);
+  // تنبيه توضيحي: فواتير مفروض تبقى ضمن اليوم (تاريخها هو اليوم المختار ووقتها قبل 8 ص، أو أرقامها بين أرقام فواتير اليوم) لكن اتحسبت على يوم تاني
+  const shiftedOut = useMemo(() => {
+    const brOk = (inv: any) => selectedBranchFilter === 'ALL' || (inv.branchId || 'MARG') === selectedBranchFilter;
+    const inWin = new Set(filteredInvoices.map(i => i.id));
+    const num = (id: any) => { const m = String(id).match(/^([^\d]*)(\d+)$/); return m ? { p: m[1], n: Number(m[2]) } : null; };
+    const nums = filteredInvoices.map(i => num(i.id)).filter(Boolean) as { p: string; n: number }[];
+    const out: any[] = [];
+    invoices.forEach(inv => {
+      if (inv.isDeleted || inWin.has(inv.id) || !brOk(inv)) return;
+      if (businessKey(withInvoiceTs(inv, invTsMap)) === selectedDate) return;
+      let hit = inv.date === selectedDate;
+      if (!hit) {
+        const x = num(inv.id);
+        if (x) { const same = nums.filter(q => q.p === x.p); if (same.length > 1 && x.n > Math.min(...same.map(q => q.n)) && x.n < Math.max(...same.map(q => q.n))) hit = true; }
+      }
+      if (hit) out.push(inv);
+    });
+    return out;
+  }, [invoices, filteredInvoices, selectedDate, invTsMap, selectedBranchFilter]);
 
   const pendingReviewTotal = useMemo(() => invoices.filter(i => !i.isDeleted && i.reviewStatus === 'PENDING_REVIEW').length, [invoices]);
 
@@ -533,7 +550,7 @@ export const SalesHistory: React.FC = () => {
             {selectedDate && reviewFilter !== 'PENDING' && <div className="text-[11px] text-gray-500 mt-1">{businessWindowLabel(selectedDate, selectedDate)}</div>}
             {selectedDate && reviewFilter !== 'PENDING' && shiftedOut.length > 0 && (
               <div className="text-[11px] text-amber-700 mt-1">
-                {shiftedOut.length} فاتورة تاريخها {selectedDate} لكن وقتها قبل 8 ص فاتحسبت على اليوم اللي قبله: {shiftedOut.slice(0, 12).map(i => `${String(i.id).replace(/^#/, '')} (${i.time || '--'})`).join('، ')}{shiftedOut.length > 12 ? ' ...' : ''}
+                {shiftedOut.length} فاتورة تخص الفترة دي (تاريخها {selectedDate} أو رقمها بين فواتير اليوم) لكن اتحسبت على يوم تاني بسبب تاريخها/وقتها المسجل: {shiftedOut.slice(0, 12).map(i => `${String(i.id).replace(/^#/, '')} (${i.date} ${i.time || '--'})`).join('، ')}{shiftedOut.length > 12 ? ' ...' : ''}
               </div>
             )}
           </div>
