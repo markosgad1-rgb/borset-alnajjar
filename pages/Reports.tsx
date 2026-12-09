@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
+import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import { 
   BarChart3, 
   TrendingUp, 
@@ -36,7 +37,7 @@ export const Reports: React.FC = () => {
   const [selectedArea, setSelectedArea] = useState<string>('ALL');
   const [dateFilter, setDateFilter] = useState<DateFilterOption>('MONTH');
   
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = currentBusinessDay(); // يوم العمل الحالي (8 ص → 8 ص)
   const [customStartDate, setCustomStartDate] = useState(todayStr);
   const [customEndDate, setCustomEndDate] = useState(todayStr);
 
@@ -63,30 +64,30 @@ export const Reports: React.FC = () => {
   };
 
   // Date Range Checker Helper
-  const isDateInRange = (dateStr: string): boolean => {
-    if (!dateStr) return false;
+  // يوم العمل: من 8 ص لـ 8 ص اليوم التالي (للفلترة فقط)
+  const isDateInRange = (item: any): boolean => {
+    if (!item || !item.date) return false;
     if (dateFilter === 'ALL') return true;
+    const key = businessKey(item);
 
     if (dateFilter === 'TODAY') {
-      return dateStr === todayStr;
+      return key === todayStr;
     }
 
     if (dateFilter === 'WEEK') {
-      const d = new Date(dateStr);
-      const now = new Date();
-      const diffTime = now.getTime() - d.getTime();
-      const diffDays = diffTime / (1000 * 3600 * 24);
-      return diffDays >= 0 && diffDays <= 7;
+      const [y, m, d] = todayStr.split('-').map(Number);
+      const from = new Date(y, m - 1, d - 7);
+      const fromStr = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+      return key >= fromStr && key <= todayStr;
     }
 
     if (dateFilter === 'MONTH') {
-      const currentMonth = todayStr.substring(0, 7); // 'YYYY-MM'
-      return dateStr.startsWith(currentMonth);
+      return key.startsWith(todayStr.substring(0, 7)); // 'YYYY-MM'
     }
 
     if (dateFilter === 'CUSTOM') {
       if (!customStartDate || !customEndDate) return true;
-      return dateStr >= customStartDate && dateStr <= customEndDate;
+      return inBusinessRange(item, customStartDate, customEndDate);
     }
 
     return true;
@@ -96,7 +97,7 @@ export const Reports: React.FC = () => {
   const filteredInvoices = useMemo(() => {
     return invoices.filter(inv => {
       // Date Check
-      if (!isDateInRange(inv.date)) return false;
+      if (!isDateInRange(inv)) return false;
 
       // Branch Check
       const invBranch = inv.branchId || 'MARG';
@@ -116,7 +117,7 @@ export const Reports: React.FC = () => {
     return purchases.filter(p => {
       if (p.isDeleted) return false;
       // Date Check
-      if (!isDateInRange(p.date)) return false;
+      if (!isDateInRange(p)) return false;
 
       // Branch Check
       const pBranch = p.branchId || 'MARG';
@@ -273,13 +274,13 @@ export const Reports: React.FC = () => {
   const dateFilterLabel = useMemo(() => {
     switch (dateFilter) {
       case 'TODAY':
-        return `اليوم (${todayStr})`;
+        return `اليوم (${todayStr}) — ${businessWindowLabel(todayStr, todayStr)}`;
       case 'WEEK':
         return 'آخر 7 أيام';
       case 'MONTH':
         return `هذا الشهر (${todayStr.substring(0, 7)})`;
       case 'CUSTOM':
-        return `من ${customStartDate} إلى ${customEndDate}`;
+        return `من ${customStartDate} إلى ${customEndDate} — ${businessWindowLabel(customStartDate, customEndDate)}`;
       case 'ALL':
       default:
         return 'كافة الفترات';

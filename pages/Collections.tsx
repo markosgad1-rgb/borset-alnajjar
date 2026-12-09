@@ -1,13 +1,18 @@
+import { EditEntryModal } from '../components/EditEntryModal';
+import { canDo as __canDoEdit } from '../utils/permissions';
+import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
-import { Banknote, Save, Search, CheckCircle, AlertCircle, Building2, Wallet, Smartphone, History, Building, MapPin, Check, X } from 'lucide-react';
+import { Pencil, Banknote, Save, Search, CheckCircle, AlertCircle, Building2, Wallet, Smartphone, History, Building, MapPin, Check, X } from 'lucide-react';
 import { PaymentMethod, BranchId, BRANCHES, getBranchAreas, Customer } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useDialog } from '../utils/useDialog';
 
 export const Collections: React.FC = () => {
-  const { customers, invoices, addCollection, treasury, customerBalanceOf, userScope } = useERP();
+  const { customers, invoices, addCollection, treasury, customerBalanceOf, userScope, editTreasuryEntry, currentUser: __meC } = useERP();
   const { notify, dialog } = useDialog();
+  const canEditEntry = __canDoEdit(__meC, 'treasury.editEntry');
+  const [editingEntry, setEditingEntry] = useState<any>(null);
   
   const [selectedBranch, setSelectedBranch] = useState<BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'MARG');
   const [selectedArea, setSelectedArea] = useState<string>('ALL');
@@ -226,9 +231,7 @@ export const Collections: React.FC = () => {
     const q = colSearch.trim().toLowerCase().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/,/g, '');
     const pmLabel: any = { CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس' };
     return recentCollections.filter((t: any) => {
-      const d = String(t.date || '').slice(0, 10);
-      if (colFrom && d < colFrom) return false;
-      if (colTo && d > colTo) return false;
+      if (!inBusinessRange(t, colFrom, colTo)) return false;
       if (colPm && t.paymentMethod !== colPm) return false;
       if (!q) return true;
       const hay = [t.description, t.date, t.amount, t.credit, t.debit, t.paymentMethod, pmLabel[t.paymentMethod], t.entityName, t.customerName, t.supplierName, t.invoiceNumber].filter(v => v !== undefined && v !== null).join(' ').toLowerCase().replace(/,/g, '');
@@ -705,6 +708,7 @@ export const Collections: React.FC = () => {
           </div>
           <input type="date" value={colFrom} onChange={e => setColFrom(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="من تاريخ" />
           <input type="date" value={colTo} onChange={e => setColTo(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="إلى تاريخ" />
+          {(colFrom || colTo) && <span className="text-[11px] text-gray-500 self-center">{businessWindowLabel(colFrom, colTo)}</span>}
           <select value={colPm} onChange={e => setColPm(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs bg-white">
             <option value="">كل الخزن</option>
             <option value="CASH">خزنة كاش</option>
@@ -733,6 +737,7 @@ export const Collections: React.FC = () => {
                   <th className="p-3">الحساب / الخزنة</th>
                   <th className="p-3">البيان</th>
                   <th className="p-3 text-emerald-700 font-bold">المبلغ المسدد</th>
+                  {canEditEntry && <th className="p-3 w-16 text-center">تعديل</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -762,6 +767,11 @@ export const Collections: React.FC = () => {
                     <td className="p-3 font-bold text-emerald-600 font-mono text-sm">
                       {t.credit > 0 ? `${t.credit.toLocaleString()} ج.م` : (t.amount ? `${t.amount.toLocaleString()} ج.م` : '-')}
                     </td>
+                    {canEditEntry && (
+                      <td className="p-3 text-center whitespace-nowrap">
+                        <button type="button" onClick={(e) => { e.stopPropagation(); setEditingEntry(t); }} className="p-1.5 text-brand-600 hover:bg-brand-50 rounded-lg" title="تعديل التحصيل"><Pencil className="w-4 h-4" /></button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -782,6 +792,10 @@ export const Collections: React.FC = () => {
         </div>
       </div>
 
+      {editingEntry && (
+        <EditEntryModal entry={editingEntry} treasury={treasury} onClose={() => setEditingEntry(null)}
+          onSave={async (patch) => { const r = await editTreasuryEntry(editingEntry.id, patch); if (r.success) notify('تم تعديل التحصيل وتصحيح رصيد العميل والخزنة.'); return r; }} />
+      )}
       {dialog}
     </div>
   );

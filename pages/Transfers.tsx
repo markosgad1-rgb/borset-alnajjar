@@ -1,9 +1,11 @@
+import { EditEntryModal } from '../components/EditEntryModal';
+import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
 import { 
   ArrowRightLeft, Save, Search, AlertCircle, ArrowDownCircle, ArrowUpCircle, 
   Users, Truck, Briefcase, Wallet, Building2, Smartphone, Building, MapPin, Check, X,
-  History, Trash2, CheckCircle
+  History, Trash2, CheckCircle, Pencil
 } from 'lucide-react';
 import { PaymentMethod, BranchId, BRANCHES, getBranchAreas, Customer, Supplier, Employee } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
@@ -13,12 +15,13 @@ import { calculateSupplierBalance } from '../utils/supplierStatement';
 import { CustomerToSupplierTransfer } from '../components/CustomerToSupplierTransfer';
 
 export const Transfers: React.FC = () => {
-  const { customers, suppliers, employees, treasury, rawPurchases: purchases, addTransfer, deleteTransfer, markTransfersReviewed, customerBalanceOf, userScope } = useERP();
+  const { customers, suppliers, employees, treasury, rawPurchases: purchases, addTransfer, deleteTransfer, editTreasuryEntry, markTransfersReviewed, customerBalanceOf, userScope } = useERP();
   // رصيد المورد بيتحسب من كشف حسابه (نفس المصدر في صفحة الموردين)، مش من الرقم المخزّن
   const balanceOf = (e: any): number => (entityType === 'SUPPLIER' ? calculateSupplierBalance(e as Supplier, purchases) : entityType === 'CUSTOMER' ? customerBalanceOf(e) : e.balance);
   const __me = useERP().currentUser;
   const { confirm: askConfirm, notify, dialog } = useDialog();
   
+  const [editingEntry, setEditingEntry] = useState<any>(null);
   const [entityType, setEntityType] = useState<'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'>('CUSTOMER');
   
   const [selectedBranch, setSelectedBranch] = useState<BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'MARG');
@@ -302,9 +305,7 @@ export const Transfers: React.FC = () => {
     const q = trSearch.trim().toLowerCase().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/,/g, '');
     const pmLabel: any = { CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس' };
     return recentTransfers.filter((t: any) => {
-      const d = String(t.date || '').slice(0, 10);
-      if (trFrom && d < trFrom) return false;
-      if (trTo && d > trTo) return false;
+      if (!inBusinessRange(t, trFrom, trTo)) return false;
       if (trPm && t.paymentMethod !== trPm) return false;
       if (!q) return true;
       const hay = [t.description, t.date, t.amount, t.credit, t.debit, t.paymentMethod, pmLabel[t.paymentMethod], t.entityName, t.customerName, t.supplierName, t.invoiceNumber].filter(v => v !== undefined && v !== null).join(' ').toLowerCase().replace(/,/g, '');
@@ -1028,6 +1029,7 @@ export const Transfers: React.FC = () => {
           </div>
           <input type="date" value={trFrom} onChange={e => setTrFrom(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="من تاريخ" />
           <input type="date" value={trTo} onChange={e => setTrTo(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs" title="إلى تاريخ" />
+          {(trFrom || trTo) && <span className="text-[11px] text-gray-500 self-center">{businessWindowLabel(trFrom, trTo)}</span>}
           <select value={trPm} onChange={e => setTrPm(e.target.value)} className="px-2 py-2 border border-gray-200 rounded-lg text-xs bg-white">
             <option value="">كل الخزن</option>
             <option value="CASH">خزنة كاش</option>
@@ -1154,6 +1156,14 @@ export const Transfers: React.FC = () => {
                             <Check size={14} /> تمت المراجعة
                           </button>
                         )}
+                        {canDo(__me, 'treasury.editEntry') && (<button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); setEditingEntry(t); }}
+                          className="p-1.5 text-brand-600 hover:bg-brand-50 rounded-lg transition-colors cursor-pointer"
+                          title="تعديل التحويل"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>)}
                         {canDo(__me, 'transfer.delete') && (<button
                           type="button"
                           onClick={(e) => {
@@ -1187,6 +1197,10 @@ export const Transfers: React.FC = () => {
         </div>
       </div>
 
+      {editingEntry && (
+        <EditEntryModal entry={editingEntry} treasury={treasury} onClose={() => setEditingEntry(null)}
+          onSave={async (patch) => { const r = await editTreasuryEntry(editingEntry.id, patch); if (r.success) notify('تم تعديل التحويل وتصحيح رصيد الطرف والخزنة.'); return r; }} />
+      )}
       {dialog}
     </div>
   );

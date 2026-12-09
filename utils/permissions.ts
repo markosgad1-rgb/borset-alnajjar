@@ -73,6 +73,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('ledger.clear', 'تصفير كشف حساب كامل', p => !!p.canDeleteLedgers),
     ac('transfer.review', 'مراجعة واعتماد التحويلات الجديدة (والتنبيه بها)', () => false),
     ac('transfer.delete', 'حذف تحويل', open),
+    ac('treasury.editEntry', 'تعديل تحصيل / تحويل (المبلغ، الحساب، التاريخ، الملاحظات)', () => false),
     ac('treasury.manage', 'تحويل نقدية بين الإدارات / رصيد افتتاحي', p => !!p.canManageTreasury),
     ac('treasury.clear', 'تصفير الخزنة', p => !!p.canDeleteLedgers),
     ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),

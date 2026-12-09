@@ -23,6 +23,7 @@ import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
 import { canDo, getPermLabel, canFeature } from '../utils/permissions';
 import { statementBalanceOf, safeToAutoAlign, getInvoiceStatementBalances } from '../utils/customerStatement';
 import { getUserScope, inScope, customerInScope, UserScope } from '../utils/userScope';
+import { isEditableEntry, isCollectionEntry, entryEntity, entryIsIncoming, entryAmount, parseEntryNotes } from '../utils/treasuryEdit';
 
 interface ERPContextType {
   products: Product[];
@@ -121,6 +122,7 @@ interface ERPContextType {
   }) => Promise<void>;
   addCustomerToSupplierTransfer: (data: { customerCode: string; supplierCode: string; amount: number; date: string; notes?: string; paymentMethod: PaymentMethod }) => Promise<{ success: boolean; message?: string }>;
   deleteTransfer: (id: string) => Promise<{ success: boolean; message?: string }>;
+  editTreasuryEntry: (id: string, patch: { amount: number; paymentMethod: PaymentMethod; date: string; notes: string }) => Promise<{ success: boolean; message?: string }>;
   addExpense: (data: {
     branchId?: BranchId;
     name: string;
@@ -4149,6 +4151,130 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return { success: true };
   };
 
+  // تعديل تحصيل / تحويل غلط (مبلغ، حساب، تاريخ، ملاحظات) في مكانه: بنصحّح رصيد الطرف وكشف حسابه والخزنة مع بعض.
+  // نفس معادلات التسجيل بالظبط، والفرق بس هو اللي بيتطبق. أي شك في تطابق البيانات = رفض من غير ما حاجة تتغير.
+  const editTreasuryEntry = async (entryId: string, patch: { amount: number; paymentMethod: PaymentMethod; date: string; notes: string }): Promise<{ success: boolean; message?: string }> => {
+    const fail = (message: string) => ({ success: false, message });
+    try {
+      const main: any = treasury.find(x => x.id === entryId);
+      if (!main) return fail('الحركة غير موجودة في سجل الخزنة');
+      if (!isEditableEntry(main)) return fail('النوع ده من الحركات مش قابل للتعديل من هنا');
+      const sc = getUserScope(currentUser);
+      if (sc.restricted && (main.branchId || 'MARG') !== sc.branch) return fail('الحركة خارج نطاق فرعك');
+      const newAmt = Math.round(Number(patch.amount) * 100) / 100;
+      if (!(newAmt > 0)) return fail('المبلغ غير صحيح');
+      if (!patch.paymentMethod) return fail('اختر الحساب');
+
+      // تحويل عميل ← مورد: نصفين بنعدّلهم مع بعض (المبلغ/الحساب/التاريخ بس)
+      const partner: any = main.groupId ? treasury.find(x => x.groupId === main.groupId && x.id !== main.id) : undefined;
+      const entries: any[] = partner ? [main, partner] : [main];
+
+      type Plan = { t: any; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; code: string; ent: any; idx: number; delta: number; newChange: number; incoming: boolean; oldAmt: number; fullDate: string; histDate: string; newDesc: string; newHistDesc: string };
+      const plans: Plan[] = [];
+      const nowD = new Date();
+      for (const t of entries) {
+        const { entityType, entityCode } = entryEntity(t);
+        if (!entityType || !entityCode) return fail('مش قادر أحدد الطرف المرتبط بالحركة. احذفها وسجلها من جديد.');
+        const ent: any = entityType === 'CUSTOMER' ? customers.find(x => x.code === entityCode)
+          : entityType === 'SUPPLIER' ? suppliers.find(x => x.code === entityCode)
+          : employees.find(x => x.code === entityCode);
+        if (!ent) return fail('الطرف المرتبط بالحركة غير موجود');
+        const incoming = entryIsIncoming(t);
+        const oldAmt = entryAmount(t);
+        const chg = (a: number) => entityType === 'CUSTOMER' ? (incoming ? a : -a) : (incoming ? -a : a);
+        const hist: any[] = Array.isArray(ent.history) ? ent.history : [];
+        const idx = hist.findIndex((h: any) => h && (h.transferId === t.id || h.paymentId === t.id || h.id === `trans_${t.id}` || h.id === `cust_pay_${t.id}`));
+        if (idx < 0) return fail('مش لاقي الحركة دي في كشف حساب الطرف. احذفها وسجلها من جديد عشان الأرقام ماتتلخبطش.');
+        const h = hist[idx];
+        if (Math.abs(Math.abs(Number(h.amount) || 0) - oldAmt) > 0.01) return fail('مبلغ الحركة في الخزنة مختلف عن كشف الحساب. راجعها الأول قبل التعديل.');
+
+        const oldDateOnly = (String(t.date || '').match(/\d{4}-\d{2}-\d{2}/) || [''])[0];
+        const newDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(patch.date || '')) ? patch.date : oldDateOnly;
+        const dateChanged = !!newDateOnly && newDateOnly !== oldDateOnly;
+        const timePart = String(t.date || '').slice(10).trim() || nowD.toTimeString().split(' ')[0];
+        const fullDate = dateChanged ? `${newDateOnly} ${timePart}` : t.date;
+        const histDate = dateChanged ? newDateOnly : h.date;
+
+        let newDesc = t.description;
+        let newHistDesc = h.description;
+        const notesNew = String(patch.notes || '').trim();
+        const pn = parseEntryNotes(t);
+        if (!partner && notesNew !== pn.notes.trim()) {
+          if (!pn.ok) return fail('مش قادر أعدّل البيان ده. احذف الحركة وسجلها من جديد.');
+          newDesc = `${pn.head}${pn.invPart}${notesNew ? ` - ${notesNew}` : ''}`;
+          const generic = /^(دفعة|صرف لعميل|استلام من مورد|صرف|استرداد)( \(.*\))?$|^(صرف راتب \/ سلفة|استرداد سلفة)$/;
+          if (generic.test(String(h.description || ''))) {
+            const base = entityType === 'CUSTOMER' ? (incoming ? 'دفعة' : 'صرف لعميل')
+              : entityType === 'SUPPLIER' ? (incoming ? 'استلام من مورد' : 'دفعة')
+              : (incoming ? 'استرداد' : 'صرف');
+            const dflt = entityType === 'EMPLOYEE' ? (incoming ? 'استرداد سلفة' : 'صرف راتب / سلفة') : base;
+            newHistDesc = notesNew ? `${base} (${notesNew})` : dflt;
+          }
+        }
+        plans.push({ t, entityType, code: entityCode, ent, idx, delta: chg(newAmt) - chg(oldAmt), newChange: chg(newAmt), incoming, oldAmt, fullDate, histDate, newDesc, newHistDesc });
+      }
+
+      const who = (currentUser as any)?.fullName || (currentUser as any)?.username || '';
+      const nowIso = nowD.toISOString();
+      const done: Plan[] = [];
+      const lines: string[] = [];
+      try {
+        for (const p of plans) {
+          const hist: any[] = [...(p.ent.history || [])];
+          hist[p.idx] = { ...hist[p.idx], amount: p.newChange, date: p.histDate, description: p.newHistDesc };
+          const newBalance = (Number(p.ent.balance) || 0) + p.delta;
+          if (p.entityType === 'CUSTOMER') await updateCustomer(p.code, { balance: newBalance, currentBalance: newBalance, history: hist });
+          else if (p.entityType === 'SUPPLIER') await updateSupplier(p.code, { balance: newBalance, history: hist });
+          else await updateEmployee(p.code, { balance: newBalance, history: hist });
+          done.push(p);
+
+          const nt: any = {
+            ...p.t,
+            amount: newAmt,
+            credit: p.incoming ? newAmt : 0,
+            debit: p.incoming ? 0 : newAmt,
+            paymentMethod: patch.paymentMethod,
+            date: p.fullDate,
+            description: p.newDesc,
+            editedAt: nowIso,
+            editedBy: who,
+            ...(p.t.source === 'TRANSFER' && !canDo(currentUser, 'transfer.review') ? { reviewStatus: 'PENDING_REVIEW', reviewedBy: undefined, reviewedAt: undefined } : {})
+          };
+          setTreasury(prev => prev.map(x => (x.id === p.t.id ? nt : x)));
+          if (isOnline) {
+            try { await setDoc(doc(db, 'treasury', p.t.id), cleanDoc(nt)); } catch (e) { handleFirebaseError(e); }
+          }
+          lines.push(`${p.entityType === 'CUSTOMER' ? 'العميل' : p.entityType === 'SUPPLIER' ? 'المورد' : 'الموظف'}: ${p.ent.name} (${p.code}) - الرصيد: ${opMoney(p.ent.balance)} ← ${opMoney(newBalance)}`);
+        }
+      } catch (e: any) {
+        // رجوع لو حصل خطأ في النص الثاني
+        for (const p of done) {
+          try {
+            const hist: any[] = [...(p.ent.history || [])];
+            if (p.entityType === 'CUSTOMER') await updateCustomer(p.code, { balance: p.ent.balance, currentBalance: p.ent.balance, history: hist });
+            else if (p.entityType === 'SUPPLIER') await updateSupplier(p.code, { balance: p.ent.balance, history: hist });
+            else await updateEmployee(p.code, { balance: p.ent.balance, history: hist });
+            setTreasury(prev => prev.map(x => (x.id === p.t.id ? p.t : x)));
+            if (isOnline) await setDoc(doc(db, 'treasury', p.t.id), cleanDoc(p.t));
+          } catch {}
+        }
+        return fail('حصل خطأ أثناء التعديل وتم الرجوع للقيم القديمة: ' + (e?.message || e));
+      }
+
+      const oldMain = plans[0];
+      logOp('update', `تعديل ${isCollectionEntry(main) ? 'تحصيل' : 'تحويل'}: ${main.description}`, [
+        `المبلغ: ${opMoney(oldMain.oldAmt)} ← ${opMoney(newAmt)}`,
+        `الحساب: ${opPm(main.paymentMethod)} ← ${opPm(patch.paymentMethod)}`,
+        `التاريخ: ${main.date} ← ${oldMain.fullDate}`,
+        ...(!partner && oldMain.newDesc !== main.description ? [`البيان: ${main.description} ← ${oldMain.newDesc}`] : []),
+        ...lines
+      ], entryId);
+      return { success: true };
+    } catch (e: any) {
+      return fail(e?.message || 'حصل خطأ غير متوقع');
+    }
+  };
+
   const deleteTransfer = async (transferId: string): Promise<{ success: boolean; message?: string }> => {
     try {
       const target = treasury.find(t => t.id === transferId);
@@ -4287,25 +4413,32 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
        `المبلغ: ${opMoney(data.amount)}`, `الحساب: ${opPm(data.paymentMethod)}`, `الفرع: ${opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
        ...(data.notes ? [`ملاحظات: ${data.notes}`] : [])
      ]);
-     const tId = `OP${Date.now()}`;
+     const nowOp = new Date();
+     const tId = `OP${nowOp.getTime()}`;
      const description = `رصيد افتتاحي ${data.notes ? `- ${data.notes}` : ''}`;
      const branchId: BranchId = data.branchId || 'MARG';
+     // نفس باقي الحركات: التاريخ بالوقت + وقت التسجيل، علشان يظهر في مكانه الصحيح بعد الإقفال وفي فلتر يوم العمل
+     const opDate = (data.date && data.date.includes(':')) ? data.date : `${data.date || nowOp.toISOString().split('T')[0]} ${nowOp.toTimeString().split(' ')[0]}`;
      
      const transaction: TreasuryTransaction = {
          id: tId,
          branchId,
-         date: data.date,
+         date: opDate,
          credit: data.amount,
          debit: 0,
          balance: 0,
          paymentMethod: data.paymentMethod,
-         description
+         description,
+         type: 'INCOME',
+         amount: data.amount,
+         createdAt: nowOp.toISOString(),
+         timestamp: nowOp.getTime()
      };
      
+     // الحركة بتظهر فوراً (التحديث المحلي)، وبعدين بتتحفظ في قاعدة البيانات
+     setTreasury(prev => [transaction, ...prev.filter(t => t.id !== tId)]);
      if (isOnline) {
         try { await setDoc(doc(db, 'treasury', tId), cleanDoc(transaction)); } catch (e) { handleFirebaseError(e); }
-     } else {
-        setTreasury(prev => [...prev, transaction]);
      }
   };
 
@@ -5767,6 +5900,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gMarkTransfersReviewed = gate('transfer.review', markTransfersReviewed);
   const gClearAllInvoices = gate('invoice.clearAll', clearAllInvoices, false);
   const gDeleteTransfer = gate('transfer.delete', deleteTransfer, noPerm('transfer.delete'));
+  const gEditTreasuryEntry = gate('treasury.editEntry', editTreasuryEntry, noPerm('treasury.editEntry'));
   const gAddCustomer = gate('customer.add', addCustomer);
   const gUpdateCustomer = gate('customer.edit', updateCustomer);
   const gDeleteCustomer = gate('customer.delete', deleteCustomer);
@@ -5927,7 +6061,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice,
-      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
+      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
       seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, updateSystemLogo,

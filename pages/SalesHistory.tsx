@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
+import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import { 
   Calendar, 
   Search, 
@@ -37,7 +38,7 @@ export const SalesHistory: React.FC = () => {
   const canEditInvoices = canDo(currentUser, 'invoice.edit');
   const canEditPrices = canDo(currentUser, 'price.edit');
 
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(currentBusinessDay());
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'ALL');
   // فلتر المراجعة: ALL = الكل، PENDING = لم تُراجع (من كل التواريخ)، REVIEWED = تمت مراجعتها
@@ -210,7 +211,7 @@ export const SalesHistory: React.FC = () => {
       if (inv.isDeleted) return false;
       // فواتير عميل محذوف (في سلة المهملات) متظهرش، وبترجع مع استرجاعه
       if (customers.some(c => c.isDeleted && c.code === inv.customerCode)) return false;
-      const matchesDate = reviewFilter === 'PENDING' || inv.date === selectedDate;
+      const matchesDate = reviewFilter === 'PENDING' || businessKey(inv) === selectedDate;
       const isPendingReview = inv.reviewStatus === 'PENDING_REVIEW';
       if (reviewFilter === 'PENDING' && !isPendingReview) return false;
       if (reviewFilter === 'REVIEWED' && isPendingReview) return false;
@@ -525,6 +526,7 @@ export const SalesHistory: React.FC = () => {
               value={selectedDate}
               onChange={e => setSelectedDate(e.target.value)}
             />
+            {selectedDate && reviewFilter !== 'PENDING' && <div className="text-[11px] text-gray-500 mt-1">{businessWindowLabel(selectedDate, selectedDate)}</div>}
           </div>
 
           <div>

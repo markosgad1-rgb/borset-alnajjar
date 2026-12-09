@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef } from 'react';
+import { inBusinessRange, businessWindowLabel, entryMs, currentBusinessDay } from '../utils/businessDay';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
 import { 
   Wallet, 
@@ -189,7 +190,7 @@ export const Treasury: React.FC = () => {
   const isIncomeTx = (t: any) => (t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE'));
 
   // Filter transactions by selected branch and payment method
-  const sortedTransactions = useMemo(() => {
+  const allSortedTransactions = useMemo(() => {
     return [...treasury]
       .filter(t => {
         const itemBranch = t.branchId || 'MARG';
@@ -197,8 +198,7 @@ export const Treasury: React.FC = () => {
         const normalizedMethod = t.paymentMethod || 'CASH';
         const methodMatch = selectedFilter === 'ALL' || normalizedMethod === selectedFilter;
         if (!(branchMatch && methodMatch)) return false;
-        if (dateFrom && String(t.date || '').slice(0, 10) < dateFrom) return false;
-        if (dateTo && String(t.date || '').slice(0, 10) > dateTo) return false;
+        if (!inBusinessRange(t, dateFrom, dateTo)) return false;
         if (opFilter === 'IN' && !isIncomeTx(t)) return false;
         if (opFilter === 'OUT' && isIncomeTx(t)) return false;
         if (!['ALL', 'IN', 'OUT'].includes(opFilter) && classifyTx(t) !== opFilter) return false;
@@ -246,10 +246,43 @@ export const Treasury: React.FC = () => {
       });
   }, [treasury, selectedBranchFilter, selectedFilter, searchText, dateFrom, dateTo, opFilter]);
 
+  // ---- العرض الافتراضي: من آخر إقفال لكل (فرع، حساب) — للعرض فقط، مفيش بيانات بتتغير ----
+  const [showSinceClose, setShowSinceClose] = useState(true);
+  const creationMs = (t: any): number => {
+    if (typeof t.timestamp === 'number' && t.timestamp > 1.4e12 && t.timestamp < 4e12) return t.timestamp;
+    const m = String(t.id || '').match(/(\d{13})(?!\d)/);
+    if (m && Number(m[1]) > 1.4e12 && Number(m[1]) < 4e12) return Number(m[1]);
+    if (t.createdAt) { const p = Date.parse(t.createdAt); if (!isNaN(p)) return p; }
+    return entryMs(t);
+  };
+  const closeCuts = useMemo(() => {
+    const cuts: Record<string, { ms: number; groupId: any }> = {};
+    treasury.forEach((t: any) => {
+      if (t.source !== 'DAY_CLOSE') return;
+      const k = `${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}`;
+      const ms = creationMs(t);
+      if (!cuts[k] || ms > cuts[k].ms) cuts[k] = { ms, groupId: t.groupId };
+    });
+    return cuts;
+  }, [treasury]);
+  const hasCloseCuts = Object.keys(closeCuts).length > 0;
+  useEffect(() => { setShowSinceClose(true); }, [lastClose?.groupId]);
+  const sinceCloseActive = showSinceClose && hasCloseCuts && !searchText.trim() && !dateFrom && !dateTo && opFilter === 'ALL';
+  const sortedTransactions = useMemo(() => {
+    if (!sinceCloseActive) return allSortedTransactions;
+    return allSortedTransactions.filter((t: any) => {
+      const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}`];
+      if (!cut) return true;
+      if ((t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN') && t.groupId === cut.groupId) return true;
+      return creationMs(t) >= cut.ms;
+    });
+  }, [allSortedTransactions, sinceCloseActive, closeCuts]);
+  const hiddenBeforeClose = allSortedTransactions.length - sortedTransactions.length;
+
   const shownTotals = useMemo(() => {
     let inc = 0, out = 0;
     sortedTransactions.forEach((t: any) => {
-      if (t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN') return; // الإقفال والافتتاحي مش إيراد ولا مصروف
+      if (t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN' || String(t.description || '').startsWith('رصيد افتتاحي')) return; // الإقفال والافتتاحي مش إيراد ولا مصروف
       if (isIncomeTx(t)) inc += Number(t.credit || t.amount || 0);
       else out += Number(t.debit || t.amount || 0);
     });
@@ -373,21 +406,30 @@ export const Treasury: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {canDo(currentUser, 'treasury.manage') && (
-            <>
-              <button 
-                onClick={() => setShowCashTransferModal(true)}
-                className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold hover:bg-indigo-100 transition-colors shadow-xs"
-              >
-                <ArrowLeftRight size={16} /> تحويل نقدية بين الإدارات
-              </button>
+            <button 
+              onClick={() => setShowCashTransferModal(true)}
+              className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold hover:bg-indigo-100 transition-colors shadow-xs"
+            >
+              <ArrowLeftRight size={16} /> تحويل نقدية بين الإدارات
+            </button>
+          )}
 
-              <button 
-                onClick={() => setShowOpeningModal(true)}
-                className="flex items-center gap-1.5 bg-blue-600 text-white px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold hover:bg-blue-700 transition-colors shadow-xs"
-              >
-                <PlusCircle size={16} /> رصيد افتتاحي
-              </button>
-            </>
+          {(canDo(currentUser, 'treasury.manage') || canDo(currentUser, 'treasury.close')) && (
+            <button 
+              onClick={() => {
+                // نفتح على الفرع والحساب اللي واقف عليهم دلوقتي علشان تضيف الرصيد بسرعة
+                setOpeningForm(f => ({
+                  ...f,
+                  branchId: selectedBranchFilter !== 'ALL' ? (selectedBranchFilter as BranchId) : f.branchId,
+                  paymentMethod: selectedFilter !== 'ALL' ? (selectedFilter as PaymentMethod) : f.paymentMethod,
+                  date: currentBusinessDay()
+                }));
+                setShowOpeningModal(true);
+              }}
+              className="flex items-center gap-1.5 bg-blue-600 text-white px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold hover:bg-blue-700 transition-colors shadow-xs"
+            >
+              <PlusCircle size={16} /> رصيد افتتاحي
+            </button>
           )}
 
           {canDo(currentUser, 'treasury.close') && (
@@ -628,12 +670,26 @@ export const Treasury: React.FC = () => {
                 <option value="CLOSING">إقفال يوم</option>
               </select>
             </div>
+            {(dateFrom || dateTo) && <span className="text-[11px] text-gray-500 pb-2">{businessWindowLabel(dateFrom, dateTo)}</span>}
             {(searchText || dateFrom || dateTo || opFilter !== 'ALL') && (
               <button onClick={() => { setSearchText(''); setDateFrom(''); setDateTo(''); setOpFilter('ALL'); }} className="px-3 py-1.5 rounded-lg border text-xs font-bold text-gray-600 bg-gray-50 hover:bg-gray-100">مسح الفلاتر</button>
             )}
           </div>
+          {sinceCloseActive && hiddenBeforeClose > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">
+              <span>السجل معروض من آخر إقفال لكل حساب. فيه {hiddenBeforeClose} حركة أقدم مخفية من العرض فقط (الأرصدة مش متأثرة).</span>
+              <button type="button" onClick={() => setShowSinceClose(false)} className="font-bold underline">عرض كل السجل</button>
+              <span className="text-amber-700">أو اختر تاريخ / ابحث وهتظهر لك الحركات القديمة.</span>
+            </div>
+          )}
+          {!showSinceClose && hasCloseCuts && !searchText.trim() && !dateFrom && !dateTo && opFilter === 'ALL' && (
+            <div className="flex items-center gap-2 text-xs text-gray-600">
+              <span>معروض كل السجل.</span>
+              <button type="button" onClick={() => setShowSinceClose(true)} className="font-bold underline">الرجوع للعرض من آخر إقفال</button>
+            </div>
+          )}
           <div className="flex flex-wrap gap-3 text-xs font-bold">
-            <span className="text-gray-500">المعروض: {sortedTransactions.length} حركة</span>
+            <span className="text-gray-500">المعروض: {sortedTransactions.length} حركة{sinceCloseActive && hiddenBeforeClose > 0 ? ' (من آخر إقفال)' : ''}</span>
             <span className="text-gray-300 text-[10px]">ترتيب v95</span>
             <span className="text-green-700">إجمالي الوارد: {shownTotals.inc.toLocaleString()} ج.م</span>
             <span className="text-red-600">إجمالي الصادر: {shownTotals.out.toLocaleString()} ج.م</span>

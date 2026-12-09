@@ -1,0 +1,90 @@
+// يوم العمل: من الساعة 8 صباحاً إلى 8 صباحاً اليوم التالي.
+// للفلترة والعرض فقط — مفيش أي تاريخ متخزن بيتغير، ولا رصيد ولا معادلة بتتأثر.
+// لتغيير الساعة عدّل الرقم ده بس:
+export const BUSINESS_DAY_START_HOUR: number = 8;
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const localDateStr = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const isTs = (n: any) => typeof n === 'number' && n > 1.4e12 && n < 4e12;
+
+/** وقت الحركة بالمللي ثانية (أفضل تقدير): تاريخ + وقت مكتوب، أو وقت التسجيل، أو منتصف يوم التاريخ لو مفيش وقت. */
+export function entryMs(item: any): number {
+  if (!item) return 0;
+  const raw = String(item.date ?? '').trim();
+  const dm = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
+
+  // تاريخ ISO كامل بمنطقة زمنية (مثلاً 2026-12-09T10:20:00.000Z)
+  if (dm && /T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(raw)) {
+    const p = Date.parse(raw);
+    if (!isNaN(p)) return p;
+  }
+
+  if (dm) {
+    const y = Number(dm[1]), mo = Number(dm[2]) - 1, d = Number(dm[3]);
+    // وقت مكتوب في نص التاريخ نفسه
+    const tm = raw.slice(dm[0].length).match(/(\d{1,2}):(\d{2})/);
+    // أو في حقل time (الفواتير)
+    const tm2 = tm || (typeof item.time === 'string' ? item.time.match(/(\d{1,2}):(\d{2})/) : null);
+    if (tm2) return new Date(y, mo, d, Number(tm2[1]), Number(tm2[2])).getTime();
+
+    // تاريخ بس: نستعين بوقت التسجيل لو بيخص نفس اليوم، وإلا نعتبرها منتصف النهار (جوه يومها)
+    const noon = new Date(y, mo, d, 12, 0).getTime();
+    const cands: number[] = [];
+    if (isTs(item.timestamp)) cands.push(item.timestamp);
+    if (item.createdAt) { const p = Date.parse(item.createdAt); if (!isNaN(p)) cands.push(p); }
+    const idm = String(item.id || '').match(/(\d{13})(?!\d)/);
+    if (idm && isTs(Number(idm[1]))) cands.push(Number(idm[1]));
+    const dateStr = `${dm[1]}-${dm[2]}-${dm[3]}`;
+    for (const c of cands) {
+      const dt = new Date(c);
+      if (localDateStr(dt) === dateStr || dt.toISOString().slice(0, 10) === dateStr) return c;
+    }
+    return noon;
+  }
+
+  if (isTs(item.timestamp)) return item.timestamp;
+  if (item.createdAt) { const p = Date.parse(item.createdAt); if (!isNaN(p)) return p; }
+  return 0;
+}
+
+/** يوم العمل (YYYY-MM-DD) اللي بتتبعه الحركة: الساعات من 12 بالليل لـ 8 الصبح بتتبع اليوم اللي قبله. */
+export function businessKey(item: any): string {
+  const ms = entryMs(item);
+  if (!ms) return String(item?.date ?? '').slice(0, 10);
+  return localDateStr(new Date(ms - BUSINESS_DAY_START_HOUR * 3600 * 1000));
+}
+
+/** يوم العمل الحالي */
+export function currentBusinessDay(): string {
+  return localDateStr(new Date(Date.now() - BUSINESS_DAY_START_HOUR * 3600 * 1000));
+}
+
+/** هل الحركة داخل الفترة من/إلى (كل واحدة اختيارية)؟ */
+export function inBusinessRange(item: any, from?: string, to?: string): boolean {
+  if (!from && !to) return true;
+  const k = businessKey(item);
+  if (from && k < from) return false;
+  if (to && k > to) return false;
+  return true;
+}
+
+const addDay = (s: string, n: number) => {
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return `${dt.getDate()}/${dt.getMonth() + 1}`;
+};
+const hourLabel = () => {
+  const h = BUSINESS_DAY_START_HOUR;
+  return h === 0 ? '12 منتصف الليل' : h < 12 ? `${h} ص` : h === 12 ? '12 ظهراً' : `${h - 12} م`;
+};
+
+/** نص توضيحي للفترة الفعلية، أو '' لو مفيش فلتر تاريخ */
+export function businessWindowLabel(from?: string, to?: string): string {
+  if (!from && !to) return '';
+  const h = hourLabel();
+  const f = from ? `من ${addDay(from, 0)} الساعة ${h}` : '';
+  const t = to ? `إلى ${addDay(to, 1)} الساعة ${h}` : (from ? '' : '');
+  if (from && !to) return `${f} وما بعده`;
+  if (!from && to) return `${t} وما قبله`;
+  return `${f} ${t}`;
+}
