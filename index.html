@@ -45,6 +45,13 @@
       }
     </script>
     <style>
+      /* مؤشر الماوس فوق خانات إدخال البيانات: شكل واضح (أسود بحافة بيضا) يبان على أي خلفية - عرض فقط */
+      @media screen {
+        input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="range"]):not([type="file"]):not([type="color"]):not([readonly]),
+        textarea {
+          cursor: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2724%27 height=%2724%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M8 3h8M8 21h8M12 3v18%27 fill=%27none%27 stroke=%27white%27 stroke-width=%275%27 stroke-linecap=%27round%27/%3E%3Cpath d=%27M8 3h8M8 21h8M12 3v18%27 fill=%27none%27 stroke=%27black%27 stroke-width=%272.2%27 stroke-linecap=%27round%27/%3E%3C/svg%3E") 12 12, text;
+        }
+      }
       /* تمييز الصف اللي الماوس واقف عليه في كل الجداول (عرض فقط - مفيش أي تأثير على الحسابات) */
       @media screen {
         table tbody tr:hover > td,
@@ -117,6 +124,7 @@
       .scrollbar-none {
         -ms-overflow-style: none !important;
         scrollbar-width: none !important;
+      }
       }
     </style>
 <script type="importmap">
