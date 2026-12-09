@@ -239,7 +239,7 @@ export const Collections: React.FC = () => {
   const colFiltered = useMemo(() => {
     if (!colActive) return recentCollections;
     const q = colSearch.trim().toLowerCase().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/,/g, '');
-    const pmLabel: any = { CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس' };
+    const pmLabel: any = { CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس', INSTA_AYMAN: 'انستا أيمن', INSTA_KYRILLOS: 'انستا كيرلس' };
     return recentCollections.filter((t: any) => {
       if (!inBusinessRange(t, colFrom, colTo)) return false;
       if (colPm && t.paymentMethod !== colPm) return false;
@@ -539,7 +539,7 @@ export const Collections: React.FC = () => {
                {/* Payment Method */}
                <div className="md:col-span-2 space-y-2">
                   <label className="block text-sm font-bold text-gray-700 mb-2">طريقة التحصيل (إلى أين ستذهب الأموال؟)</label>
-                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <label className={`
                       flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
                       ${formData.paymentMethod === 'CASH' ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-1 ring-emerald-500' : 'bg-white border-gray-200 hover:bg-gray-50'}
@@ -618,6 +618,38 @@ export const Collections: React.FC = () => {
                       />
                       <Smartphone size={20} />
                       <span className="font-bold text-xs">فودافون كاش كيرلس</span>
+                    </label>
+
+                    <label className={`
+                      flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
+                      ${formData.paymentMethod === 'INSTA_AYMAN' ? 'bg-purple-50 border-purple-600 text-purple-800 ring-1 ring-purple-600' : 'bg-white border-gray-200 hover:bg-gray-50'}
+                    `}>
+                      <input 
+                        type="radio" 
+                        name="method" 
+                        value="INSTA_AYMAN" 
+                        checked={formData.paymentMethod === 'INSTA_AYMAN'}
+                        onChange={() => setFormData({...formData, paymentMethod: 'INSTA_AYMAN'})} 
+                        className="hidden"
+                      />
+                      <Smartphone size={20} />
+                      <span className="font-bold text-xs">انستا أيمن</span>
+                    </label>
+
+                    <label className={`
+                      flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
+                      ${formData.paymentMethod === 'INSTA_KYRILLOS' ? 'bg-purple-50 border-purple-600 text-purple-800 ring-1 ring-purple-600' : 'bg-white border-gray-200 hover:bg-gray-50'}
+                    `}>
+                      <input 
+                        type="radio" 
+                        name="method" 
+                        value="INSTA_KYRILLOS" 
+                        checked={formData.paymentMethod === 'INSTA_KYRILLOS'}
+                        onChange={() => setFormData({...formData, paymentMethod: 'INSTA_KYRILLOS'})} 
+                        className="hidden"
+                      />
+                      <Smartphone size={20} />
+                      <span className="font-bold text-xs">انستا كيرلس</span>
                     </label>
                   </div>
                </div>
@@ -746,6 +778,8 @@ export const Collections: React.FC = () => {
             <option value="BANK_MISR">بنك مصر</option>
             <option value="VF_CASH_AYMAN">فودافون أيمن</option>
             <option value="VF_CASH_KYRILLOS">فودافون كيرلس</option>
+            <option value="INSTA_AYMAN">انستا أيمن</option>
+            <option value="INSTA_KYRILLOS">انستا كيرلس</option>
           </select>
           {(colSearch || colFrom || colTo || colPm) && (
             <button type="button" onClick={() => { setColSearch(''); setColFrom(''); setColTo(''); setColPm(''); }} className="px-3 py-2 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700">مسح الفلتر</button>
@@ -785,12 +819,15 @@ export const Collections: React.FC = () => {
                         t.paymentMethod === 'BANK_AHLY' ? 'bg-green-50 text-green-700 border-green-200' :
                         t.paymentMethod === 'BANK_MISR' ? 'bg-red-50 text-red-700 border-red-200' :
                         t.paymentMethod === 'VF_CASH_AYMAN' || t.paymentMethod === 'VF_CASH_KYRILLOS' ? 'bg-red-100 text-red-800 border-red-200' :
+                        t.paymentMethod === 'INSTA_AYMAN' || t.paymentMethod === 'INSTA_KYRILLOS' ? 'bg-purple-100 text-purple-800 border-purple-200' :
                         'bg-emerald-50 text-emerald-700 border-emerald-200'
                       }`}>
                         {t.paymentMethod === 'BANK_AHLY' ? 'البنك الأهلي' :
                          t.paymentMethod === 'BANK_MISR' ? 'بنك مصر' :
                          t.paymentMethod === 'VF_CASH_AYMAN' ? 'فودافون أيمن' :
-                         t.paymentMethod === 'VF_CASH_KYRILLOS' ? 'فودافون كيرلس' : 'خزنة كاش'}
+                         t.paymentMethod === 'VF_CASH_KYRILLOS' ? 'فودافون كيرلس' :
+                         t.paymentMethod === 'INSTA_AYMAN' ? 'انستا أيمن' :
+                         t.paymentMethod === 'INSTA_KYRILLOS' ? 'انستا كيرلس' : 'خزنة كاش'}
                       </span>
                     </td>
                     <td className="p-3 text-gray-800 font-medium">{t.description}</td>

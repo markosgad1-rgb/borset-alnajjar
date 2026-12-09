@@ -9,6 +9,8 @@ const PM: { id: string; label: string }[] = [
   { id: 'BANK_MISR', label: 'بنك مصر' },
   { id: 'VF_CASH_AYMAN', label: 'فودافون كاش أيمن' },
   { id: 'VF_CASH_KYRILLOS', label: 'فودافون كاش كيرلس' },
+  { id: 'INSTA_AYMAN', label: 'انستا أيمن' },
+  { id: 'INSTA_KYRILLOS', label: 'انستا كيرلس' },
 ];
 
 interface Props {

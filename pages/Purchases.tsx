@@ -845,7 +845,7 @@ export const Purchases: React.FC = () => {
                 <label className="block text-xs font-bold text-emerald-900 mb-2">
                   طريقة الدفع (الخزنة / الحساب المنصرف منه)
                 </label>
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <label className={`
                     flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
                     ${paymentMethod === 'CASH' ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-1 ring-emerald-500 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'}
@@ -924,6 +924,38 @@ export const Purchases: React.FC = () => {
                     />
                     <Smartphone size={20} />
                     <span className="font-bold text-xs">فودافون كاش كيرلس</span>
+                  </label>
+
+                  <label className={`
+                    flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
+                    ${paymentMethod === 'INSTA_AYMAN' ? 'bg-purple-50 border-purple-600 text-purple-800 ring-1 ring-purple-600 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'}
+                  `}>
+                    <input 
+                      type="radio" 
+                      name="purchasePaymentMethod" 
+                      value="INSTA_AYMAN" 
+                      checked={paymentMethod === 'INSTA_AYMAN'}
+                      onChange={() => setPaymentMethod('INSTA_AYMAN')} 
+                      className="hidden"
+                    />
+                    <Smartphone size={20} />
+                    <span className="font-bold text-xs">انستا أيمن</span>
+                  </label>
+
+                  <label className={`
+                    flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
+                    ${paymentMethod === 'INSTA_KYRILLOS' ? 'bg-purple-50 border-purple-600 text-purple-800 ring-1 ring-purple-600 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'}
+                  `}>
+                    <input 
+                      type="radio" 
+                      name="purchasePaymentMethod" 
+                      value="INSTA_KYRILLOS" 
+                      checked={paymentMethod === 'INSTA_KYRILLOS'}
+                      onChange={() => setPaymentMethod('INSTA_KYRILLOS')} 
+                      className="hidden"
+                    />
+                    <Smartphone size={20} />
+                    <span className="font-bold text-xs">انستا كيرلس</span>
                   </label>
                 </div>
               </div>
@@ -1501,7 +1533,7 @@ export const Purchases: React.FC = () => {
                     <label className="block text-xs font-bold text-emerald-900 mb-2">
                       طريقة الدفع (الخزنة / الحساب المنصرف منه)
                     </label>
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       <label className={`
                         flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
                         ${editPaymentMethod === 'CASH' ? 'bg-emerald-50 border-emerald-500 text-emerald-700 ring-1 ring-emerald-500 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'}
@@ -1580,6 +1612,38 @@ export const Purchases: React.FC = () => {
                         />
                         <Smartphone size={20} />
                         <span className="font-bold text-xs">فودافون كاش كيرلس</span>
+                      </label>
+
+                      <label className={`
+                        flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
+                        ${editPaymentMethod === 'INSTA_AYMAN' ? 'bg-purple-50 border-purple-600 text-purple-800 ring-1 ring-purple-600 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'}
+                      `}>
+                        <input 
+                          type="radio" 
+                          name="editPurchasePaymentMethod" 
+                          value="INSTA_AYMAN" 
+                          checked={editPaymentMethod === 'INSTA_AYMAN'}
+                          onChange={() => setEditPaymentMethod('INSTA_AYMAN')} 
+                          className="hidden"
+                        />
+                        <Smartphone size={20} />
+                        <span className="font-bold text-xs">انستا أيمن</span>
+                      </label>
+
+                      <label className={`
+                        flex flex-col items-center justify-center gap-2 p-3 rounded-lg border cursor-pointer transition-all text-center
+                        ${editPaymentMethod === 'INSTA_KYRILLOS' ? 'bg-purple-50 border-purple-600 text-purple-800 ring-1 ring-purple-600 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-700'}
+                      `}>
+                        <input 
+                          type="radio" 
+                          name="editPurchasePaymentMethod" 
+                          value="INSTA_KYRILLOS" 
+                          checked={editPaymentMethod === 'INSTA_KYRILLOS'}
+                          onChange={() => setEditPaymentMethod('INSTA_KYRILLOS')} 
+                          className="hidden"
+                        />
+                        <Smartphone size={20} />
+                        <span className="font-bold text-xs">انستا كيرلس</span>
                       </label>
                     </div>
                   </div>

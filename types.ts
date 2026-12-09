@@ -267,7 +267,7 @@ export interface SalesInvoice {
   reviewedAt?: string;
 }
 
-export type PaymentMethod = 'CASH' | 'BANK_MISR' | 'BANK_AHLY' | 'VF_CASH_AYMAN' | 'VF_CASH_KYRILLOS';
+export type PaymentMethod = 'CASH' | 'BANK_MISR' | 'BANK_AHLY' | 'VF_CASH_AYMAN' | 'VF_CASH_KYRILLOS' | 'INSTA_AYMAN' | 'INSTA_KYRILLOS';
 
 export interface TreasuryTransaction {
   id: string;

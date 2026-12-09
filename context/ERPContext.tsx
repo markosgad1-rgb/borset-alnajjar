@@ -264,6 +264,8 @@ interface ERPContextType {
     bankAhly: number;
     vfCashAyman: number;
     vfCashKyrillos: number;
+    instaAyman: number;
+    instaKyrillos: number;
   };
 }
 
@@ -307,6 +309,8 @@ export const getPaymentMethodArabicName = (method?: PaymentMethod): string => {
   if (method === 'BANK_MISR') return 'بنك مصر';
   if (method === 'VF_CASH_AYMAN') return 'فودافون كاش أيمن';
   if (method === 'VF_CASH_KYRILLOS') return 'فودافون كاش كيرلس';
+  if (method === 'INSTA_AYMAN') return 'انستا أيمن';
+  if (method === 'INSTA_KYRILLOS') return 'انستا كيرلس';
   return 'خزنة (كاش)';
 };
 
@@ -459,6 +463,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     bankAhly: treasury.filter(t => t.paymentMethod === 'BANK_AHLY').reduce((acc, t) => acc + (t.credit - t.debit), 0),
     vfCashAyman: treasury.filter(t => t.paymentMethod === 'VF_CASH_AYMAN').reduce((acc, t) => acc + (t.credit - t.debit), 0),
     vfCashKyrillos: treasury.filter(t => t.paymentMethod === 'VF_CASH_KYRILLOS').reduce((acc, t) => acc + (t.credit - t.debit), 0),
+    instaAyman: treasury.filter(t => t.paymentMethod === 'INSTA_AYMAN').reduce((acc, t) => acc + (t.credit - t.debit), 0),
+    instaKyrillos: treasury.filter(t => t.paymentMethod === 'INSTA_KYRILLOS').reduce((acc, t) => acc + (t.credit - t.debit), 0),
   };
 
   // --- Data Sync Logic (Effect) ---
@@ -6087,6 +6093,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     bankAhly: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'BANK_AHLY')),
     vfCashAyman: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'VF_CASH_AYMAN')),
     vfCashKyrillos: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'VF_CASH_KYRILLOS')),
+    instaAyman: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'INSTA_AYMAN')),
+    instaKyrillos: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'INSTA_KYRILLOS')),
   } : balances;
 
   return (

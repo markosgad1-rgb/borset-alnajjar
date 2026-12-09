@@ -89,7 +89,7 @@ const itemsText = (items: any): string | undefined => {
 };
 
 
-const PM_LABELS: Record<string, string> = { CASH: 'خزنة (كاش)', BANK_MISR: 'بنك مصر', BANK_AHLY: 'البنك الأهلي', VF_CASH_AYMAN: 'فودافون كاش أيمن', VF_CASH_KYRILLOS: 'فودافون كاش كيرلس' };
+const PM_LABELS: Record<string, string> = { CASH: 'خزنة (كاش)', BANK_MISR: 'بنك مصر', BANK_AHLY: 'البنك الأهلي', VF_CASH_AYMAN: 'فودافون كاش أيمن', VF_CASH_KYRILLOS: 'فودافون كاش كيرلس', INSTA_AYMAN: 'انستا أيمن', INSTA_KYRILLOS: 'انستا كيرلس' };
 const BRANCH_LABELS: Record<string, string> = { MARG: 'المرج', NOZHA: 'النزهة' };
 
 // تفاصيل مقروءة عن العملية (من بيانات المستند نفسه)

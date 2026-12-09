@@ -267,6 +267,10 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
     ? 'فودافون كاش أيمن'
     : invoice.paymentMethod === 'VF_CASH_KYRILLOS'
     ? 'فودافون كاش كيرلس'
+    : invoice.paymentMethod === 'INSTA_AYMAN'
+    ? 'انستا أيمن'
+    : invoice.paymentMethod === 'INSTA_KYRILLOS'
+    ? 'انستا كيرلس'
     : 'خزنة (كاش)';
 
   const linkedPaid = Number((invoice as any).linkedPaid || 0);

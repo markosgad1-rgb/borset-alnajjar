@@ -12,6 +12,8 @@ const METHODS: { id: string; name: string }[] = [
   { id: 'BANK_MISR', name: 'بنك مصر' },
   { id: 'VF_CASH_AYMAN', name: 'فودافون كاش أيمن' },
   { id: 'VF_CASH_KYRILLOS', name: 'فودافون كاش كيرلس' },
+  { id: 'INSTA_AYMAN', name: 'انستا أيمن' },
+  { id: 'INSTA_KYRILLOS', name: 'انستا كيرلس' },
 ];
 const BRANCH_NAME: Record<string, string> = { MARG: 'المرج', NOZHA: 'النزهة', ALL: 'الفرعين' };
 const fmt = (n: number) => Math.round(n || 0).toLocaleString('en-US');

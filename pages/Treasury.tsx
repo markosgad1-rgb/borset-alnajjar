@@ -100,7 +100,8 @@ export const Treasury: React.FC = () => {
   // إقفال اليوم
   const PM_LIST: { id: PaymentMethod; label: string }[] = [
     { id: 'CASH', label: 'خزنة كاش' }, { id: 'BANK_AHLY', label: 'البنك الأهلي' }, { id: 'BANK_MISR', label: 'بنك مصر' },
-    { id: 'VF_CASH_AYMAN', label: 'فودافون أيمن' }, { id: 'VF_CASH_KYRILLOS', label: 'فودافون كيرلس' }
+    { id: 'VF_CASH_AYMAN', label: 'فودافون أيمن' }, { id: 'VF_CASH_KYRILLOS', label: 'فودافون كيرلس' },
+    { id: 'INSTA_AYMAN', label: 'انستا أيمن' }, { id: 'INSTA_KYRILLOS', label: 'انستا كيرلس' }
   ];
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [closeScope, setCloseScope] = useState<'ALL' | 'CASH' | 'OTHERS' | PaymentMethod>('ALL');
@@ -185,7 +186,7 @@ export const Treasury: React.FC = () => {
     const sum = (pm: string) => (treasury as any[])
       .filter(t => (t.branchId || 'MARG') === selectedBranchFilter && ((t.paymentMethod || 'CASH') === pm))
       .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
-    return { cash: sum('CASH'), bankMisr: sum('BANK_MISR'), bankAhly: sum('BANK_AHLY'), vfCashAyman: sum('VF_CASH_AYMAN'), vfCashKyrillos: sum('VF_CASH_KYRILLOS') };
+    return { cash: sum('CASH'), bankMisr: sum('BANK_MISR'), bankAhly: sum('BANK_AHLY'), vfCashAyman: sum('VF_CASH_AYMAN'), vfCashKyrillos: sum('VF_CASH_KYRILLOS'), instaAyman: sum('INSTA_AYMAN'), instaKyrillos: sum('INSTA_KYRILLOS') };
   }, [treasury, balances, selectedBranchFilter]);
   const isIncomeTx = (t: any) => (t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE'));
 
@@ -382,6 +383,8 @@ export const Treasury: React.FC = () => {
     if (method === 'BANK_MISR') return 'بنك مصر';
     if (method === 'VF_CASH_AYMAN') return 'فودافون كاش أيمن';
     if (method === 'VF_CASH_KYRILLOS') return 'فودافون كاش كيرلس';
+    if (method === 'INSTA_AYMAN') return 'انستا أيمن';
+    if (method === 'INSTA_KYRILLOS') return 'انستا كيرلس';
     return 'خزنة (كاش)';
   };
 
@@ -389,6 +392,7 @@ export const Treasury: React.FC = () => {
     if (method === 'BANK_AHLY') return 'text-green-700 bg-green-50';
     if (method === 'BANK_MISR') return 'text-red-700 bg-red-50';
     if (method === 'VF_CASH_AYMAN' || method === 'VF_CASH_KYRILLOS') return 'text-red-800 bg-red-100';
+    if (method === 'INSTA_AYMAN' || method === 'INSTA_KYRILLOS') return 'text-purple-800 bg-purple-100';
     return 'text-emerald-700 bg-emerald-50';
   };
 
@@ -558,7 +562,7 @@ export const Treasury: React.FC = () => {
           <Wallet size={14} /> أرصدة الحسابات بالفروع والتفاصيل
         </button>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         <div className="bg-white rounded-xl p-3.5 shadow-xs border border-emerald-100 flex items-center gap-3">
           <div className="bg-emerald-50 text-emerald-600 p-2 rounded-lg"><Banknote size={20}/></div>
           <div>
@@ -591,11 +595,27 @@ export const Treasury: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-xl p-3.5 shadow-xs border border-red-100 flex items-center gap-3 col-span-2 sm:col-span-1">
+        <div className="bg-white rounded-xl p-3.5 shadow-xs border border-red-100 flex items-center gap-3">
           <div className="bg-red-50 text-red-700 p-2 rounded-lg"><Smartphone size={20}/></div>
           <div>
              <p className="text-gray-500 text-[11px] font-bold">فودافون كيرلس</p>
              <h4 className="text-sm font-bold text-red-800 font-mono">{viewBalances.vfCashKyrillos.toLocaleString()}</h4>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl p-3.5 shadow-xs border border-purple-100 flex items-center gap-3">
+          <div className="bg-purple-50 text-purple-700 p-2 rounded-lg"><Smartphone size={20}/></div>
+          <div>
+             <p className="text-gray-500 text-[11px] font-bold">انستا أيمن</p>
+             <h4 className="text-sm font-bold text-purple-800 font-mono">{viewBalances.instaAyman.toLocaleString()}</h4>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl p-3.5 shadow-xs border border-purple-100 flex items-center gap-3">
+          <div className="bg-purple-50 text-purple-700 p-2 rounded-lg"><Smartphone size={20}/></div>
+          <div>
+             <p className="text-gray-500 text-[11px] font-bold">انستا كيرلس</p>
+             <h4 className="text-sm font-bold text-purple-800 font-mono">{viewBalances.instaKyrillos.toLocaleString()}</h4>
           </div>
         </div>
       </div>
@@ -795,6 +815,18 @@ export const Treasury: React.FC = () => {
               className={`px-2.5 py-1 rounded-lg border transition-all text-xs ${selectedFilter === 'VF_CASH_KYRILLOS' ? 'bg-red-700 text-white border-red-700 shadow-xs' : 'bg-red-50 text-red-800 hover:bg-red-100'}`}
             >
               فودافون كيرلس
+            </button>
+            <button 
+              onClick={() => setSelectedFilter('INSTA_AYMAN')}
+              className={`px-2.5 py-1 rounded-lg border transition-all text-xs ${selectedFilter === 'INSTA_AYMAN' ? 'bg-purple-700 text-white border-purple-700 shadow-xs' : 'bg-purple-50 text-purple-800 hover:bg-purple-100'}`}
+            >
+              انستا أيمن
+            </button>
+            <button 
+              onClick={() => setSelectedFilter('INSTA_KYRILLOS')}
+              className={`px-2.5 py-1 rounded-lg border transition-all text-xs ${selectedFilter === 'INSTA_KYRILLOS' ? 'bg-purple-700 text-white border-purple-700 shadow-xs' : 'bg-purple-50 text-purple-800 hover:bg-purple-100'}`}
+            >
+              انستا كيرلس
             </button>
           </div>
         </div>
@@ -1026,6 +1058,8 @@ export const Treasury: React.FC = () => {
                     <option value="BANK_MISR">بنك مصر</option>
                     <option value="VF_CASH_AYMAN">فودافون كاش أيمن</option>
                     <option value="VF_CASH_KYRILLOS">فودافون كاش كيرلس</option>
+<option value="INSTA_AYMAN">انستا أيمن</option>
+<option value="INSTA_KYRILLOS">انستا كيرلس</option>
                   </select>
                 </div>
 
@@ -1140,6 +1174,8 @@ export const Treasury: React.FC = () => {
                     <option value="BANK_MISR">بنك مصر</option>
                     <option value="VF_CASH_AYMAN">فودافون كاش أيمن</option>
                     <option value="VF_CASH_KYRILLOS">فودافون كاش كيرلس</option>
+<option value="INSTA_AYMAN">انستا أيمن</option>
+<option value="INSTA_KYRILLOS">انستا كيرلس</option>
                   </select>
                 </div>
 

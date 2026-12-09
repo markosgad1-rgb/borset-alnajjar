@@ -203,6 +203,8 @@ export const SalesHistory: React.FC = () => {
     if (method === 'BANK_MISR') return 'بنك مصر';
     if (method === 'VF_CASH_AYMAN') return 'فودافون كاش أيمن';
     if (method === 'VF_CASH_KYRILLOS') return 'فودافون كاش كيرلس';
+    if (method === 'INSTA_AYMAN') return 'انستا أيمن';
+    if (method === 'INSTA_KYRILLOS') return 'انستا كيرلس';
     return 'خزنة (كاش)';
   };
 
@@ -1005,6 +1007,8 @@ export const SalesHistory: React.FC = () => {
                        <option value="BANK_AHLY">البنك الأهلي</option>
                        <option value="VF_CASH_AYMAN">فودافون كاش - أيمن</option>
                        <option value="VF_CASH_KYRILLOS">فودافون كاش - كيرلس</option>
+                       <option value="INSTA_AYMAN">انستا أيمن</option>
+                       <option value="INSTA_KYRILLOS">انستا كيرلس</option>
                      </select>
                    </div>
                  </div>

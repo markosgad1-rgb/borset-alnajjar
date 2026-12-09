@@ -11,6 +11,8 @@ const PM: { id: PaymentMethod; label: string }[] = [
   { id: 'BANK_AHLY', label: 'البنك الأهلي' },
   { id: 'VF_CASH_AYMAN', label: 'فودافون كاش أيمن' },
   { id: 'VF_CASH_KYRILLOS', label: 'فودافون كاش كيرلس' },
+  { id: 'INSTA_AYMAN', label: 'انستا أيمن' },
+  { id: 'INSTA_KYRILLOS', label: 'انستا كيرلس' },
 ];
 
 /** تحويل عميل -> مورد: العميل سدد للمورد من بره. بيتسجل وارد من العميل وصادر للمورد على نفس حساب الخزنة المختار. */

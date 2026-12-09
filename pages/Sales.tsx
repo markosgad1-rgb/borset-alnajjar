@@ -1307,6 +1307,8 @@ export const Sales: React.FC = () => {
                 <option value="BANK_AHLY">البنك الأهلي</option>
                 <option value="VF_CASH_AYMAN">فودافون كاش - أيمن</option>
                 <option value="VF_CASH_KYRILLOS">فودافون كاش - كيرلس</option>
+                <option value="INSTA_AYMAN">انستا أيمن</option>
+                <option value="INSTA_KYRILLOS">انستا كيرلس</option>
               </select>
             </div>
           )}

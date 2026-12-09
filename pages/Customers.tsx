@@ -110,7 +110,7 @@ export const Customers: React.FC = () => {
   const [manualTxDescription, setManualTxDescription] = useState('');
   // دفعة من كشف العميل: تدخل الخزنة (وتتسجّل في سجل الخزنة) لو العلامة مفعّلة
   const [manualPayToTreasury, setManualPayToTreasury] = useState(true);
-  const [manualPayMethod, setManualPayMethod] = useState<'CASH' | 'BANK_AHLY' | 'BANK_MISR' | 'VF_CASH_AYMAN' | 'VF_CASH_KYRILLOS'>('CASH');
+  const [manualPayMethod, setManualPayMethod] = useState<'CASH' | 'BANK_AHLY' | 'BANK_MISR' | 'VF_CASH_AYMAN' | 'VF_CASH_KYRILLOS' | 'INSTA_AYMAN' | 'INSTA_KYRILLOS'>('CASH');
   const isManualPaymentDesc = (d: string) => /دفعة|سداد/.test(d) && !/خارجي|مرتجع|خصم/.test(d);
   const [manualTxDate, setManualTxDate] = useState(new Date().toISOString().split('T')[0]);
   const [isSavingManualTx, setIsSavingManualTx] = useState(false);
@@ -2101,6 +2101,8 @@ export const Customers: React.FC = () => {
                     : viewInvoice.paymentMethod === 'BANK_MISR' ? 'بنك مصر' 
                     : viewInvoice.paymentMethod === 'VF_CASH_AYMAN' ? 'فودافون كاش أيمن' 
                     : viewInvoice.paymentMethod === 'VF_CASH_KYRILLOS' ? 'فودافون كاش كيرلس' 
+                    : viewInvoice.paymentMethod === 'INSTA_AYMAN' ? 'انستا أيمن' 
+                    : viewInvoice.paymentMethod === 'INSTA_KYRILLOS' ? 'انستا كيرلس' 
                     : 'خزنة (كاش)';
 
                   return (
@@ -2525,6 +2527,8 @@ export const Customers: React.FC = () => {
                       <option value="BANK_MISR">بنك مصر</option>
                       <option value="VF_CASH_AYMAN">فودافون كاش أيمن</option>
                       <option value="VF_CASH_KYRILLOS">فودافون كاش كيرلس</option>
+                      <option value="INSTA_AYMAN">انستا أيمن</option>
+                      <option value="INSTA_KYRILLOS">انستا كيرلس</option>
                     </select>
                   )}
                   <p className="text-[10px] text-emerald-800">لو الدفعة اتسلمت برا الخزنة (مثلاً سداد خارجي) شيل العلامة.</p>
