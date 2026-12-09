@@ -248,6 +248,9 @@ export interface SalesInvoice {
   /** فاتورة بيعت من فرع غير فرع تسجيل العميل (العميل يفضل على فرعه الأصلي، والفاتورة والمخزن والخزنة على فرع البيع) */
   crossBranch?: boolean;
   customerBranchId?: BranchId;
+  /** وقت التسجيل الحقيقي (للفواتير الجديدة) */
+  createdAt?: string;
+  timestamp?: number;
   items: InvoiceItem[];
   total: number;
   paid?: number;

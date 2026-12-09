@@ -45,7 +45,7 @@ export function entryMs(item: any): number {
       if (/(م|PM|pm)/.test(tail) && hh < 12) hh += 12;
       else if (/(ص|AM|am)/.test(tail) && hh === 12) hh = 0;
       // فاتورة (تاريخها بتوقيت UTC) من غير وقت تسجيل حقيقي: لو وقتها قبل فرق التوقيت (2-3 ص) يبقى اتسجلت فعلياً بعد منتصف الليل بتاريخ اليوم اللي بعده
-      if (!tm && typeof item.time === 'string' && hh < -new Date(y, mo, d, 12).getTimezoneOffset() / 60) {
+      if (!tm && !item.dateIsLocal && typeof item.time === 'string' && hh < -new Date(y, mo, d, 12).getTimezoneOffset() / 60) {
         return new Date(y, mo, d + 1, hh, Number(tm2[2])).getTime();
       }
       return new Date(y, mo, d, hh, Number(tm2[2])).getTime();
@@ -105,18 +105,42 @@ export function businessWindowLabel(from?: string, to?: string): string {
 /** رقم الفاتورة -> وقت تسجيلها الحقيقي، من حركة الخزنة اللي اتسجلت معاها (T_INV_...). للعرض والفلترة فقط. */
 export function buildInvoiceTsMap(treasury: any[]): Map<string, number> {
   const m = new Map<string, number>();
+  // عينات: الفواتير اللي وقتها الحقيقي معروف بتوضّح هل تاريخ الفاتورة المكتوب بتوقيت الجهاز ولا بتوقيت UTC (بيفرق بين 12 بالليل و2-3 الفجر)
+  const styles: { pre: string; n: number; local: boolean }[] = [];
   (treasury || []).forEach((t: any) => {
     if (!t || !/^T_INV_/.test(String(t.id || ''))) return;
     const inv = String(t.invoiceNumber || '').replace(/^#/, '').trim();
     if (!inv || !isTs(t.timestamp)) return;
     const cur = m.get(inv);
     if (!cur || t.timestamp < cur) m.set(inv, t.timestamp);
+    const w = String(t.date || '').match(/(\d{4}-\d{2}-\d{2})/);
+    const nm = inv.match(/^(\D*)(\d+)$/);
+    if (w && nm) {
+      const dt = new Date(t.timestamp);
+      const loc = localDateStr(dt), utc = dt.toISOString().slice(0, 10);
+      if (loc !== utc && (w[1] === loc || w[1] === utc)) styles.push({ pre: nm[1], n: Number(nm[2]), local: w[1] === loc });
+    }
   });
+  (m as any).styles = styles;
   return m;
 }
 
 /** الفاتورة بوقت تسجيلها الحقيقي لو معروف (علشان الفلترة بيوم العمل تبقى دقيقة) */
 export function withInvoiceTs<T extends { id?: any }>(inv: T, tsMap: Map<string, number>): T {
-  const ts = tsMap.get(String(inv?.id ?? '').replace(/^#/, '').trim());
-  return ts ? ({ ...inv, timestamp: ts } as T) : inv;
+  const id = String(inv?.id ?? '').replace(/^#/, '').trim();
+  const ts = tsMap.get(id);
+  if (ts) return { ...inv, timestamp: ts } as T;
+  // فاتورة من غير وقت حقيقي: نعرف نمط تاريخها (محلي ولا UTC) من أقرب فاتورة ليها وقت حقيقي (بترقيم قريب)
+  const styles: { pre: string; n: number; local: boolean }[] = (tsMap as any).styles || [];
+  const nm = id.match(/^(\D*)(\d+)$/);
+  if (nm && styles.length && !(inv as any).timestamp) {
+    const n = Number(nm[2]); let best: { d: number; local: boolean } | null = null;
+    for (const st of styles) {
+      if (st.pre !== nm[1]) continue;
+      const d = Math.abs(st.n - n);
+      if (d <= 40 && (!best || d < best.d)) best = { d, local: st.local };
+    }
+    if (best && best.local) return { ...inv, dateIsLocal: true } as T;
+  }
+  return inv;
 }

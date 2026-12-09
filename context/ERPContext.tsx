@@ -2856,6 +2856,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       time: invoiceData.time,
       customerCode: invoiceData.customerCode,
       customerName: invoiceData.customerName,
+      createdAt: new Date().toISOString(),
+      timestamp: Date.now(),
       ...(crossOk ? { crossBranch: true, customerBranchId: ((currentCustomer?.branchId || 'MARG') as BranchId) } : {}),
       items: invoiceData.items.map(item => ({
         itemCode: item.itemCode,
