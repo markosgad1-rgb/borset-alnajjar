@@ -19,6 +19,7 @@ import { PaymentMethod, BranchId, BRANCHES } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useBackHandler } from '../utils/backNavigation';
 import { canDo } from '../utils/permissions';
+import { TreasuryAccountsPanel } from '../components/TreasuryAccountsPanel';
 
 export const Treasury: React.FC = () => {
   const { 
@@ -42,6 +43,7 @@ export const Treasury: React.FC = () => {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>('ALL');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | PaymentMethod>('ALL');
+  const [showAccountsPanel, setShowAccountsPanel] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -176,6 +178,14 @@ export const Treasury: React.FC = () => {
     if (d.includes('فاتورة')) return 'SALE';
     return 'OTHER';
   };
+  // أرصدة الحسابات حسب الفرع المختار (عرض فقط). على "كل الخزائن" بنستخدم نفس الأرصدة الأصلية بدون أي تغيير.
+  const viewBalances = useMemo(() => {
+    if (selectedBranchFilter === 'ALL') return balances;
+    const sum = (pm: string) => (treasury as any[])
+      .filter(t => (t.branchId || 'MARG') === selectedBranchFilter && ((t.paymentMethod || 'CASH') === pm))
+      .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
+    return { cash: sum('CASH'), bankMisr: sum('BANK_MISR'), bankAhly: sum('BANK_AHLY'), vfCashAyman: sum('VF_CASH_AYMAN'), vfCashKyrillos: sum('VF_CASH_KYRILLOS') };
+  }, [treasury, balances, selectedBranchFilter]);
   const isIncomeTx = (t: any) => (t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE'));
 
   // Filter transactions by selected branch and payment method
@@ -498,12 +508,20 @@ export const Treasury: React.FC = () => {
       </div>
 
       {/* Account Sub-Balances */}
+      <div className="flex flex-wrap items-center justify-between gap-2 -mb-1">
+        <div className="text-xs font-bold text-gray-600">
+          أرصدة الحسابات: <span className={selectedBranchFilter === 'MARG' ? 'text-blue-700' : selectedBranchFilter === 'NOZHA' ? 'text-purple-700' : 'text-gray-800'}>{selectedBranchFilter === 'ALL' ? 'إجمالي الفرعين' : selectedBranchFilter === 'MARG' ? 'خزينة المرج فقط' : 'خزينة النزهة فقط'}</span>
+        </div>
+        <button type="button" onClick={() => setShowAccountsPanel(true)} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100">
+          <Wallet size={14} /> أرصدة الحسابات بالفروع والتفاصيل
+        </button>
+      </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <div className="bg-white rounded-xl p-3.5 shadow-xs border border-emerald-100 flex items-center gap-3">
           <div className="bg-emerald-50 text-emerald-600 p-2 rounded-lg"><Banknote size={20}/></div>
           <div>
             <p className="text-gray-500 text-[11px] font-bold">خزنة كاش</p>
-            <h4 className="text-sm font-bold text-emerald-700 font-mono">{balances.cash.toLocaleString()}</h4>
+            <h4 className="text-sm font-bold text-emerald-700 font-mono">{viewBalances.cash.toLocaleString()}</h4>
           </div>
         </div>
 
@@ -511,7 +529,7 @@ export const Treasury: React.FC = () => {
           <div className="bg-green-50 text-green-700 p-2 rounded-lg"><Building2 size={20}/></div>
           <div>
              <p className="text-gray-500 text-[11px] font-bold">البنك الأهلي</p>
-             <h4 className="text-sm font-bold text-green-800 font-mono">{balances.bankAhly.toLocaleString()}</h4>
+             <h4 className="text-sm font-bold text-green-800 font-mono">{viewBalances.bankAhly.toLocaleString()}</h4>
           </div>
         </div>
 
@@ -519,7 +537,7 @@ export const Treasury: React.FC = () => {
           <div className="bg-red-50 text-red-700 p-2 rounded-lg"><Building2 size={20}/></div>
           <div>
              <p className="text-gray-500 text-[11px] font-bold">بنك مصر</p>
-             <h4 className="text-sm font-bold text-red-800 font-mono">{balances.bankMisr.toLocaleString()}</h4>
+             <h4 className="text-sm font-bold text-red-800 font-mono">{viewBalances.bankMisr.toLocaleString()}</h4>
           </div>
         </div>
 
@@ -527,7 +545,7 @@ export const Treasury: React.FC = () => {
           <div className="bg-red-50 text-red-700 p-2 rounded-lg"><Smartphone size={20}/></div>
           <div>
              <p className="text-gray-500 text-[11px] font-bold">فودافون أيمن</p>
-             <h4 className="text-sm font-bold text-red-800 font-mono">{balances.vfCashAyman.toLocaleString()}</h4>
+             <h4 className="text-sm font-bold text-red-800 font-mono">{viewBalances.vfCashAyman.toLocaleString()}</h4>
           </div>
         </div>
 
@@ -535,7 +553,7 @@ export const Treasury: React.FC = () => {
           <div className="bg-red-50 text-red-700 p-2 rounded-lg"><Smartphone size={20}/></div>
           <div>
              <p className="text-gray-500 text-[11px] font-bold">فودافون كيرلس</p>
-             <h4 className="text-sm font-bold text-red-800 font-mono">{balances.vfCashKyrillos.toLocaleString()}</h4>
+             <h4 className="text-sm font-bold text-red-800 font-mono">{viewBalances.vfCashKyrillos.toLocaleString()}</h4>
           </div>
         </div>
       </div>
@@ -792,6 +810,21 @@ export const Treasury: React.FC = () => {
       </div>
 
       {/* Close Day Modal */}
+      {showAccountsPanel && (
+        <TreasuryAccountsPanel
+          treasury={treasury as any[]}
+          invoices={invoices as any[]}
+          onClose={() => setShowAccountsPanel(false)}
+          onShowInLog={(method, branch, from, to) => {
+            setSelectedFilter(method as any);
+            setSelectedBranchFilter(branch as any);
+            setDateFrom(from); setDateTo(to);
+            setSearchText(''); setOpFilter('ALL');
+            setShowAccountsPanel(false);
+          }}
+        />
+      )}
+
       {showCloseModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl w-full max-w-lg shadow-2xl overflow-hidden border border-amber-200 max-h-[92vh] flex flex-col">
