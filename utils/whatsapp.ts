@@ -7,7 +7,10 @@ import {
   getLedgerHtml,
   getConsolidatedLedgerHtml,
   getGeneralReportHtml,
-  GeneralReportPrintOptions
+  GeneralReportPrintOptions,
+  CashDrawerPrintOptions,
+  getCashDrawerHtml,
+  splitCashDrawerPages
 } from './printTemplates';
 
 /**
@@ -1403,4 +1406,58 @@ export function printHtmlDocument(htmlContent: string): void {
 
   // Last resort
   window.print();
+}
+
+// ===== كشف جرد الكاش (الدرج): PDF متعدد الصفحات + واتساب + تحميل =====
+export function getCashDrawerPdfFileName(branch: string, day: string): string {
+  const b = branch === 'NOZHA' ? 'Nozha' : branch === 'MARG' ? 'Marg' : 'AllBranches';
+  return `Kashf_Dorg_Cash_${b}_${day}.pdf`;
+}
+
+export async function generateCashDrawerPdfFile(options: CashDrawerPrintOptions, fileName: string, companyLogo?: string): Promise<File> {
+  const pages = splitCashDrawerPages(options.rows.length);
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const margin = 6;
+  const printableWidth = 210 - margin * 2;
+  const printableHeight = 297 - margin * 2;
+  for (let i = 0; i < pages.length; i++) {
+    const html = getCashDrawerHtml(options, companyLogo, { from: pages[i].from, to: pages[i].to, index: i, count: pages.length });
+    const canvas = await renderHtmlToCanvas(html, 880, 960);
+    const img = canvas.toDataURL('image/jpeg', 0.95);
+    if (i > 0) pdf.addPage();
+    const h = (canvas.height * printableWidth) / canvas.width;
+    if (h <= printableHeight) {
+      pdf.addImage(img, 'JPEG', margin, margin, printableWidth, h);
+    } else {
+      const k = printableHeight / h;
+      pdf.addImage(img, 'JPEG', margin + (printableWidth - printableWidth * k) / 2, margin, printableWidth * k, printableHeight);
+    }
+  }
+  const blob = pdf.output('blob');
+  return new File([blob], fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`, { type: 'application/pdf' });
+}
+
+export async function shareCashDrawerPdfViaWhatsApp(options: CashDrawerPrintOptions, fileName: string, companyLogo?: string): Promise<void> {
+  const file = await generateCashDrawerPdfFile(options, fileName, companyLogo);
+  await sharePdfViaWhatsApp({
+    htmlContent: '',
+    fileName,
+    title: options.title,
+    text: `${options.title} - ${options.branchLabel} - ${options.dayLabel}`,
+    orientation: 'portrait',
+    cachedFile: file
+  });
+}
+
+export async function downloadCashDrawerPdf(options: CashDrawerPrintOptions, fileName: string, companyLogo?: string): Promise<void> {
+  const file = await generateCashDrawerPdfFile(options, fileName, companyLogo);
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url; a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function printCashDrawer(options: CashDrawerPrintOptions, companyLogo?: string): void {
+  printHtmlDocument(getCashDrawerHtml(options, companyLogo));
 }

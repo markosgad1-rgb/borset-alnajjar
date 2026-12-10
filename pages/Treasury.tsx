@@ -38,6 +38,7 @@ export const Treasury: React.FC = () => {
     closeTreasuryDay,
     undoTreasuryClose,
     adjustTreasuryClose,
+    companyLogo,
     invoices,
     addTreasuryTransaction
   } = useERP();
@@ -903,6 +904,7 @@ export const Treasury: React.FC = () => {
       {/* Close Day Modal */}
       {showAccountsPanel && (
         <TreasuryAccountsPanel
+          companyLogo={companyLogo || undefined}
           treasury={treasury as any[]}
           invoices={invoices as any[]}
           initialBranch={selectedBranchFilter as any}

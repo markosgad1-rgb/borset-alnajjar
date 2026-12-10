@@ -1159,3 +1159,145 @@ export function getGeneralReportHtml(options: GeneralReportPrintOptions, company
     </div>
   `;
 }
+// ================= كشف جرد الكاش (الدرج) — طباعة / PDF / واتساب =================
+export interface CashDrawerPrintOptions {
+  title: string;
+  accountLabel: string;
+  branchLabel: string;
+  dayLabel: string;
+  windowLabel: string;
+  summary?: Array<{ label: string; value: number; sign?: boolean }>;
+  expectedLabel?: string;
+  expected?: number;
+  summaryNote?: string;
+  filterNote?: string;
+  rows: Array<{ time: string; type: string; party: string; invoice: string; desc: string; credit: number; debit: number }>;
+  byType: Array<{ label: string; count: number; inc: number; out: number }>;
+  totalIn: number;
+  totalOut: number;
+}
+
+export const CASH_DRAWER_FIRST_PAGE_ROWS = 22;
+export const CASH_DRAWER_NEXT_PAGE_ROWS = 30;
+
+export function splitCashDrawerPages(rowCount: number): Array<{ from: number; to: number }> {
+  const pages: Array<{ from: number; to: number }> = [];
+  let i = 0;
+  let first = true;
+  do {
+    const size = first ? CASH_DRAWER_FIRST_PAGE_ROWS : CASH_DRAWER_NEXT_PAGE_ROWS;
+    pages.push({ from: i, to: Math.min(rowCount, i + size) });
+    i += size; first = false;
+  } while (i < rowCount);
+  return pages;
+}
+
+const cdEsc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const cdN = (n: number) => Math.round(n || 0).toLocaleString('en-US');
+
+/** page = undefined → كل الصفوف في مستند واحد (للطباعة). page = {from,to,index,count} → صفحة واحدة (للـ PDF). */
+export function getCashDrawerHtml(
+  o: CashDrawerPrintOptions,
+  companyLogo?: string,
+  page?: { from: number; to: number; index: number; count: number }
+): string {
+  const printDateStr = `${new Date().toLocaleDateString('ar-EG')} - ${new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`;
+  const from = page ? page.from : 0;
+  const to = page ? page.to : o.rows.length;
+  const isFirst = !page || page.index === 0;
+  const isLast = !page || page.index === page.count - 1;
+  const rowsHtml = o.rows.slice(from, to).map((r, i) => `
+    <tr>
+      <td class="cd-c">${from + i + 1}</td>
+      <td class="cd-c cd-mono">${cdEsc(r.time)}</td>
+      <td class="cd-c cd-b">${cdEsc(r.type)}</td>
+      <td class="cd-r">${cdEsc(r.party || '-')}</td>
+      <td class="cd-c cd-mono">${cdEsc(r.invoice || '-')}</td>
+      <td class="cd-r cd-small">${cdEsc(r.desc || '-')}</td>
+      <td class="cd-c cd-mono cd-in">${r.credit ? cdN(r.credit) : '-'}</td>
+      <td class="cd-c cd-mono cd-out">${r.debit ? cdN(r.debit) : '-'}</td>
+    </tr>`).join('');
+
+  const summaryHtml = isFirst && o.summary && o.summary.length ? `
+    <div class="cd-sum">
+      ${o.summary.map(s => `<div class="cd-sum-row"><span>${cdEsc(s.label)}</span><span class="cd-mono ${s.sign ? (s.value >= 0 ? 'cd-in' : 'cd-out') : ''}" dir="ltr">${s.sign && s.value > 0 ? '+' : ''}${cdN(s.value)}</span></div>`).join('')}
+      ${typeof o.expected === 'number' ? `<div class="cd-sum-row cd-sum-total"><span>${cdEsc(o.expectedLabel || 'المفروض في الدرج')}</span><span class="cd-mono" dir="ltr">${cdN(o.expected)}</span></div>` : ''}
+      ${o.summaryNote ? `<div class="cd-note">${cdEsc(o.summaryNote)}</div>` : ''}
+    </div>` : '';
+
+  const totalsHtml = isLast ? `
+    <div class="cd-types">
+      ${o.byType.map(t => `<div class="cd-type"><b>${cdEsc(t.label)}</b> <span>(${t.count})</span>${t.inc > 0 ? ` <span class="cd-mono cd-in" dir="ltr">+${cdN(t.inc)}</span>` : ''}${t.out > 0 ? ` <span class="cd-mono cd-out" dir="ltr">-${cdN(t.out)}</span>` : ''}</div>`).join('')}
+    </div>
+    <div class="cd-total">
+      <div><span>إجمالي الوارد</span><b class="cd-mono cd-in" dir="ltr">${cdN(o.totalIn)}</b></div>
+      <div><span>إجمالي الصادر</span><b class="cd-mono cd-out" dir="ltr">${cdN(o.totalOut)}</b></div>
+      <div class="cd-total-net"><span>الصافي (${o.rows.length} حركة)</span><b class="cd-mono" dir="ltr">${cdN(o.totalIn - o.totalOut)}</b></div>
+    </div>` : '';
+
+  return `
+    <div class="cd" style="font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; direction: rtl; width: ${page ? '880px' : '100%; max-width: 880px'}; padding: 18px; background: #fff; color: #000; box-sizing: border-box; margin: 0 auto;">
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet">
+      <style>
+        ${getInvoicePrintStyle()}
+        .cd table.cd-t { table-layout: auto; margin-top: 6px; margin-bottom: 10px; border: 2px solid #000; width: 100%; border-collapse: collapse; }
+        .cd table.cd-t thead tr { height: auto !important; }
+        .cd table.cd-t tbody tr { height: auto !important; page-break-inside: avoid; }
+        .cd table.cd-t thead { display: table-header-group; }
+        .cd table.cd-t th { height: auto !important; padding: 5px 4px !important; font-size: 12px; background: #e2e8f0; border: 1.5px solid #000; white-space: nowrap; }
+        .cd table.cd-t td { height: auto !important; padding: 4px 5px !important; font-size: 12px; font-weight: 700; border: 1px solid #333; white-space: normal !important; overflow: visible !important; line-height: 1.35; }
+        .cd .cd-c { text-align: center !important; }
+        .cd .cd-r { text-align: right !important; }
+        .cd .cd-b { font-weight: 900; }
+        .cd .cd-small { font-size: 11px !important; color: #333; }
+        .cd .cd-mono { font-family: 'Courier New', monospace; font-weight: 900; }
+        .cd .cd-in { color: #047857; }
+        .cd .cd-out { color: #b91c1c; }
+        .cd .cd-sum { border: 2px solid #000; border-radius: 8px; padding: 6px 14px; margin-bottom: 8px; background: #f8fafc; }
+        .cd .cd-sum-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 14px; font-weight: 800; border-bottom: 1px dashed #cbd5e1; }
+        .cd .cd-sum-total { font-size: 18px; font-weight: 900; border-top: 2px solid #000; border-bottom: none; margin-top: 4px; padding-top: 6px; }
+        .cd .cd-note { font-size: 11px; color: #475569; font-weight: 700; margin-top: 4px; }
+        .cd .cd-types { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+        .cd .cd-type { border: 1.5px solid #000; border-radius: 6px; padding: 3px 9px; font-size: 12px; font-weight: 800; background: #f8fafc; }
+        .cd .cd-total { display: flex; gap: 10px; }
+        .cd .cd-total > div { flex: 1; border: 2px solid #000; border-radius: 8px; padding: 6px 12px; display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 900; }
+        .cd .cd-total-net { background: #ecfdf5; font-size: 17px !important; }
+        .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
+      </style>
+
+      <div class="header">
+        <div class="company-info">
+          <h1>بورصة النجار</h1>
+          <p>لتجارة البيض وتوزيعه</p>
+        </div>
+        <div class="logo-box">
+          <img src="${companyLogo || '/logo.png'}" alt="Logo" style="max-height: 70px; max-width: 190px; object-fit: contain;" onerror="this.style.display='none'"/>
+        </div>
+        <div class="statement-title"><h2>${cdEsc(o.title)}</h2></div>
+      </div>
+
+      <div class="info-bar">
+        <div class="info-item"><span class="info-label">الحساب</span><span class="info-value">${cdEsc(o.accountLabel)}</span></div>
+        <div class="info-item"><span class="info-label">الفرع</span><span class="info-value">${cdEsc(o.branchLabel)}</span></div>
+        <div class="info-item"><span class="info-label">يوم العمل</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.dayLabel)}</span></div>
+        <div class="info-item"><span class="info-label">تاريخ الاستخراج</span><span class="info-value" style="font-size: 13px;">${printDateStr}</span></div>
+      </div>
+      <div style="font-size: 11px; font-weight: 700; color: #475569; margin: -4px 0 8px;">${cdEsc(o.windowLabel)}${o.filterNote ? ` — ${cdEsc(o.filterNote)}` : ''}</div>
+
+      ${summaryHtml}
+
+      <table class="cd-t">
+        <thead>
+          <tr><th>م</th><th>الوقت</th><th>النوع</th><th>العميل / الطرف</th><th>رقم الفاتورة</th><th>البيان</th><th>وارد</th><th>صادر</th></tr>
+        </thead>
+        <tbody>
+          ${rowsHtml || '<tr><td colspan="8" class="cd-c">مفيش حركات</td></tr>'}
+        </tbody>
+      </table>
+
+      ${totalsHtml}
+      <div class="cd-foot">${page ? `صفحة ${page.index + 1} من ${page.count} — ` : ''}بورصة النجار</div>
+    </div>`;
+}

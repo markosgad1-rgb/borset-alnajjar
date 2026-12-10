@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { X, Banknote } from 'lucide-react';
+import { X, Banknote, Printer, MessageCircle, FileDown } from 'lucide-react';
+import { CashDrawerPrintOptions } from '../utils/printTemplates';
+import { printCashDrawer, shareCashDrawerPdfViaWhatsApp, downloadCashDrawerPdf, getCashDrawerPdfFileName } from '../utils/whatsapp';
 import { useBackHandler } from '../utils/backNavigation';
 import { inBusinessRange, businessWindowLabel, currentBusinessDay, businessKey, entryMs } from '../utils/businessDay';
 
@@ -62,11 +64,12 @@ interface Props {
   treasury: any[];
   invoices: any[];
   initialBranch?: BranchTab;
+  companyLogo?: string;
   onClose: () => void;
   onShowInLog: (method: string, branch: BranchTab, from: string, to: string) => void;
 }
 
-export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onClose, onShowInLog, initialBranch }) => {
+export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onClose, onShowInLog, initialBranch, companyLogo }) => {
   useBackHandler(onClose, true, 'treasury-accounts-panel');
   const [branch, setBranch] = useState<BranchTab>(initialBranch || 'ALL');
   const [day, setDay] = useState(() => currentBusinessDay());
@@ -193,6 +196,73 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
   const perTotal = Object.values(perAccount).reduce((a, b) => ({ inc: a.inc + b.inc, out: a.out + b.out }), { inc: 0, out: 0 });
 
   // ---- 3) جرد الدرج (الكاش) لليوم المختار ----
+  // ---- طباعة / PDF / واتساب لكشف الدرج أو كشف التفاصيل المفتوح ----
+  const fmtTime = (t: any) => {
+    const ms = entryMs(t); if (!ms) return String(t.date || '').slice(0, 16);
+    const d = new Date(ms); const p2 = (n: number) => String(n).padStart(2, '0');
+    return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  };
+  const buildPrintOptions = (kind: 'DRAWER' | 'DETAIL'): CashDrawerPrintOptions => {
+    const isDrawer = kind === 'DRAWER';
+    const list: any[] = isDrawer ? drawer.rows : detailShown;
+    const sorted = [...list].sort((a, b) => (entryMs(a) - entryMs(b)) || (creationMs(a) - creationMs(b)));
+    const rows = sorted.map(t => {
+      const sales = catOf(t) === 'SALES';
+      const tags = (String(t.description || '').match(/\[[^\]]+\]/g) || []).join(' ');
+      return { time: fmtTime(t), type: typeLabel(t), party: partyOf(t), invoice: t.invoiceNumber ? `#${String(t.invoiceNumber).replace(/^#/, '')}` : '', desc: sales ? tags : String(t.description || ''), credit: num(t.credit), debit: num(t.debit) };
+    });
+    const m = new Map<string, { count: number; inc: number; out: number }>();
+    rows.forEach(r => { const c = m.get(r.type) || { count: 0, inc: 0, out: 0 }; c.count++; c.inc += r.credit; c.out += r.debit; m.set(r.type, c); });
+    const byType = Array.from(m.entries()).map(([label, v]) => ({ label, ...v }));
+    const totalIn = rows.reduce((a, r) => a + r.credit, 0), totalOut = rows.reduce((a, r) => a + r.debit, 0);
+    const br = isDrawer ? branch : detail!.branch;
+    const closeTime = drawer.closeAt ? new Date(drawer.closeAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+    if (isDrawer) {
+      return {
+        title: 'كشف جرد الكاش (الدرج)', accountLabel: 'خزنة كاش (الدرج)', branchLabel: BRANCH_NAME[br], dayLabel: day, windowLabel: businessWindowLabel(day, day),
+        summary: [
+          { label: 'رصيد الكاش أول اليوم', value: drawer.opening },
+          { label: drawer.closeAt > 0 ? 'رصيد افتتاحي (اللي فضل في الدرج بعد الإقفال)' : 'رصيد افتتاحي مضاف', value: drawer.lines.OPEN, sign: true },
+          { label: 'مبيعات وتحصيلات كاش', value: drawer.lines.SALES, sign: true },
+          { label: 'تحويلات واردة كاش', value: drawer.lines.TR_IN, sign: true },
+          { label: 'تحويلات صادرة كاش', value: drawer.lines.TR_OUT, sign: true },
+          { label: 'سداد موردين / مشتريات', value: drawer.lines.SUPPLIER, sign: true },
+          { label: 'مصروفات', value: drawer.lines.EXPENSE, sign: true },
+          { label: 'أخرى', value: drawer.lines.OTHER, sign: true },
+        ].filter(x => x.value !== 0),
+        expected: drawer.expected, expectedLabel: `المفروض في الدرج${isToday ? ' الآن' : ' آخر اليوم'}`,
+        summaryNote: drawer.closeAt > 0 ? `اتعمل إقفال لليوم ده الساعة ${closeTime} بمبلغ ${fmt(drawer.preClose)} (الرصيد اتصفّر) — الأرقام من بعد الإقفال.` : undefined,
+        rows, byType, totalIn, totalOut
+      };
+    }
+    return {
+      title: 'كشف حركات الحساب', accountLabel: mName(detail!.method), branchLabel: BRANCH_NAME[br],
+      dayLabel: detail!.scope === 'BAL' ? 'الرصيد الحالي' : day,
+      windowLabel: detail!.scope === 'BAL' ? 'الحركات اللي كوّنت الرصيد الحالي (من آخر إقفال لحد دلوقتي)' : businessWindowLabel(day, day) + (detail!.scope === 'DRAWER' && drawer.closeAt > 0 ? ' — من بعد الإقفال' : ''),
+      filterNote: detailQ.trim() ? `بحث: ${detailQ.trim()}` : undefined,
+      rows, byType, totalIn, totalOut
+    };
+  };
+  const [pBusy, setPBusy] = useState<'' | 'wa' | 'pdf'>('');
+  const doPrint = (kind: 'DRAWER' | 'DETAIL') => { try { printCashDrawer(buildPrintOptions(kind), companyLogo); } catch (e) { console.error(e); alert('حصل خطأ في الطباعة'); } };
+  const doPdf = async (kind: 'DRAWER' | 'DETAIL', mode: 'wa' | 'pdf') => {
+    if (pBusy) return; setPBusy(mode);
+    try {
+      const o = buildPrintOptions(kind);
+      const br = kind === 'DRAWER' ? branch : detail!.branch;
+      const fn = getCashDrawerPdfFileName(br, day);
+      if (mode === 'wa') await shareCashDrawerPdfViaWhatsApp(o, fn, companyLogo); else await downloadCashDrawerPdf(o, fn, companyLogo);
+    } catch (e: any) { if (e?.name !== 'AbortError') { console.error(e); alert('حصل خطأ في تجهيز الـ PDF'); } }
+    finally { setPBusy(''); }
+  };
+  const PrintBar: React.FC<{ kind: 'DRAWER' | 'DETAIL' }> = ({ kind }) => (
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" onClick={() => doPrint(kind)} className="px-3 py-1.5 rounded-lg bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5"><Printer size={14} />طباعة</button>
+      <button type="button" disabled={!!pBusy} onClick={() => doPdf(kind, 'wa')} className="px-3 py-1.5 rounded-lg bg-[#25D366] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"><MessageCircle size={14} />{pBusy === 'wa' ? 'جاري التحويل...' : 'إرسال PDF عبر واتساب'}</button>
+      <button type="button" disabled={!!pBusy} onClick={() => doPdf(kind, 'pdf')} className="px-3 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"><FileDown size={14} />{pBusy === 'pdf' ? 'جاري التحويل...' : 'تحميل PDF'}</button>
+    </div>
+  );
+
   const countedN = counted.trim() === '' ? null : Number(counted.replace(/,/g, ''));
   const diff = countedN === null || !isFinite(countedN) ? null : countedN - drawer.expected;
 
@@ -331,6 +401,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
                 </div>
               )}
               <button type="button" onClick={() => { setDetailQ(''); setDetail({ method: 'CASH', branch, scope: 'DRAWER' }); }} className="mt-2 text-xs font-bold text-brand-700 underline-offset-2 hover:underline">عرض كل الحركات اللي كوّنت الرقم بالتفصيل ({drawer.rows.length})</button>
+              <div className="mt-3 pt-2 border-t"><PrintBar kind="DRAWER" /></div>
               <div className="flex flex-wrap items-center gap-2 mt-3">
                 <label className="text-xs font-bold text-gray-600">الكاش اللي عديته:</label>
                 <input type="number" inputMode="decimal" value={counted} onChange={e => setCounted(e.target.value)} placeholder="اكتب المبلغ" className="border rounded-lg px-2 py-1 w-36 text-sm font-mono" />
@@ -394,6 +465,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
                     <button type="button" onClick={() => setDetail({ ...detail, scope: 'BAL' })} className={`px-3 py-1.5 rounded-lg font-bold border ${detail.scope === 'BAL' ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-gray-700'}`}>الرصيد الحالي</button>
                     <input type="text" value={detailQ} onChange={e => setDetailQ(e.target.value)} placeholder="ابحث باسم العميل أو رقم الفاتورة" className="border rounded-lg px-2 py-1.5 flex-1 min-w-[160px] bg-white" />
                   </div>
+                  <PrintBar kind="DETAIL" />
                   <div className="flex flex-wrap gap-2">
                     {detailByType.map(([k, v]) => (
                       <div key={k} className="rounded-lg border bg-gray-50 px-2.5 py-1.5 text-xs">
