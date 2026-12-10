@@ -303,6 +303,14 @@ export const cleanDoc = <T = any>(obj: T): T => {
   return obj;
 };
 
+// علامة رصيد العميل بعد التحصيل في بيان الخزنة/التحصيل (للعرض فقط)
+export const remainingTag = (balanceAfter: number): string => {
+  const v = Math.round(balanceAfter * 100) / 100;
+  if (v < 0) return ` [باقي عليه: ${Math.abs(v).toLocaleString()}]`;
+  if (v > 0) return ` [له رصيد: ${v.toLocaleString()}]`;
+  return ' [الحساب خالص]';
+};
+
 // Helper to convert PaymentMethod enum to friendly Arabic name
 export const getPaymentMethodArabicName = (method?: PaymentMethod): string => {
   if (method === 'BANK_AHLY') return 'البنك الأهلي';
@@ -3950,6 +3958,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (notes && notes.trim()) {
       description += ` - ${notes.trim()}`;
     }
+    if (customer) description += remainingTag(customerBalanceOf(customer) + amount);
 
     const timeStr = now.toTimeString().split(' ')[0]; // HH:mm:ss
     const timestampIso = now.toISOString();
@@ -4058,7 +4067,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
 
           treasuryDesc = type === 'IN'
-              ? `تحصيل من عميل: ${customerName} (${entityCode})${notes && notes.trim() ? ` - ${notes.trim()}` : ''}`
+              ? `تحصيل من عميل: ${customerName} (${entityCode})${notes && notes.trim() ? ` - ${notes.trim()}` : ''}${c && !groupId ? remainingTag(customerBalanceOf(c) + amount) : ''}`
               : `صرف لعميل: ${customerName} (${entityCode})${notes && notes.trim() ? ` - ${notes.trim()}` : ''}`;
 
       } else if (entityType === 'SUPPLIER') {

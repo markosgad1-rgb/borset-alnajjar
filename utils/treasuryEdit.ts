@@ -45,6 +45,8 @@ export function parseEntryNotes(t: any): { notes: string; head: string; invPart:
     const m = rest.match(/^ - فاتورة #[^\s]+/);
     if (m) { invPart = m[0]; rest = rest.slice(invPart.length); }
   }
+  // علامة "باقي عليه ..." بتتضاف تلقائياً في آخر بيان التحصيل — مش جزء من الملاحظات
+  rest = rest.replace(/\s*\[(?:باقي عليه|له رصيد|الحساب خالص)[^\]]*\]\s*$/, '');
   const notes = rest.startsWith(' - ') ? rest.slice(3) : '';
   return { notes, head, invPart, ok: true };
 }

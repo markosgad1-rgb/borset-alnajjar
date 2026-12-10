@@ -32,7 +32,7 @@ import { getInvoiceStatementBalances, statementBalanceFields } from '../utils/cu
 import { useDialog } from '../utils/useDialog';
 
 export const SalesHistory: React.FC = () => {
-  const { customerBalanceOf, invoices, products, customers, printInvoice, deleteInvoice, clearAllInvoices, updateInvoice, markInvoicesReviewed, currentUser, companyLogo, userScope, treasury: __treasury } = useERP();
+  const { customerBalanceOf, invoices, products, customers, printInvoice, deleteInvoice, clearAllInvoices, updateInvoice, markInvoicesReviewed, currentUser, companyLogo, userScope, treasury: __treasury, rawCustomers: __rawCust } = useERP();
   const invTsMap = useMemo(() => buildInvoiceTsMap(__treasury || []), [__treasury]);
   
   const canDeleteInvoices = canDo(currentUser, 'invoice.delete');
@@ -1012,12 +1012,38 @@ export const SalesHistory: React.FC = () => {
                      </select>
                    </div>
                  </div>
-                 <div className="flex justify-between items-center text-xs font-bold pt-2 border-t border-emerald-200">
-                   <span className="text-gray-600">المتبقي على الحساب (آجل):</span>
-                   <span className="text-amber-800 text-sm font-mono">
-                     {Math.max(0, editNet - parseNumberFromCommas(editPaidAmount)).toLocaleString()} ج.م
-                   </span>
-                 </div>
+                 {(() => {
+                   // رصيد العميل الفعلي في كشف حسابه بعد حفظ التعديل = الرصيد الحالي + (أثر الفاتورة الجديد - أثرها القديم)
+                   const oldInv: any = invoices.find(i => i.id === editInvoiceId);
+                   const cu: any = oldInv ? ((__rawCust || customers).find((c: any) => c.code === oldInv.customerCode)) : undefined;
+                   const invRemain = Math.max(0, editNet - parseNumberFromCommas(editPaidAmount));
+                   if (!oldInv || !cu) {
+                     return (
+                       <div className="flex justify-between items-center text-xs font-bold pt-2 border-t border-emerald-200">
+                         <span className="text-gray-600">المتبقي على الحساب (آجل):</span>
+                         <span className="text-amber-800 text-sm font-mono">{invRemain.toLocaleString()} ج.م</span>
+                       </div>
+                     );
+                   }
+                   const oldEffect = -(Number(oldInv.total) || 0) + (Number(oldInv.paidAmount) || 0);
+                   const newEffect = -editNet + Math.max(0, parseNumberFromCommas(editPaidAmount));
+                   const nowBal = customerBalanceOf(cu);
+                   const afterBal = Math.round((nowBal + (newEffect - oldEffect)) * 100) / 100;
+                   return (
+                     <div className="pt-2 border-t border-emerald-200 space-y-1">
+                       <div className="flex justify-between items-center text-xs font-bold">
+                         <span className="text-gray-600">المتبقي على حساب العميل (كشف الحساب):</span>
+                         <span className={`text-sm font-mono ${afterBal < 0 ? 'text-red-700' : afterBal > 0 ? 'text-emerald-700' : 'text-gray-700'}`} dir="ltr">
+                           {Math.abs(afterBal).toLocaleString()} ج.م {afterBal < 0 ? '(مدين)' : afterBal > 0 ? '(له رصيد)' : '(خالص)'}
+                         </span>
+                       </div>
+                       <div className="flex justify-between items-center text-[11px] text-gray-500">
+                         <span>رصيده الحالي قبل الحفظ: <span className="font-mono" dir="ltr">{Math.abs(nowBal).toLocaleString()}</span> {nowBal < 0 ? '(مدين)' : nowBal > 0 ? '(له رصيد)' : ''}</span>
+                         <span>الفاتورة دي بس: <span className="font-mono" dir="ltr">{invRemain.toLocaleString()}</span> ج.م</span>
+                       </div>
+                     </div>
+                   );
+                 })()}
                </div>
             </div>
 
