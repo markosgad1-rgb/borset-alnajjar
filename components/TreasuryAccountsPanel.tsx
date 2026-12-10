@@ -46,6 +46,7 @@ const shiftDay = (base: string, days: number) => {
 
 const CAT_LABEL: Record<Cat, string> = { CLOSE: 'إقفال يوم', OPEN: 'رصيد افتتاحي', TRANSFER: 'تحويل', SALES: 'تحصيل من عميل', SUPPLIER: 'سداد مورد / مشتريات', EXPENSE: 'مصروف', OTHER: 'أخرى' };
 const typeLabel = (t: any): string => {
+  if (t && t.id === '__PREV_OPEN') return 'رصيد سابق';
   const c = catOf(t);
   if (c === 'SALES') return (t.invoiceNumber || /^T_INV_/.test(String(t.id || ''))) ? 'دفعة فاتورة بيع' : 'تحصيل من عميل';
   return CAT_LABEL[c];
@@ -118,7 +119,9 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
       });
     });
     const expected = opening + lines.SALES + lines.TR_IN + lines.TR_OUT + lines.SUPPLIER + lines.EXPENSE + lines.OTHER + lines.OPEN;
-    return { opening, lines, preClose, closeAt, expected, rows, preCount };
+    // الرصيد القديم (اللي كان في الدرج قبل اليوم) بيظهر كأول سطر في الكشف، وباقي الحركات بتتبني عليه
+    const prev: any = opening !== 0 ? { id: '__PREV_OPEN', source: 'DAY_OPEN', branchId: br === 'ALL' ? 'MARG' : br, paymentMethod: 'CASH', date: `${day} 08:00:00`, credit: opening > 0 ? opening : 0, debit: opening < 0 ? -opening : 0, description: 'رصيد سابق (اللي كان في الدرج قبل اليوم ده)' } : null;
+    return { opening, lines, preClose, closeAt, expected, rows, preCount, prev };
   };
   const drawer = useMemo(() => calcDrawer(branch), [treasury, branch, day]);
 
@@ -130,6 +133,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     if (detail.scope === 'DRAWER') {
       const ids = new Set(drawer.rows.map((t: any) => t.id));
       rows = rows.filter(t => ids.has(t.id));
+      if (drawer.prev) rows = [drawer.prev, ...rows];
     } else if (detail.scope === 'DAY') {
       rows = rows.filter(t => inBusinessRange(t, day, day) && catOf(t) !== 'OPEN' && catOf(t) !== 'CLOSE');
     } else {
@@ -208,7 +212,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     const useDrawer = kind === 'DRAWER' || (!!detail && detail.method === 'CASH' && detail.scope !== 'BAL');
     const br: BranchTab = kind === 'DRAWER' ? branch : detail!.branch;
     const dr = kind === 'DRAWER' ? drawer : calcDrawer(br);
-    const list: any[] = useDrawer ? dr.rows : detailShown;
+    const list: any[] = useDrawer ? (dr.prev ? [dr.prev, ...dr.rows] : dr.rows) : detailShown;
     const sorted = [...list].sort((a, b) => (entryMs(a) - entryMs(b)) || (creationMs(a) - creationMs(b)));
     const rows = sorted.map(t => {
       const sales = catOf(t) === 'SALES';
