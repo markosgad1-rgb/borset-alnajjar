@@ -278,7 +278,8 @@ export const Treasury: React.FC = () => {
     return allSortedTransactions.filter((t: any) => {
       const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}`];
       if (!cut) return true;
-      if ((t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN') && t.groupId === cut.groupId) return true;
+      if (t.source === 'DAY_CLOSE') return false; // حركة الإقفال نفسها بتتخفي من العرض الافتراضي (بتظهر في «عرض كل السجل») عشان السجل يبدأ فاضي بعد الإقفال
+      if (t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
       return creationMs(t) >= cut.ms;
     });
   }, [allSortedTransactions, sinceCloseActive, closeCuts]);
@@ -701,7 +702,7 @@ export const Treasury: React.FC = () => {
           </div>
           {sinceCloseActive && hiddenBeforeClose > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">
-              <span>السجل معروض من آخر إقفال لكل حساب. فيه {hiddenBeforeClose} حركة أقدم مخفية من العرض فقط (الأرصدة مش متأثرة).</span>
+              <span>السجل معروض من آخر إقفال لكل حساب. فيه {hiddenBeforeClose} حركة أقدم (ومعاها حركات الإقفال) مخفية من العرض فقط، والأرصدة مش متأثرة.</span>
               <button type="button" onClick={() => setShowSinceClose(false)} className="font-bold underline">عرض كل السجل</button>
               <span className="text-amber-700">أو اختر تاريخ / ابحث وهتظهر لك الحركات القديمة.</span>
             </div>
