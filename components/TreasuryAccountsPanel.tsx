@@ -93,11 +93,11 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     return m1 ? m1[1].trim() : '';
   };
 
-  const drawer = useMemo(() => {
+  const calcDrawer = (br: BranchTab) => {
     // الجرد بيتحسب من آخر إقفال في اليوم ده (لو فيه): رصيد افتتاحي بعد الإقفال + كل اللي دخل وخرج بعده.
     // من غير إقفال في اليوم: رصيد أول اليوم + حركات اليوم.
-    const branches: ('MARG' | 'NOZHA')[] = branch === 'ALL' ? ['MARG', 'NOZHA'] : [branch];
-    let opening = 0, preClose = 0, closeAt = 0;
+    const branches: ('MARG' | 'NOZHA')[] = br === 'ALL' ? ['MARG', 'NOZHA'] : [br];
+    let opening = 0, preClose = 0, closeAt = 0, preCount = 0;
     const lines: Record<string, number> = { SALES: 0, TR_IN: 0, TR_OUT: 0, SUPPLIER: 0, EXPENSE: 0, OTHER: 0, OPEN: 0 };
     const rows: any[] = [];
     branches.forEach(b => {
@@ -110,7 +110,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
       dayRows.forEach(t => {
         const c = catOf(t);
         if (c === 'CLOSE') return;
-        if (cut && creationMs(t) <= cut) return;
+        if (cut && creationMs(t) <= cut) { preCount++; return; }
         rows.push(t);
         const net = num(t.credit) - num(t.debit);
         if (c === 'TRANSFER') { if (net >= 0) lines.TR_IN += net; else lines.TR_OUT += net; return; }
@@ -118,8 +118,9 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
       });
     });
     const expected = opening + lines.SALES + lines.TR_IN + lines.TR_OUT + lines.SUPPLIER + lines.EXPENSE + lines.OTHER + lines.OPEN;
-    return { opening, lines, preClose, closeAt, expected, rows };
-  }, [treasury, branch, day]);
+    return { opening, lines, preClose, closeAt, expected, rows, preCount };
+  };
+  const drawer = useMemo(() => calcDrawer(branch), [treasury, branch, day]);
 
   // تفاصيل حساب: الحركات اللي كوّنت الرقم (اليوم المختار، أو الرصيد الحالي من آخر إقفال)
   const detailRows = useMemo(() => {
@@ -203,8 +204,11 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
   };
   const buildPrintOptions = (kind: 'DRAWER' | 'DETAIL'): CashDrawerPrintOptions => {
-    const isDrawer = kind === 'DRAWER';
-    const list: any[] = isDrawer ? drawer.rows : detailShown;
+    // من نافذة التفاصيل: الكاش في اليوم المختار بيتطبع بنفس شكل جرد الدرج (عشان الرقم اللي في الآخر يطابق الحركات)
+    const useDrawer = kind === 'DRAWER' || (!!detail && detail.method === 'CASH' && detail.scope !== 'BAL');
+    const br: BranchTab = kind === 'DRAWER' ? branch : detail!.branch;
+    const dr = kind === 'DRAWER' ? drawer : calcDrawer(br);
+    const list: any[] = useDrawer ? dr.rows : detailShown;
     const sorted = [...list].sort((a, b) => (entryMs(a) - entryMs(b)) || (creationMs(a) - creationMs(b)));
     const rows = sorted.map(t => {
       const sales = catOf(t) === 'SALES';
@@ -215,31 +219,37 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     rows.forEach(r => { const c = m.get(r.type) || { count: 0, inc: 0, out: 0 }; c.count++; c.inc += r.credit; c.out += r.debit; m.set(r.type, c); });
     const byType = Array.from(m.entries()).map(([label, v]) => ({ label, ...v }));
     const totalIn = rows.reduce((a, r) => a + r.credit, 0), totalOut = rows.reduce((a, r) => a + r.debit, 0);
-    const br = isDrawer ? branch : detail!.branch;
-    const closeTime = drawer.closeAt ? new Date(drawer.closeAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
-    if (isDrawer) {
+    const closeTime = dr.closeAt ? new Date(dr.closeAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+    if (useDrawer) {
+      const note = dr.closeAt > 0
+        ? `اتعمل إقفال لليوم ده الساعة ${closeTime} بمبلغ ${fmt(dr.preClose)} (الرصيد اتصفّر) — الأرقام من بعد الإقفال${dr.preCount ? ` (${dr.preCount} حركة قبل الإقفال مش داخلة في الرقم)` : ''}.`
+        : undefined;
       return {
         title: 'كشف جرد الكاش (الدرج)', accountLabel: 'خزنة كاش (الدرج)', branchLabel: BRANCH_NAME[br], dayLabel: day, windowLabel: businessWindowLabel(day, day),
         summary: [
-          { label: 'رصيد الكاش أول اليوم', value: drawer.opening },
-          { label: drawer.closeAt > 0 ? 'رصيد افتتاحي (اللي فضل في الدرج بعد الإقفال)' : 'رصيد افتتاحي مضاف', value: drawer.lines.OPEN, sign: true },
-          { label: 'مبيعات وتحصيلات كاش', value: drawer.lines.SALES, sign: true },
-          { label: 'تحويلات واردة كاش', value: drawer.lines.TR_IN, sign: true },
-          { label: 'تحويلات صادرة كاش', value: drawer.lines.TR_OUT, sign: true },
-          { label: 'سداد موردين / مشتريات', value: drawer.lines.SUPPLIER, sign: true },
-          { label: 'مصروفات', value: drawer.lines.EXPENSE, sign: true },
-          { label: 'أخرى', value: drawer.lines.OTHER, sign: true },
+          { label: 'رصيد الكاش أول اليوم', value: dr.opening },
+          { label: dr.closeAt > 0 ? 'رصيد افتتاحي (اللي فضل في الدرج بعد الإقفال)' : 'رصيد افتتاحي مضاف', value: dr.lines.OPEN, sign: true },
+          { label: 'مبيعات وتحصيلات كاش', value: dr.lines.SALES, sign: true },
+          { label: 'تحويلات واردة كاش', value: dr.lines.TR_IN, sign: true },
+          { label: 'تحويلات صادرة كاش', value: dr.lines.TR_OUT, sign: true },
+          { label: 'سداد موردين / مشتريات', value: dr.lines.SUPPLIER, sign: true },
+          { label: 'مصروفات', value: dr.lines.EXPENSE, sign: true },
+          { label: 'أخرى', value: dr.lines.OTHER, sign: true },
         ].filter(x => x.value !== 0),
-        expected: drawer.expected, expectedLabel: `المفروض في الدرج${isToday ? ' الآن' : ' آخر اليوم'}`,
-        summaryNote: drawer.closeAt > 0 ? `اتعمل إقفال لليوم ده الساعة ${closeTime} بمبلغ ${fmt(drawer.preClose)} (الرصيد اتصفّر) — الأرقام من بعد الإقفال.` : undefined,
+        expected: dr.expected, expectedLabel: `المفروض في الدرج${isToday ? ' الآن' : ' آخر اليوم'}`,
+        summaryNote: note,
         rows, byType, totalIn, totalOut
       };
     }
+    const isBal = detail!.scope === 'BAL';
+    const allTotal = detailRows.reduce((a: number, t: any) => a + num(t.credit) - num(t.debit), 0);
     return {
       title: 'كشف حركات الحساب', accountLabel: mName(detail!.method), branchLabel: BRANCH_NAME[br],
-      dayLabel: detail!.scope === 'BAL' ? 'الرصيد الحالي' : day,
-      windowLabel: detail!.scope === 'BAL' ? 'الحركات اللي كوّنت الرصيد الحالي (من آخر إقفال لحد دلوقتي)' : businessWindowLabel(day, day) + (detail!.scope === 'DRAWER' && drawer.closeAt > 0 ? ' — من بعد الإقفال' : ''),
+      dayLabel: isBal ? 'الرصيد الحالي' : day,
+      windowLabel: isBal ? 'الحركات اللي كوّنت الرصيد الحالي (من آخر إقفال لحد دلوقتي)' : businessWindowLabel(day, day),
       filterNote: detailQ.trim() ? `بحث: ${detailQ.trim()}` : undefined,
+      expected: detailQ.trim() ? detailTotal : allTotal,
+      expectedLabel: isBal ? (detail!.method === 'CASH' ? 'المفروض في الدرج الآن' : 'الرصيد الحالي للحساب') : 'صافي حركات اليوم',
       rows, byType, totalIn, totalOut
     };
   };

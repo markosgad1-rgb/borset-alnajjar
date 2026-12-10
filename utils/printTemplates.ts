@@ -1177,18 +1177,34 @@ export interface CashDrawerPrintOptions {
   totalOut: number;
 }
 
-export const CASH_DRAWER_FIRST_PAGE_ROWS = 22;
-export const CASH_DRAWER_NEXT_PAGE_ROWS = 30;
+// ترقيم الصفحات بالوزن: الصف العادي = 1، والصف اللي بيانه طويل = أكتر. الصفحة الأولى بتتخصم منها مساحة الملخص، وآخر صفحة بتحجز مساحة للإجماليات.
+const CD_PAGE_UNITS = 38;
+const CD_TOTALS_UNITS = 7;
+const cdRowWeight = (r: { desc?: string; party?: string }) => 1 + ((r.desc || '').length > 55 ? 0.8 : 0) + ((r.party || '').length > 28 ? 0.4 : 0);
 
-export function splitCashDrawerPages(rowCount: number): Array<{ from: number; to: number }> {
+export function splitCashDrawerPages(rows: Array<{ desc?: string; party?: string }>, summaryLines = 0): Array<{ from: number; to: number }> {
   const pages: Array<{ from: number; to: number }> = [];
-  let i = 0;
-  let first = true;
-  do {
-    const size = first ? CASH_DRAWER_FIRST_PAGE_ROWS : CASH_DRAWER_NEXT_PAGE_ROWS;
-    pages.push({ from: i, to: Math.min(rowCount, i + size) });
-    i += size; first = false;
-  } while (i < rowCount);
+  const budgetOf = (idx: number) => CD_PAGE_UNITS - (idx === 0 ? (summaryLines > 0 ? 4 + summaryLines * 1.1 : 0) : 0);
+  let from = 0, used = 0, pageIdx = 0;
+  for (let k = 0; k < rows.length; k++) {
+    const w = cdRowWeight(rows[k]);
+    if (used + w > budgetOf(pageIdx) && k > from) { pages.push({ from, to: k }); from = k; used = 0; pageIdx++; }
+    used += w;
+  }
+  pages.push({ from, to: rows.length });
+  // آخر صفحة لازم يبقى فيها مكان للإجماليات
+  const lastBudget = budgetOf(pages.length - 1) - CD_TOTALS_UNITS;
+  for (;;) {
+    const last = pages[pages.length - 1];
+    let u = 0; for (let k = last.from; k < last.to; k++) u += cdRowWeight(rows[k]);
+    if (u <= lastBudget || last.to - last.from <= 1) break;
+    // انقل الصفوف الزيادة لصفحة جديدة
+    let acc = 0, cut = last.to;
+    while (cut > last.from + 1 && u - acc > lastBudget) { cut--; acc += cdRowWeight(rows[cut]); }
+    pages[pages.length - 1] = { from: last.from, to: cut };
+    pages.push({ from: cut, to: last.to });
+    break;
+  }
   return pages;
 }
 
@@ -1233,7 +1249,8 @@ export function getCashDrawerHtml(
       <div><span>إجمالي الوارد</span><b class="cd-mono cd-in" dir="ltr">${cdN(o.totalIn)}</b></div>
       <div><span>إجمالي الصادر</span><b class="cd-mono cd-out" dir="ltr">${cdN(o.totalOut)}</b></div>
       <div class="cd-total-net"><span>الصافي (${o.rows.length} حركة)</span><b class="cd-mono" dir="ltr">${cdN(o.totalIn - o.totalOut)}</b></div>
-    </div>` : '';
+    </div>
+    ${typeof o.expected === 'number' ? `<div class="cd-expected"><span>${cdEsc(o.expectedLabel || 'المفروض في الدرج')}</span><b class="cd-mono" dir="ltr">${cdN(o.expected)} ج.م</b></div>` : ''}` : '';
 
   return `
     <div class="cd" style="font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; direction: rtl; width: ${page ? '880px' : '100%; max-width: 880px'}; padding: 18px; background: #fff; color: #000; box-sizing: border-box; margin: 0 auto;">
@@ -1264,6 +1281,16 @@ export function getCashDrawerHtml(
         .cd .cd-total { display: flex; gap: 10px; }
         .cd .cd-total > div { flex: 1; border: 2px solid #000; border-radius: 8px; padding: 6px 12px; display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 900; }
         .cd .cd-total-net { background: #ecfdf5; font-size: 17px !important; }
+        .cd .cd-expected { margin-top: 10px; border: 3px solid #000; border-radius: 10px; background: #fef9c3; padding: 8px 18px; display: flex; justify-content: space-between; align-items: center; font-size: 20px; font-weight: 900; }
+        .cd .cd-expected b { font-size: 26px; }
+        ${page ? `
+        /* تعويض نزول النص في الـ PDF (html2canvas) عشان يتسنتر جوه الخانات */
+        .cd table.cd-t td { padding: 1px 5px 7px !important; }
+        .cd table.cd-t th { padding: 2px 4px 8px !important; }
+        .cd .cd-type { padding: 1px 9px 7px !important; }
+        .cd .cd-total > div { padding: 3px 12px 9px !important; }
+        .cd .cd-sum-row { padding: 2px 0 6px !important; }
+        .cd .cd-expected { padding: 4px 18px 14px !important; }` : ''}
         .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
       </style>
 

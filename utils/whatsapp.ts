@@ -1415,7 +1415,7 @@ export function getCashDrawerPdfFileName(branch: string, day: string): string {
 }
 
 export async function generateCashDrawerPdfFile(options: CashDrawerPrintOptions, fileName: string, companyLogo?: string): Promise<File> {
-  const pages = splitCashDrawerPages(options.rows.length);
+  const pages = splitCashDrawerPages(options.rows, options.summary ? options.summary.length : 0);
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const margin = 6;
   const printableWidth = 210 - margin * 2;
