@@ -56,7 +56,7 @@ const creationMs = (t: any): number => {
   return entryMs(t);
 };
 
-interface DetailState { method: string; branch: BranchTab; scope: 'DAY' | 'BAL'; }
+interface DetailState { method: string; branch: BranchTab; scope: 'DAY' | 'BAL' | 'DRAWER'; }
 
 interface Props {
   treasury: any[];
@@ -90,12 +90,43 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     return m1 ? m1[1].trim() : '';
   };
 
+  const drawer = useMemo(() => {
+    // الجرد بيتحسب من آخر إقفال في اليوم ده (لو فيه): رصيد افتتاحي بعد الإقفال + كل اللي دخل وخرج بعده.
+    // من غير إقفال في اليوم: رصيد أول اليوم + حركات اليوم.
+    const branches: ('MARG' | 'NOZHA')[] = branch === 'ALL' ? ['MARG', 'NOZHA'] : [branch];
+    let opening = 0, preClose = 0, closeAt = 0;
+    const lines: Record<string, number> = { SALES: 0, TR_IN: 0, TR_OUT: 0, SUPPLIER: 0, EXPENSE: 0, OTHER: 0, OPEN: 0 };
+    const rows: any[] = [];
+    branches.forEach(b => {
+      const mine = treasury.filter(t => methodOf(t) === 'CASH' && branchOf(t) === b);
+      const dayRows = mine.filter(t => inBusinessRange(t, day, day));
+      const closes = dayRows.filter(t => catOf(t) === 'CLOSE');
+      const cut = closes.length ? Math.max(...closes.map(creationMs)) : 0;
+      if (cut) { closes.forEach(t => { preClose += num(t.debit) - num(t.credit); }); closeAt = Math.max(closeAt, cut); }
+      else mine.forEach(t => { if (businessKey(t) < day) opening += num(t.credit) - num(t.debit); });
+      dayRows.forEach(t => {
+        const c = catOf(t);
+        if (c === 'CLOSE') return;
+        if (cut && creationMs(t) <= cut) return;
+        rows.push(t);
+        const net = num(t.credit) - num(t.debit);
+        if (c === 'TRANSFER') { if (net >= 0) lines.TR_IN += net; else lines.TR_OUT += net; return; }
+        lines[c] += net;
+      });
+    });
+    const expected = opening + lines.SALES + lines.TR_IN + lines.TR_OUT + lines.SUPPLIER + lines.EXPENSE + lines.OTHER + lines.OPEN;
+    return { opening, lines, preClose, closeAt, expected, rows };
+  }, [treasury, branch, day]);
+
   // تفاصيل حساب: الحركات اللي كوّنت الرقم (اليوم المختار، أو الرصيد الحالي من آخر إقفال)
   const detailRows = useMemo(() => {
     if (!detail) return [] as any[];
     const inB = (t: any) => detail.branch === 'ALL' || branchOf(t) === detail.branch;
     let rows = treasury.filter(t => methodOf(t) === detail.method && inB(t));
-    if (detail.scope === 'DAY') {
+    if (detail.scope === 'DRAWER') {
+      const ids = new Set(drawer.rows.map((t: any) => t.id));
+      rows = rows.filter(t => ids.has(t.id));
+    } else if (detail.scope === 'DAY') {
       rows = rows.filter(t => inBusinessRange(t, day, day) && catOf(t) !== 'OPEN' && catOf(t) !== 'CLOSE');
     } else {
       const cuts: Record<string, { ms: number; groupId: any }> = {};
@@ -113,7 +144,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
       });
     }
     return rows.sort((a, b) => (entryMs(a) - entryMs(b)) || (creationMs(a) - creationMs(b)));
-  }, [detail, treasury, day]);
+  }, [detail, treasury, day, drawer]);
   const detailShown = useMemo(() => {
     const q = detailQ.trim().toLowerCase();
     if (!q) return detailRows;
@@ -162,24 +193,6 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
   const perTotal = Object.values(perAccount).reduce((a, b) => ({ inc: a.inc + b.inc, out: a.out + b.out }), { inc: 0, out: 0 });
 
   // ---- 3) جرد الدرج (الكاش) لليوم المختار ----
-  const drawer = useMemo(() => {
-    let opening = 0;
-    const lines: Record<string, number> = { SALES: 0, TR_IN: 0, TR_OUT: 0, SUPPLIER: 0, EXPENSE: 0, OTHER: 0, OPEN: 0 };
-    let close = 0;
-    treasury.forEach(t => {
-      if (methodOf(t) !== 'CASH' || !inBranch(t)) return;
-      const net = num(t.credit) - num(t.debit);
-      if (businessKey(t) < day) { opening += net; return; }
-      if (!inBusinessRange(t, day, day)) return;
-      const c = catOf(t);
-      if (c === 'CLOSE') { close += net; return; }
-      if (c === 'TRANSFER') { if (net >= 0) lines.TR_IN += net; else lines.TR_OUT += net; return; }
-      lines[c] += net;
-    });
-    const expected = opening + lines.SALES + lines.TR_IN + lines.TR_OUT + lines.SUPPLIER + lines.EXPENSE + lines.OTHER + lines.OPEN;
-    return { opening, lines, close, expected };
-  }, [treasury, branch, day]);
-
   const countedN = counted.trim() === '' ? null : Number(counted.replace(/,/g, ''));
   const diff = countedN === null || !isFinite(countedN) ? null : countedN - drawer.expected;
 
@@ -301,7 +314,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
             <div className="rounded-lg border-2 border-emerald-200 bg-white p-3">
               <div className="text-sm font-black text-emerald-900 mb-1">جرد الكاش (الدرج) — {BRANCH_NAME[branch]}</div>
               <Row label="رصيد الكاش أول اليوم" v={drawer.opening} />
-              <Row label="رصيد افتتاحي مضاف" v={drawer.lines.OPEN} sign />
+              <Row label={drawer.closeAt > 0 ? "رصيد افتتاحي (اللي فضل في الدرج بعد الإقفال)" : "رصيد افتتاحي مضاف"} v={drawer.lines.OPEN} sign />
               <Row label="مبيعات وتحصيلات كاش" v={drawer.lines.SALES} sign />
               <Row label="تحويلات واردة كاش" v={drawer.lines.TR_IN} sign />
               <Row label="تحويلات صادرة كاش" v={drawer.lines.TR_OUT} sign />
@@ -312,7 +325,12 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
                 <span className="font-black text-emerald-900">المفروض في الدرج{isToday ? ' الآن' : ' آخر اليوم'}</span>
                 <span className="text-xl font-black font-mono text-emerald-900" dir="ltr">{fmt(drawer.expected)}</span>
               </div>
-              {drawer.close !== 0 && <div className="text-[11px] text-gray-500 mt-1">اتعمل إقفال لليوم ده بمبلغ {fmt(Math.abs(drawer.close))} (الرصيد اتصفّر بعده، والرقم فوق قبل الإقفال).</div>}
+              {drawer.closeAt > 0 && (
+                <div className="mt-1 text-[11px] text-gray-600">
+                  اتعمل إقفال لليوم ده الساعة {new Date(drawer.closeAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} بمبلغ <b>{fmt(drawer.preClose)}</b> (الرصيد اتصفّر). الأرقام فوق محسوبة من بعد الإقفال: الرصيد الافتتاحي + اللي دخل وخرج بعده.
+                </div>
+              )}
+              <button type="button" onClick={() => { setDetailQ(''); setDetail({ method: 'CASH', branch, scope: 'DRAWER' }); }} className="mt-2 text-xs font-bold text-brand-700 underline-offset-2 hover:underline">عرض كل الحركات اللي كوّنت الرقم بالتفصيل ({drawer.rows.length})</button>
               <div className="flex flex-wrap items-center gap-2 mt-3">
                 <label className="text-xs font-bold text-gray-600">الكاش اللي عديته:</label>
                 <input type="number" inputMode="decimal" value={counted} onChange={e => setCounted(e.target.value)} placeholder="اكتب المبلغ" className="border rounded-lg px-2 py-1 w-36 text-sm font-mono" />
@@ -366,7 +384,7 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
                 <div className="flex items-center justify-between p-4 border-b shrink-0">
                   <div>
                     <h3 className="font-black text-gray-900">{mName(detail.method)} — {BRANCH_NAME[detail.branch]}</h3>
-                    <div className="text-[11px] text-gray-500">{detail.scope === 'DAY' ? `الحركات اللي حصلت في يوم ${day} (${businessWindowLabel(day, day)})` : 'الحركات اللي كوّنت الرصيد الحالي (من آخر إقفال لحد دلوقتي)'}</div>
+                    <div className="text-[11px] text-gray-500">{detail.scope === 'DRAWER' ? `الحركات اللي كوّنت المفروض في الدرج — يوم ${day} (${businessWindowLabel(day, day)})${drawer.closeAt > 0 ? ' — من بعد الإقفال' : ''}` : detail.scope === 'DAY' ? `الحركات اللي حصلت في يوم ${day} (${businessWindowLabel(day, day)})` : 'الحركات اللي كوّنت الرصيد الحالي (من آخر إقفال لحد دلوقتي)'}</div>
                   </div>
                   <button type="button" onClick={() => setDetail(null)} className="p-1.5 rounded-lg hover:bg-gray-100"><X size={20} /></button>
                 </div>

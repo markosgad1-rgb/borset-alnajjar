@@ -10,6 +10,7 @@ const isTs = (n: any) => typeof n === 'number' && n > 1.4e12 && n < 4e12;
 /** وقت الحركة بالمللي ثانية (أفضل تقدير): تاريخ + وقت مكتوب، أو وقت التسجيل، أو منتصف يوم التاريخ لو مفيش وقت. */
 export function entryMs(item: any): number {
   if (!item) return 0;
+  if (isTs(item.__bizMs)) return item.__bizMs; // وقت مُقدَّر من ترتيب أرقام الفواتير (للعرض فقط)
   const raw = String(item.date ?? '').trim();
   const dm = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
 
@@ -122,11 +123,17 @@ export function buildInvoiceTsMap(treasury: any[]): Map<string, number> {
     }
   });
   (m as any).styles = styles;
+  // نقاط ارتكاز: (رقم الفاتورة -> وقتها الحقيقي)، مرتبة بالرقم. أرقام الفواتير بتزيد مع الوقت، فبنستخدمها نحدد الفاتورة اللي وقتها المكتوب غلط/قديم
+  const anchors: { pre: string; n: number; ts: number }[] = [];
+  m.forEach((ts, inv) => { const nm = inv.match(/^(\D*)(\d+)$/); if (nm) anchors.push({ pre: nm[1], n: Number(nm[2]), ts }); });
+  anchors.sort((a, b) => a.n - b.n);
+  (m as any).anchors = anchors;
   return m;
 }
 
 /** الفاتورة بوقت تسجيلها الحقيقي لو معروف (علشان الفلترة بيوم العمل تبقى دقيقة) */
-export function withInvoiceTs<T extends { id?: any }>(inv: T, tsMap: Map<string, number>): T {
+export function withInvoiceTs<T extends { id?: any }>(inv0: T, tsMap: Map<string, number>): T {
+  let inv = inv0;
   const id = String(inv?.id ?? '').replace(/^#/, '').trim();
   const ts = tsMap.get(id);
   if (ts) return { ...inv, timestamp: ts } as T;
@@ -140,7 +147,23 @@ export function withInvoiceTs<T extends { id?: any }>(inv: T, tsMap: Map<string,
       const d = Math.abs(st.n - n);
       if (d <= 40 && (!best || d < best.d)) best = { d, local: st.local };
     }
-    if (best && best.local) return { ...inv, dateIsLocal: true } as T;
+    if (best && best.local) inv = { ...inv, dateIsLocal: true } as T;
+  }
+  // فاتورة من غير وقت حقيقي ووقتها المكتوب قديم/متجمّد (مثلاً فورم فاضل مفتوح من يوم قبله): نتأكد إنه منطقي بالنسبة لأرقام الفواتير اللي حواليها
+  const anchors: { pre: string; n: number; ts: number }[] = (tsMap as any).anchors || [];
+  if (nm && anchors.length && !(inv as any).timestamp) {
+    const n = Number(nm[2]);
+    let prev: { ts: number } | null = null, next: { ts: number } | null = null;
+    for (const a of anchors) {
+      if (a.pre !== nm[1]) continue;
+      if (a.n < n) prev = a; else if (a.n > n) { next = a; break; }
+    }
+    const W = entryMs(inv);
+    const TOL = 2 * 60 * 1000;
+    if (W) {
+      if (prev && W < prev.ts - TOL) return { ...inv, __bizMs: prev.ts } as T;
+      if (next && W > next.ts + TOL) return { ...inv, __bizMs: next.ts } as T;
+    }
   }
   return inv;
 }

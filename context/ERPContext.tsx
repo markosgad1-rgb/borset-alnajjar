@@ -66,7 +66,7 @@ interface ERPContextType {
     toBranch: BranchId;
     amount: number;
     paymentMethod: PaymentMethod;
-    date: string;
+    date?: string;
     notes?: string;
   }) => Promise<boolean>;
   addPurchase: (purchase: Omit<Purchase, 'previousBalance' | 'currentBalance'>) => Promise<string | void>;
@@ -252,6 +252,7 @@ interface ERPContextType {
   removeTreasuryTransactions: (ids: string[]) => Promise<number>;
   closeTreasuryDay: (data: { scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => Promise<{ closed: number; opened: number; groupId: string }>;
   undoTreasuryClose: (groupId: string) => Promise<number>;
+  adjustTreasuryClose: (id: string, newAmount: number) => Promise<boolean>;
   exportBackupData: () => SystemBackup;
   restoreBackupData: (backup: SystemBackup) => Promise<{ success: boolean; message: string }>;
 
@@ -719,7 +720,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                credit: isCredit,
                debit: isDebit,
                paymentMethod: t.paymentMethod || 'CASH',
-               date: t.date || (t as any).createdAt || (t as any).timestamp || new Date().toISOString(),
+               // حركة من غير تاريخ (زي تحويل النقدية بين الفروع القديم): نثبّت تاريخها على وقت تسجيلها الحقيقي، مش وقت فتح البرنامج
+               date: t.date || (t as any).createdAt
+                 || ((typeof t.timestamp === 'number' ? t.timestamp : tsFromTreasuryId(t.id || d.id)) ? new Date(typeof t.timestamp === 'number' ? t.timestamp : tsFromTreasuryId(t.id || d.id)).toISOString() : '')
+                 || new Date().toISOString(),
                ...(typeof t.timestamp !== 'number' && tsFromTreasuryId(t.id || d.id) ? { timestamp: tsFromTreasuryId(t.id || d.id) } : {})
              };
            });
@@ -1217,7 +1221,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     toBranch: BranchId;
     amount: number;
     paymentMethod: PaymentMethod;
-    date: string;
+    date?: string;
     notes?: string;
   }): Promise<boolean> => {
     const { fromBranch, toBranch, amount, paymentMethod, date, notes } = params;
@@ -1233,28 +1237,33 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const fromName = fromBranch === 'NOZHA' ? 'إدارة النزهة' : 'إدارة المرج';
     const toName = toBranch === 'NOZHA' ? 'إدارة النزهة' : 'إدارة المرج';
 
-    const tOutId = `TR_OUT_${Date.now()}`;
-    const tInId = `TR_IN_${Date.now() + 1}`;
+    const nowMs = Date.now();
+    const tOutId = `TR_OUT_${nowMs}`;
+    const tInId = `TR_IN_${nowMs + 1}`;
+    // تاريخ ووقت حقيقيين (قبل كده كان بيتسجل من غير تاريخ فكان بيظهر في يوم فتح البرنامج)
+    const effDate = date || `${new Date(nowMs).toISOString().split('T')[0]} ${new Date(nowMs).toTimeString().split(' ')[0]}`;
 
     const txOut: TreasuryTransaction = {
       id: tOutId,
       branchId: fromBranch,
-      date,
+      date: effDate,
       credit: 0,
       debit: amount,
       balance: 0,
       paymentMethod,
+      createdAt: new Date(nowMs).toISOString(), timestamp: nowMs,
       description: `تحويل نقدية إلى ${toName}${notes ? ` - ${notes}` : ''}`
     };
 
     const txIn: TreasuryTransaction = {
       id: tInId,
       branchId: toBranch,
-      date,
+      date: effDate,
       credit: amount,
       debit: 0,
       balance: 0,
       paymentMethod,
+      createdAt: new Date(nowMs).toISOString(), timestamp: nowMs + 1,
       description: `تحويل نقدية وارد من ${fromName}${notes ? ` - ${notes}` : ''}`
     };
 
@@ -4866,6 +4875,23 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return { closed, opened, groupId };
   };
 
+  // تصحيح مبلغ إقفال اتسجل غلط (مثلاً حركة اتحذفت بعد الإقفال): بيغيّر مبلغ حركة الإقفال نفسها بس — مفيش وارد/صادر بيتأثر
+  const adjustTreasuryClose = async (id: string, newAmount: number): Promise<boolean> => {
+    const t: any = treasury.find(x => x.id === id);
+    if (!t || t.source !== 'DAY_CLOSE') return false;
+    const amt = Math.round((Number(newAmount) || 0) * 100) / 100;
+    if (amt < 0 || !isFinite(amt)) return false;
+    const oldAmt = Number(t.debit) || Number(t.credit) || 0;
+    if (amt === oldAmt) return true;
+    const isDebit = (Number(t.debit) || 0) > 0;
+    const note = ` [اتصحح: ${opMoney(oldAmt)} ← ${opMoney(amt)}]`;
+    const upd: any = { debit: isDebit ? amt : 0, credit: isDebit ? 0 : amt, amount: amt, description: String(t.description || '').replace(/\s*\[اتصحح:[^\]]*\]\s*$/, '') + note };
+    logOp('update', `تصحيح مبلغ إقفال - ${opBranch(t.branchId || 'MARG')} - ${opPm(t.paymentMethod)}`, [`من ${opMoney(oldAmt)} إلى ${opMoney(amt)}`]);
+    try { if (isOnline) await setDoc(doc(db, 'treasury', t.id), cleanDoc({ ...t, ...upd }), { merge: true }); } catch (e) { handleFirebaseError(e); return false; }
+    setTreasury(prev => prev.map(x => x.id === id ? { ...x, ...upd } : x));
+    return true;
+  };
+
   const undoTreasuryClose = async (groupId: string): Promise<number> => {
     const rows = treasury.filter(t => t.groupId === groupId && (t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN'));
     if (rows.length === 0) return 0;
@@ -5942,6 +5968,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gClearTreasury = gate('treasury.clear', clearTreasury, false);
   const gCloseTreasuryDay = gate('treasury.close', closeTreasuryDay, { closed: 0, opened: 0, groupId: '' });
   const gUndoTreasuryClose = gate('treasury.close', undoTreasuryClose, 0);
+  const gAdjustTreasuryClose = gate('treasury.close', adjustTreasuryClose, false);
   const gRemoveTreasuryTx = gate('treasury.clear', removeTreasuryTransactions, false);
   const gUpdatePurchase = gate('purchase.edit', updatePurchase);
   const gFinalizePrice = gate('purchase.edit', finalizePurchasePrice, false);
@@ -6119,7 +6146,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
-      seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, updateSystemLogo,
+      seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,
       currentTreasuryBalance: userScope.restricted ? sumTr(scopedTreasury) : currentTreasuryBalance,
       currentTreasuryBalanceMarg: userScope.restricted && userScope.branch !== 'MARG' ? 0 : currentTreasuryBalanceMarg,

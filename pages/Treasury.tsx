@@ -37,6 +37,7 @@ export const Treasury: React.FC = () => {
     removeTreasuryTransactions,
     closeTreasuryDay,
     undoTreasuryClose,
+    adjustTreasuryClose,
     invoices,
     addTreasuryTransaction
   } = useERP();
@@ -119,8 +120,10 @@ export const Treasury: React.FC = () => {
     if (rows.length === 0) return null;
     const latest = rows.reduce((a: any, b: any) => ((b.timestamp || 0) > (a.timestamp || 0) ? b : a));
     const g = rows.filter((t: any) => t.groupId === latest.groupId);
-    return { groupId: latest.groupId as string, date: String(latest.date || '').slice(0, 16), count: g.length };
+    return { groupId: latest.groupId as string, date: String(latest.date || '').slice(0, 16), count: g.length, closes: g.filter((t: any) => t.source === 'DAY_CLOSE') };
   }, [treasury]);
+  const [fixId, setFixId] = useState<string | null>(null);
+  const [fixVal, setFixVal] = useState('');
   const handleCloseDay = async () => {
     if (closeBusy) return;
     const openings: any = {};
@@ -989,6 +992,28 @@ export const Treasury: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 text-xs bg-gray-50 border rounded-lg p-2">
                   <span className="text-gray-600">آخر إقفال: {lastClose.date} ({lastClose.count} حركة)</span>
                   <button type="button" onClick={async () => { if (!window.confirm('التراجع عن آخر إقفال؟ الأرصدة هترجع زي ما كانت.')) return; const n = await undoTreasuryClose(lastClose.groupId); if (n) alert('تم التراجع عن آخر إقفال.'); }} className="px-2.5 py-1 rounded-md bg-red-50 text-red-700 border border-red-200 font-bold">تراجع</button>
+                </div>
+              )}
+              {lastClose && lastClose.closes.length > 0 && (
+                <div className="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 space-y-1.5">
+                  <div className="font-bold text-amber-800">تصحيح مبلغ الإقفال (لو حركة اتحذفت أو اتعدلت بعد الإقفال)</div>
+                  {lastClose.closes.map((c: any) => {
+                    const amt = Number(c.debit) || Number(c.credit) || 0;
+                    return (
+                      <div key={c.id} className="flex items-center justify-between gap-2 flex-wrap">
+                        <span>{c.branchId === 'NOZHA' ? 'النزهة' : 'المرج'} - {(PM_LIST.find(x => x.id === (c.paymentMethod || 'CASH')) as any)?.label || c.paymentMethod}: <b>{amt.toLocaleString('en-US')}</b></span>
+                        {fixId === c.id ? (
+                          <span className="flex items-center gap-1">
+                            <input type="text" inputMode="decimal" value={fixVal} onChange={e => setFixVal(e.target.value)} placeholder="المبلغ الصح" className="w-24 p-1 border rounded text-xs" />
+                            <button type="button" onClick={async () => { const v = parseNumberFromCommas(fixVal); if (!(v >= 0) || fixVal.trim() === '') { alert('اكتب مبلغ صحيح'); return; } if (!window.confirm(`تغيير مبلغ الإقفال من ${amt.toLocaleString('en-US')} إلى ${v.toLocaleString('en-US')}؟ رصيد الخزنة هيتغيّر بفرق ${(amt - v).toLocaleString('en-US')}.`)) return; const ok = await adjustTreasuryClose(c.id, v); if (ok) { setFixId(null); setFixVal(''); alert('تم تصحيح مبلغ الإقفال.'); } }} className="px-2 py-1 rounded bg-emerald-600 text-white font-bold">حفظ</button>
+                            <button type="button" onClick={() => { setFixId(null); setFixVal(''); }} className="px-2 py-1 rounded bg-gray-100 border">إلغاء</button>
+                          </span>
+                        ) : (
+                          <button type="button" onClick={() => { setFixId(c.id); setFixVal(''); }} className="px-2.5 py-1 rounded-md bg-white text-amber-700 border border-amber-300 font-bold">تصحيح المبلغ</button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
