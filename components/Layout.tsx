@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { canViewPage, canDo } from '../utils/permissions';
-import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles, RefreshCw } from 'lucide-react';
 import { PageView, UserPermissions } from '../types';
 import { useERP } from '../context/ERPContext';
 import { BackupModal } from './BackupModal';
@@ -19,11 +19,23 @@ interface LayoutProps {
 export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
-  const { currentUser, logout, isOnline, permissionError, purchases, invoices, treasury } = useERP();
+  const { currentUser, logout, isOnline, permissionError, purchases, invoices, treasury, resyncNow, lastSyncAt } = useERP();
   const netUp = useNetworkStatus();
   const pendingWrites = usePendingWrites();
   const persistenceOk = usePersistenceOk();
   const [offlineSaveToast, setOfflineSaveToast] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const doResync = async () => {
+    if (syncing) return;
+    setSyncing(true); setSyncMsg(null);
+    try {
+      const r = await resyncNow();
+      setSyncMsg(r.pending > 0 ? `تم التحديث — فيه ${r.pending} عملية لسه بتترفع` : 'تم التحديث ✓');
+    } catch { setSyncMsg('تعذّر التحديث، جرّب تاني'); }
+    finally { setSyncing(false); setTimeout(() => setSyncMsg(null), 4000); }
+  };
+  const lastSyncLabel = (() => { try { return new Date(lastSyncAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } })();
 
   // Tell the user when something was saved only on this device (offline)
   useEffect(() => {
@@ -158,6 +170,16 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={doResync}
+            disabled={syncing}
+            className="flex items-center gap-1 bg-emerald-600 text-white px-2 py-1 rounded-lg text-xs font-bold disabled:opacity-70"
+            title="تحديث البيانات"
+          >
+            <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
+            <span>{syncMsg ? syncMsg : 'تحديث'}</span>
+          </button>
           {canManageBackup && (
             <button 
               onClick={() => setIsBackupModalOpen(true)}
@@ -253,6 +275,17 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
 
         {/* Sidebar Footer (Responsive & Balanced) */}
         <div className="p-2.5 lg:p-3 border-t border-brand-700 bg-brand-800 space-y-2 lg:space-y-2.5 shrink-0">
+           {/* Refresh / resync */}
+           <button
+             type="button"
+             onClick={doResync}
+             disabled={syncing}
+             title="إعادة الاتصال بالسيرفر وتحديث البيانات من غير ما تخرج من البرنامج"
+             className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white px-3 py-2 rounded-xl text-xs lg:text-sm font-bold transition-colors"
+           >
+             <RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />
+             <span>{syncing ? 'جاري التحديث...' : syncMsg || `تحديث البيانات (آخر تحديث ${lastSyncLabel})`}</span>
+           </button>
            {/* Backup & Restore Button */}
            {canManageBackup && (
              <button 

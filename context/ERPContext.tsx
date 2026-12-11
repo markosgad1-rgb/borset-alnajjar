@@ -12,11 +12,14 @@ import {
   getDocs, 
   getDocsFromCache, 
   onSnapshot, 
+  disableNetwork,
+  enableNetwork,
   query, 
   where, 
   orderBy 
 } from 'firebase/firestore';
 import { setDoc, getDoc, updateDoc, deleteDoc } from '../utils/firestoreOffline';
+import { getPendingCount } from '../utils/connectionStatus';
 import { getDocFromServer as fsGetDocFromServer, documentId as fsDocumentId } from 'firebase/firestore';
 import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, opBranch, opChange, opItemLines, opItemDiff } from '../utils/auditLog';
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
@@ -41,6 +44,8 @@ interface ERPContextType {
   users: User[];
   currentUser: User | null;
   isOnline: boolean;
+  resyncNow: () => Promise<{ pending: number; at: number }>;
+  lastSyncAt: number;
   permissionError: boolean;
   companyLogo: string | null;
   
@@ -477,14 +482,29 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // --- Data Sync Logic (Effect) ---
+  // syncNonce: أي تغيير فيه بيعيد بناء كل قنوات التحديث الفوري (بعد خطأ، أو لما المستخدم يدوس «تحديث»)
+  const [syncNonce, setSyncNonce] = useState(0);
+  const [lastSyncAt, setLastSyncAt] = useState<number>(() => Date.now());
+  const syncRetryRef = useRef<{ fails: number; lastErr: number; timer: any }>({ fails: 0, lastErr: 0, timer: null });
   useEffect(() => {
     if (isOnline) {
       const unsubs: Function[] = [];
+      let disposed = false;
       const handleSnapshotError = (error: any) => {
         console.error("Firestore onSnapshot listener error:", error);
         if (error.code === 'permission-denied' || error.message?.includes('permission-denied')) {
           setPermissionError(true);
+          return;
         }
+        // أي خطأ تاني بيقفل القناة نهائياً (لحد ما البرنامج يتقفل ويتفتح) → نعيد بناءها تلقائياً بعد مهلة تزيد تدريجياً
+        const r = syncRetryRef.current;
+        const now = Date.now();
+        if (now - r.lastErr > 5 * 60 * 1000) r.fails = 0;
+        r.lastErr = now;
+        r.fails += 1;
+        if (r.timer || disposed) return;
+        const wait = Math.min(60000, 3000 * Math.pow(2, Math.min(r.fails - 1, 5)));
+        r.timer = setTimeout(() => { r.timer = null; if (!disposed) setSyncNonce(n => n + 1); }, wait);
       };
 
       try {
@@ -755,12 +775,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         console.error("Error setting up Firestore real-time listeners:", err);
       }
 
-      return () => unsubs.forEach(u => u && u());
+      return () => { disposed = true; if (syncRetryRef.current.timer) { clearTimeout(syncRetryRef.current.timer); syncRetryRef.current.timer = null; } unsubs.forEach(u => u && u()); };
 
     } else {
       // In online cloud mode, Firestore is the sole source of truth.
     }
-  }, [isOnline]);
+  }, [isOnline, syncNonce]);
 
   useEffect(() => {
     if (!isOnline) {
@@ -919,6 +939,34 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       alert("حدث خطأ أثناء الاتصال بقاعدة البيانات:\n" + msg);
     }
   };
+
+  // تحديث يدوي: بيعيد فتح اتصال السيرفر (وده بيرفع أي حاجة مستنية) ويعيد بناء قنوات التحديث الفوري من غير ما تخرج من البرنامج
+  const resyncNow = async (): Promise<{ pending: number; at: number }> => {
+    try { await disableNetwork(db); } catch (e) { console.warn('disableNetwork:', e); }
+    try { await enableNetwork(db); } catch (e) { console.warn('enableNetwork:', e); }
+    setSyncNonce(n => n + 1);
+    const at = Date.now();
+    setLastSyncAt(at);
+    return { pending: getPendingCount(), at };
+  };
+  // علاج ذاتي: لما الشاشة ترجع للواجهة بعد غياب أو النت يرجع، نعيد الاتصال بالسيرفر (بدون إعادة تحميل كل البيانات)
+  const hiddenAtRef = useRef<number>(0);
+  useEffect(() => {
+    const cycle = async () => {
+      try { await disableNetwork(db); } catch { /* ignore */ }
+      try { await enableNetwork(db); } catch { /* ignore */ }
+      setLastSyncAt(Date.now());
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') { hiddenAtRef.current = Date.now(); return; }
+      if (hiddenAtRef.current && Date.now() - hiddenAtRef.current > 2 * 60 * 1000) cycle();
+      hiddenAtRef.current = 0;
+    };
+    const onOnline = () => { cycle(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('online', onOnline);
+    return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', onOnline); };
+  }, []);
 
   const login = async (usernameInput: string, passwordInput: string): Promise<{ ok: boolean; message?: string }> => {
     const username = usernameInput.trim();
@@ -6146,6 +6194,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
+      resyncNow, lastSyncAt,
       seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,
       currentTreasuryBalance: userScope.restricted ? sumTr(scopedTreasury) : currentTreasuryBalance,
