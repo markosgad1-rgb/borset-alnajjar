@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
 import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
-import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod } from '../types';
+import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
 import { canDo } from '../utils/permissions';
 import type { RouteSettlementOptions } from '../utils/printTemplates';
@@ -89,38 +89,81 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
   };
 
 // ===================== شاشة الموزع =====================
-const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; names: string[]; areas: string[]; onClose: () => void; onSave: (name: string, phone: string, area: string) => Promise<void> }> = ({ branchId, initialName, names, areas, onClose, onSave }) => {
+type NewCustData = { code: string; name: string; phone: string; branchId: BranchId; area: string; balance: number; reason: string };
+const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; initialCode: string; allCustomers: any[]; restricted: boolean; onClose: () => void; onSave: (d: NewCustData) => Promise<void> }> = ({ branchId, initialName, initialCode, allCustomers, restricted, onClose, onSave }) => {
+  const [code, setCode] = useState(initialCode);
   const [name, setName] = useState(initialName);
   const [phone, setPhone] = useState('');
-  const [area, setArea] = useState('');
+  const [br, setBr] = useState<BranchId>(branchId);
+  const [area, setArea] = useState(() => getBranchAreas(branchId, allCustomers)[0] || (branchId === 'NOZHA' ? 'النزهة الجديدة' : 'المرج القديمة'));
+  const [balStr, setBalStr] = useState('');
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const dup = name.trim() && names.some(n => n.trim() === name.trim());
+  const areas = useMemo(() => getBranchAreas(br, allCustomers), [br, allCustomers]);
+  const bal = (() => { const n = parseFloat(balStr.replace(/,/g, '')); return isFinite(n) ? n : 0; })();
+  const dup = name.trim() && allCustomers.some(c => !c.isDeleted && (c.branchId || 'MARG') === br && String(c.name).trim() === name.trim());
+  const changeBranch = (nb: BranchId) => {
+    setBr(nb);
+    const list = getBranchAreas(nb, allCustomers);
+    if (!list.includes(area) || (nb === 'MARG' ? BRANCH_AREAS.NOZHA : BRANCH_AREAS.MARG).includes(area)) setArea(list[0] || '');
+  };
   const save = async () => {
     if (busy) return;
+    if (!code.trim()) { alert('اكتب كود العميل.'); return; }
     if (!name.trim()) { alert('اكتب اسم العميل.'); return; }
+    if (!area.trim()) { alert('اختار المنطقة.'); return; }
+    if (bal !== 0 && !reason.trim()) { alert('اكتب سبب/بيان الرصيد الافتتاحي.'); return; }
+    const ex = allCustomers.find(c => String(c.code).trim().toLowerCase() === code.trim().toLowerCase());
+    if (ex) { alert(ex.isDeleted ? `الكود ${code} محجوز لعميل محذوف (${ex.name}) في سلة المهملات.` : 'الكود ده مستخدم لعميل تاني!'); return; }
     if (dup && !confirm('فيه عميل بنفس الاسم في الفرع ده. تضيف برضو؟')) return;
-    setBusy(true); try { await onSave(name.trim(), phone.trim(), area.trim()); } finally { setBusy(false); }
+    setBusy(true); try { await onSave({ code: code.trim(), name: name.trim(), phone: phone.trim(), branchId: br, area: area.trim(), balance: bal, reason: reason.trim() }); } finally { setBusy(false); }
   };
   return (
-    <div className="fixed inset-0 bg-black/50 z-[70] flex items-end sm:items-center justify-center p-3" dir="rtl">
-      <div className="bg-white rounded-2xl w-full max-w-md p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-bold text-lg text-brand-900">عميل جديد — {branchId === 'NOZHA' ? 'النزهة' : 'المرج'}</h3>
-          <button onClick={() => onClose()} className="p-1 rounded hover:bg-gray-100"><X size={18} /></button>
+    <div className="fixed inset-0 bg-black/50 z-[70] flex items-center justify-center p-3" dir="rtl">
+      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="p-4 flex justify-between items-center text-white bg-brand-600 shrink-0">
+          <h3 className="text-base font-bold flex items-center gap-2"><UserPlus size={18} />إضافة عميل جديد</h3>
+          <button onClick={() => onClose()} className="hover:bg-black/20 p-1 rounded-full"><X size={20} /></button>
         </div>
-        <label className="block text-xs font-bold text-gray-600">اسم العميل
-          <input value={name} onChange={e => setName(e.target.value)} autoFocus className="mt-1 w-full border rounded-xl px-3 py-3 text-base" placeholder="مثلاً: سوبر ماركت الأمل" />
-        </label>
-        {dup && <div className="text-[11px] font-bold text-amber-700">⚠ فيه عميل بنفس الاسم في الفرع ده.</div>}
-        <label className="block text-xs font-bold text-gray-600">رقم التليفون (اختياري)
-          <input inputMode="tel" value={phone} onChange={e => setPhone(e.target.value.replace(/[^0-9+]/g, ''))} className="mt-1 w-full border rounded-xl px-3 py-3 text-base" placeholder="01xxxxxxxxx" />
-        </label>
-        <label className="block text-xs font-bold text-gray-600">المنطقة (اختياري)
-          <input list="route-areas" value={area} onChange={e => setArea(e.target.value)} className="mt-1 w-full border rounded-xl px-3 py-3 text-base" placeholder="سيب فاضي للمنطقة الافتراضية" />
-          <datalist id="route-areas">{areas.map(a => <option key={a} value={a} />)}</datalist>
-        </label>
-        <p className="text-[11px] text-gray-500">العميل بيتسجل بحساب صفر في فرع العهدة.</p>
-        <div className="flex gap-2 justify-end">
+        <div className="p-4 space-y-3 overflow-y-auto flex-1">
+          <label className="block text-xs font-bold text-gray-700">كود العميل
+            <input value={code} onChange={e => setCode(e.target.value)} className="mt-1 w-full p-2.5 border border-gray-300 rounded-lg font-mono font-bold text-sm bg-gray-50" placeholder="مثال: C001" />
+          </label>
+          <label className="block text-xs font-bold text-gray-700">الإدارة / الفرع <span className="text-red-500">*</span>
+            <select value={br} disabled={restricted} onChange={e => changeBranch(e.target.value as BranchId)} className="mt-1 w-full p-2.5 bg-gray-50 border border-gray-300 rounded-lg text-sm font-bold">
+              <option value="MARG">إدارة المرج</option><option value="NOZHA">إدارة النزهة</option>
+            </select>
+          </label>
+          {br !== branchId && <div className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">⚠ الفرع مختلف عن فرع العهدة ({branchId === 'NOZHA' ? 'النزهة' : 'المرج'}). العميل هيتختار هنا، لكن مش هيظهر في قائمة عملاء العهدة بعد كده.</div>}
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">المنطقة الجغرافية <span className="text-red-500">*</span></label>
+            <input list="route-modal-areas" value={area} onChange={e => setArea(e.target.value)} className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-bold bg-white" placeholder="اختر من القائمة أو اكتب منطقة جديدة..." />
+            <datalist id="route-modal-areas">{areas.map(a => <option key={a} value={a} />)}</datalist>
+            <div className="mt-2 flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1 bg-gray-50 rounded-lg border border-gray-200">
+              {areas.map(a => (
+                <button key={a} type="button" onClick={() => setArea(a)} className={`text-[11px] px-2 py-1 rounded-md font-medium flex items-center gap-1 ${area === a ? 'bg-brand-600 text-white font-bold' : 'bg-white text-gray-700 border border-gray-200'}`}>{area === a && <Check size={11} />}<span>{a}</span></button>
+              ))}
+            </div>
+          </div>
+          <label className="block text-xs font-bold text-gray-700">اسم العميل <span className="text-red-500">*</span>
+            <input value={name} onChange={e => setName(e.target.value)} autoFocus className="mt-1 w-full p-2.5 border border-gray-300 rounded-lg text-sm font-bold" placeholder="اسم العميل أو المحل" />
+          </label>
+          {dup && <div className="text-[11px] font-bold text-amber-700">⚠ فيه عميل بنفس الاسم في الفرع ده.</div>}
+          <label className="block text-xs font-bold text-gray-700">رقم الهاتف
+            <input dir="ltr" inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} className="mt-1 w-full p-2.5 border border-gray-300 rounded-lg text-sm font-mono" placeholder="01xxxxxxxxx" />
+          </label>
+          <label className="block text-xs font-bold text-gray-700">رصيد افتتاحي <span className="text-[11px] text-gray-400 font-normal">(سالب = عليه)</span>
+            <input dir="ltr" value={balStr} onChange={e => setBalStr(e.target.value.replace(/[^0-9.\-,]/g, ''))} onFocus={e => e.target.select()} className="mt-1 w-full p-2.5 border border-gray-300 rounded-lg font-mono font-bold text-center text-sm" placeholder="0" />
+          </label>
+          {bal !== 0 && (
+            <div className="p-3 bg-amber-50 rounded-xl border border-amber-300 space-y-2">
+              <label className="text-xs font-bold text-amber-900">سبب/بيان الرصيد <span className="text-red-600 font-black">* (إجباري)</span></label>
+              <input value={reason} onChange={e => setReason(e.target.value)} className="w-full p-2.5 bg-white border border-amber-300 rounded-lg text-xs font-bold" placeholder="مثال: رصيد افتتاحي، تسوية حساب..." />
+              <div className="flex flex-wrap gap-1.5">{['رصيد افتتاحي', 'تسوية حساب', 'فرق حساب'].map(ch => <button key={ch} type="button" onClick={() => setReason(ch)} className="text-[11px] px-2 py-1 rounded-md bg-white border border-amber-300 font-bold text-amber-800">{ch}</button>)}</div>
+            </div>
+          )}
+        </div>
+        <div className="p-3 border-t flex gap-2 justify-end shrink-0">
           <button onClick={() => onClose()} className="px-4 py-3 rounded-xl border text-sm font-bold">إلغاء</button>
           <button onClick={save} disabled={busy} className="px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-60">حفظ العميل</button>
         </div>
@@ -349,12 +392,15 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
     const [showAddCust, setShowAddCust] = useState(false);
     const canAddCust = canDo(currentUser, 'customer.add');
-    const createCustomer = async (nm: string, phone: string, area: string) => {
+    const nextCustCode = () => {
       const maxN = (rawCustomers as any[]).reduce((m, c) => { const n = parseInt(String(c.code).replace(/\D/g, '')); return !isNaN(n) && n > m ? n : m; }, 0);
-      const code = `C${String(maxN + 1).padStart(3, '0')}`;
-      await addCustomer({ code, name: nm, phone, branchId: r.branchId, area, balance: 0, history: [] });
-      for (let k = 0; k < 60; k++) { if ((latest.current.rawCustomers as any[]).some(c => c.code === code)) break; await new Promise(res => setTimeout(res, 50)); }
-      setCust({ code, name: nm }); setCustText(`${nm} — ${code}`); setErr(''); setShowAddCust(false);
+      return `C${String(maxN + 1).padStart(3, '0')}`;
+    };
+    const createCustomer = async (d: NewCustData) => {
+      const history = d.balance !== 0 ? [{ date: new Date().toISOString().split('T')[0], description: d.reason || 'رصيد افتتاحي', amount: d.balance }] : [];
+      await addCustomer({ code: d.code, name: d.name, phone: d.phone, branchId: d.branchId, area: d.area, balance: d.balance, history } as any);
+      for (let k = 0; k < 60; k++) { if ((latest.current.rawCustomers as any[]).some(c => c.code === d.code)) break; await new Promise(res => setTimeout(res, 50)); }
+      setCust({ code: d.code, name: d.name }); setCustText(`${d.name} — ${d.code}`); setErr(''); setShowAddCust(false);
       const first = r.loaded[0]; if (mode === 'COLLECTION') paidRef.current?.focus(); else if (first) qtyRefs.current[first.itemCode]?.focus();
     };
     const addNewCustomer = () => { if (!canAddCust) { setErr('مفيش صلاحية إضافة عميل.'); return; } setShowAddCust(true); };
@@ -632,7 +678,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             </div>
             {mode === 'SALE' && r.loaded.map((li, idx) => (
               <div key={li.itemCode} className="sm:w-24 relative">
-                <div className="text-[11px] text-gray-600 font-bold mb-0.5 truncate" title={li.itemName}>{li.itemName}</div>
+                <div className="text-[11px] text-gray-600 font-bold mb-0.5 truncate text-center" title={li.itemName}>{li.itemName}</div>
                 <input ref={el => { qtyRefs.current[li.itemCode] = el; }} inputMode="decimal" value={qtys[li.itemCode] || ''} onChange={e => setQtys({ ...qtys, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} onFocus={e => e.target.select()}
                   onKeyDown={e => keyNext(e, () => { const nx = r.loaded[idx + 1]; if (nx) qtyRefs.current[nx.itemCode]?.focus(); else paidRef.current?.focus(); })}
                   className="w-full border rounded-xl px-2 py-3 text-center text-lg font-bold bg-white" placeholder="0" />
@@ -640,7 +686,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               </div>
             ))}
             <div className="col-span-2 sm:col-span-1 sm:w-32">
-              <div className="text-[11px] text-gray-600 font-bold mb-0.5">{mode === 'COLLECTION' ? 'مبلغ التحصيل' : `المدفوع (الإجمالي ${money(rowTotal)})`}</div>
+              <div className="text-[11px] text-gray-600 font-bold mb-0.5 text-center">{mode === 'COLLECTION' ? 'مبلغ التحصيل' : `المدفوع (الإجمالي ${money(rowTotal)})`}</div>
               <input ref={paidRef} inputMode="decimal" value={paidStr === null ? (rowTotal ? String(rowTotal) : '') : paidStr} onChange={e => setPaidStr(e.target.value.replace(/[^0-9.]/g, ''))} onFocus={e => e.target.select()} onKeyDown={e => keyNext(e, saveRow)} className="w-full border rounded-xl px-2 py-3 text-center text-lg bg-white font-black" placeholder="0" />
             </div>
             {paid > 0 && (
@@ -815,7 +861,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>}
         </div>
 
-        {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} names={pickList.map(c => c.name)} areas={Array.from(new Set(pickList.map(c => String(c.area || '').trim()).filter(Boolean)))} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
+        {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
         {showEditLoad && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );
