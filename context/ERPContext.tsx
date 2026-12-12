@@ -5350,9 +5350,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             
             <div class="totals-section">
               <div style="flex: 1;"></div>
-              <div style="border: 2px solid #000; border-radius: 6px; padding: 3px 10px; text-align: center; min-width: 74px; background: #fff; margin-inline-end: 10px; align-self: flex-start;">
-                <div style="font-size: 10px; font-weight: 800; color: #374151; line-height: 1.3;">إجمالي الأطباق</div>
-                <div style="font-size: 20px; font-weight: 900; line-height: 1.2;">${invoiceTotalQty(invoice.items).toLocaleString()}</div>
+              <div style="border: 2px solid #000; border-radius: 6px; padding: 0 10px; text-align: center; min-width: 78px; height: 50px; box-sizing: border-box; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; margin-inline-end: 10px; align-self: flex-start;">
+                <div style="font-size: 10px; font-weight: 800; color: #374151; line-height: 1.2; margin-bottom: 2px;">إجمالي الأطباق</div>
+                <div style="font-size: 20px; font-weight: 900; line-height: 1; padding-bottom: 5px; letter-spacing: 0; direction: ltr;">${String(invoiceTotalQty(invoice.items))}</div>
               </div>
               <div class="totals-box">
                 ${(invoice.discount || 0) > 0 ? `<div class="total-row"><span>إجمالي الأصناف:</span><span>${((invoice.total || 0) + (invoice.discount || 0)).toLocaleString()} ج.م</span></div><div class="total-row"><span>خصم${invoice.discountPct ? ` (${invoice.discountPct}%)` : ''}:</span><span>- ${Number(invoice.discount).toLocaleString()} ج.م</span></div>` : ''}

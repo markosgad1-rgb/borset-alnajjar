@@ -1330,7 +1330,7 @@ export const Sales: React.FC = () => {
            )}
            <div className="flex justify-between items-center text-gray-300 text-sm">
              <span>إجمالي الأطباق <span className="text-[10px] text-gray-500">(من غير الإكرامية)</span></span>
-             <span className="font-mono text-lg text-white">{invoiceTotalQty(cartItems).toLocaleString()}</span>
+             <span className="font-mono text-lg text-white">{String(invoiceTotalQty(cartItems))}</span>
            </div>
            <div className="flex justify-between items-center text-gray-300">
              <span>إجمالي الفاتورة</span>

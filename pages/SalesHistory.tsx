@@ -1129,7 +1129,7 @@ export const SalesHistory: React.FC = () => {
               <div className="flex justify-end items-start gap-3">
                 <div className="shrink-0 bg-white border-2 border-gray-800 rounded-lg px-2.5 py-1.5 text-center min-w-[78px]">
                   <div className="text-[10px] font-bold text-gray-600 leading-tight">إجمالي الأطباق</div>
-                  <div className="text-xl font-black font-mono text-gray-900 leading-tight">{invoiceTotalQty(selectedInvoice.items).toLocaleString()}</div>
+                  <div className="text-xl font-black font-mono text-gray-900 leading-tight">{String(invoiceTotalQty(selectedInvoice.items))}</div>
                   <div className="text-[8px] text-gray-400 leading-tight">من غير الإكرامية</div>
                 </div>
                 {(() => {

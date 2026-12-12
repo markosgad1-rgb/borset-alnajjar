@@ -2057,7 +2057,7 @@ export const Customers: React.FC = () => {
 
               <div className="flex items-center justify-between bg-white border-2 border-gray-800 rounded-xl px-4 py-2">
                 <span className="text-xs font-bold text-gray-700">إجمالي الأطباق <span className="text-[10px] text-gray-400 font-normal">(من غير الإكرامية)</span></span>
-                <span className="text-2xl font-black font-mono text-gray-900">{invoiceTotalQty(viewInvoice.items).toLocaleString()}</span>
+                <span className="text-2xl font-black font-mono text-gray-900">{String(invoiceTotalQty(viewInvoice.items))}</span>
               </div>
               <div className="bg-gray-900 text-white p-4 rounded-xl space-y-2 text-xs">
                 {(viewInvoice.discount || 0) > 0 ? (
