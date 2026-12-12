@@ -1127,6 +1127,11 @@ export const SalesHistory: React.FC = () => {
               </div>
 
               <div className="flex justify-end items-start gap-3">
+                <div className="shrink-0 bg-white border-2 border-gray-800 rounded-lg px-2.5 py-1.5 text-center min-w-[78px]">
+                  <div className="text-[10px] font-bold text-gray-600 leading-tight">إجمالي الأطباق</div>
+                  <div className="text-xl font-black font-mono text-gray-900 leading-tight">{invoiceTotalQty(selectedInvoice.items).toLocaleString()}</div>
+                  <div className="text-[8px] text-gray-400 leading-tight">من غير الإكرامية</div>
+                </div>
                 {(() => {
                   const linkedPaid = getLinkedPaidTotal(selectedInvoice, customers.find(c => c.code === selectedInvoice.customerCode));
                   const paid = (selectedInvoice.paidAmount || 0) + linkedPaid;
@@ -1206,11 +1211,6 @@ export const SalesHistory: React.FC = () => {
                     </div>
                   );
                 })()}
-                <div className="shrink-0 bg-white border-2 border-gray-800 rounded-xl px-4 py-3 text-center">
-                  <div className="text-[11px] font-bold text-gray-600">إجمالي الأطباق</div>
-                  <div className="text-3xl font-black font-mono text-gray-900 leading-tight">{invoiceTotalQty(selectedInvoice.items).toLocaleString()}</div>
-                  <div className="text-[9px] text-gray-400">من غير الإكرامية</div>
-                </div>
               </div>
             </div>
 
