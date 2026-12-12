@@ -1,3 +1,4 @@
+import { invoiceTotalQty } from '../utils/invoiceQty';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel, buildInvoiceTsMap, withInvoiceTs } from '../utils/businessDay';
@@ -1125,7 +1126,7 @@ export const SalesHistory: React.FC = () => {
                 </table>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end items-start gap-3">
                 {(() => {
                   const linkedPaid = getLinkedPaidTotal(selectedInvoice, customers.find(c => c.code === selectedInvoice.customerCode));
                   const paid = (selectedInvoice.paidAmount || 0) + linkedPaid;
@@ -1205,6 +1206,11 @@ export const SalesHistory: React.FC = () => {
                     </div>
                   );
                 })()}
+                <div className="shrink-0 bg-white border-2 border-gray-800 rounded-xl px-4 py-3 text-center">
+                  <div className="text-[11px] font-bold text-gray-600">إجمالي الأطباق</div>
+                  <div className="text-3xl font-black font-mono text-gray-900 leading-tight">{invoiceTotalQty(selectedInvoice.items).toLocaleString()}</div>
+                  <div className="text-[9px] text-gray-400">من غير الإكرامية</div>
+                </div>
               </div>
             </div>
 

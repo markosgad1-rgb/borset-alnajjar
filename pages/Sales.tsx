@@ -1,3 +1,4 @@
+import { invoiceTotalQty } from '../utils/invoiceQty';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
@@ -1327,6 +1328,10 @@ export const Sales: React.FC = () => {
                <span className="font-mono">- {discountAmount.toLocaleString()} ج.م</span>
              </div>
            )}
+           <div className="flex justify-between items-center text-gray-300 text-sm">
+             <span>إجمالي الأطباق <span className="text-[10px] text-gray-500">(من غير الإكرامية)</span></span>
+             <span className="font-mono text-lg text-white">{invoiceTotalQty(cartItems).toLocaleString()}</span>
+           </div>
            <div className="flex justify-between items-center text-gray-300">
              <span>إجمالي الفاتورة</span>
              <span className="font-mono text-xl text-white">{cartTotal.toLocaleString()} ج.م</span>

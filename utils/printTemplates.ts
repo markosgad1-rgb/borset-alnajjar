@@ -1,3 +1,4 @@
+import { invoiceTotalQty } from './invoiceQty';
 import { SalesInvoice, Purchase } from '../types';
 
 export function getInvoicePrintStyle(): string {
@@ -358,7 +359,7 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
             </tbody>
           </table>
           
-          <div class="totals-section">
+          <div class="totals-section" style="gap: 10px;">
             <div class="totals-box">
               ${(invoice.discount || 0) > 0 ? `<div class="total-row"><span>إجمالي الأصناف:</span><span>${((invoice.total || 0) + (invoice.discount || 0)).toLocaleString()} ج.م</span></div><div class="total-row"><span>خصم${invoice.discountPct ? ` (${invoice.discountPct}%)` : ''}:</span><span>- ${Number(invoice.discount).toLocaleString()} ج.م</span></div>` : ''}
               ${(invoice.discount || 0) > 0 ? '' : `<div class="total-row main">
@@ -385,6 +386,10 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
                 <span>الرصيد الحالي:</span>
                 <span dir="ltr">${Number((invoice as any).liveCustomerBalance).toLocaleString()} ج.م</span>
               </div>` : ''}
+            </div>
+            <div style="border: 3px solid #000; border-radius: 6px; padding: 8px 14px; text-align: center; min-width: 110px; background: #fff;">
+              <div style="font-size: 12px; font-weight: 800; color: #374151;">إجمالي الأطباق</div>
+              <div style="font-size: 26px; font-weight: 900; line-height: 1.2;">${invoiceTotalQty(invoice.items).toLocaleString()}</div>
             </div>
           </div>
         </div>
