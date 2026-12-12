@@ -84,6 +84,55 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
   };
 
 // ===================== شاشة الموزع =====================
+const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: () => void }> = ({ r, used, onClose }) => {
+  const erp: any = useERP();
+  const { products, saveRoute, currentUser } = erp;
+  const canEditPrices = canDo(currentUser, 'price.edit');
+  const activeProducts = (products as any[]).filter(p => !p.isDeleted);
+  const extra = r.loaded.filter(li => !activeProducts.some(p => p.code === li.itemCode));
+  const [name, setName] = useState(r.distributorName);
+  const [qty, setQty] = useState<Record<string, string>>(() => { const q: Record<string, string> = {}; r.loaded.forEach(li => { q[li.itemCode] = String(li.qty); }); return q; });
+  const [price, setPrice] = useState<Record<string, string>>(() => { const q: Record<string, string> = {}; r.loaded.forEach(li => { q[li.itemCode] = String(li.price); }); return q; });
+  const rows = [...activeProducts.map(p => ({ code: p.code, name: p.name, defPrice: Number(p.price || 0) })), ...extra.map(li => ({ code: li.itemCode, name: li.itemName, defPrice: li.price }))];
+  const save = async () => {
+    const nm = name.trim(); if (!nm) { alert('اسم الموزع مطلوب.'); return; }
+    const loaded = rows.filter(x => num(qty[x.code]) > 0).map(x => {
+      const old = r.loaded.find(li => li.itemCode === x.code);
+      return { itemCode: x.code, itemName: old?.itemName || x.name, qty: num(qty[x.code]), price: canEditPrices && price[x.code] !== undefined && price[x.code] !== '' ? num(price[x.code]) : (old ? old.price : x.defPrice) };
+    });
+    if (loaded.length === 0) { alert('لازم صنف واحد على الأقل.'); return; }
+    const bad = rows.filter(x => (used[x.code] || 0) > 0 && !loaded.some(l => l.itemCode === x.code));
+    if (bad.length) { alert(`مينفعش تشيل ${bad.map(b => b.name).join('، ')} لأن فيه فواتير مسجلة عليه في العهدة دي.`); return; }
+    const below = loaded.filter(l => (used[l.itemCode] || 0) + 0.0001 > l.qty + 0.0001 && (used[l.itemCode] || 0) > l.qty);
+    if (below.length && !confirm(`الكمية الخارجة أقل من المسجل في الفواتير لـ: ${below.map(b => b.itemName).join('، ')}. تكمل برضو؟`)) return;
+    const returned: Record<string, number> = {};
+    Object.keys(r.returned || {}).forEach(k => { if (loaded.some(l => l.itemCode === k)) returned[k] = r.returned[k]; });
+    await saveRoute({ ...r, distributorName: nm, loaded, returned });
+    onClose();
+  };
+  return (
+    <div className="fixed inset-0 bg-black/50 z-[70] flex items-center justify-center p-3" dir="rtl">
+      <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 space-y-3">
+        <div className="flex items-center justify-between"><h3 className="font-bold text-lg text-brand-900">تعديل العهدة (البضاعة اللي خرجت)</h3><button onClick={onClose} className="p-1 rounded hover:bg-gray-100"><X size={18} /></button></div>
+        <label className="text-xs font-bold text-gray-600 block">اسم الموزع<input value={name} onChange={e => setName(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" /></label>
+        <div className="border rounded-xl overflow-hidden">
+          <div className="grid grid-cols-[1fr_90px_90px_70px] bg-gray-50 text-[11px] font-bold text-gray-600 px-3 py-2"><span>الصنف</span><span className="text-center">الكمية الخارجة</span><span className="text-center">السعر</span><span className="text-center">اتسجل</span></div>
+          {rows.map(x => (
+            <div key={x.code} className="grid grid-cols-[1fr_90px_90px_70px] items-center gap-2 px-3 py-1.5 border-t">
+              <span className="text-sm font-semibold truncate">{x.name}</span>
+              <input inputMode="decimal" value={qty[x.code] || ''} onChange={e => setQty({ ...qty, [x.code]: e.target.value.replace(/[^0-9.]/g, '') })} className="border rounded-lg px-2 py-1.5 text-center text-sm" placeholder="0" />
+              <input inputMode="decimal" value={price[x.code] ?? String(x.defPrice)} readOnly={!canEditPrices} onChange={e => setPrice({ ...price, [x.code]: e.target.value.replace(/[^0-9.]/g, '') })} className={`border rounded-lg px-2 py-1.5 text-center text-sm ${canEditPrices ? '' : 'bg-gray-100 text-gray-500'}`} />
+              <span className="text-center text-sm text-gray-600">{used[x.code] || 0}</span>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-gray-500">تعديل العهدة بيغيّر أرقام "المباع المفروض" بس. الفواتير المسجلة والمعتمدة ما بتتغيرش. تغيير السعر هنا بيأثر على الفواتير الجديدة بس.</p>
+        <div className="flex gap-2 justify-end"><button onClick={onClose} className="px-4 py-2 rounded-lg border text-sm font-bold">إلغاء</button><button onClick={save} className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">حفظ التعديل</button></div>
+      </div>
+    </div>
+  );
+};
+
 const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }) => {
     const erp: any = useERP();
     const { routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, customers, rawCustomers, rawInvoices, addInvoice, addCollection, addCustomer, currentUser, customerBalanceOf } = erp;
@@ -122,6 +171,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const [paidStr, setPaidStr] = useState<string | null>(null);
     const [method, setMethod] = useState<PaymentMethod>('CASH');
     const [mode, setMode] = useState<'SALE' | 'COLLECTION'>('SALE');
+    const [showEditLoad, setShowEditLoad] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [err, setErr] = useState('');
     const custRef = useRef<HTMLInputElement>(null);
@@ -300,6 +350,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           <span className="text-xs bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>
           <span className={`text-xs rounded px-2 py-0.5 font-bold ${r.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة'}</span>
           <div className="mr-auto flex gap-2">
+            <button onClick={() => setShowEditLoad(true)} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-300 text-brand-700 hover:bg-brand-50">تعديل العهدة</button>
             <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-xs font-bold px-3 py-1.5 rounded-lg border hover:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>
             {sales.length === 0 && <button onClick={delRoute} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50">حذف</button>}
           </div>
@@ -375,6 +426,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               </div>
             )}
             <div className="flex gap-1">
+              {mode === 'SALE' && <button onClick={() => setPaidStr(null)} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50" title="المدفوع = الإجمالي كله">كله مدفوع</button>}
               {mode === 'SALE' && <button onClick={() => setPaidStr('0')} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50" title="آجل بالكامل">آجل</button>}
               {canEditPrices && mode === 'SALE' && <button onClick={() => setShowPrices(v => !v)} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50">أسعار</button>}
               <button onClick={saveRow} className="px-4 py-2 text-sm font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1"><Check size={16} />{editingId ? 'تحديث' : 'حفظ'}</button>
@@ -388,6 +440,14 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                   <input inputMode="decimal" value={prices[li.itemCode] ?? String(li.price)} onChange={e => setPrices({ ...prices, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} className="block w-24 border rounded-lg px-2 py-1 text-center bg-white" />
                 </label>
               ))}
+            </div>
+          )}
+          {mode === 'SALE' && rowTotal > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg bg-white border px-3 py-2 text-sm font-bold">
+              <span>الإجمالي: {money(rowTotal)}</span>
+              <span className="text-emerald-700">مدفوع: {money(paid)}</span>
+              <span className={paid < rowTotal ? 'text-red-700' : 'text-gray-500'}>آجل (على العميل): {money(Math.max(0, r2(rowTotal - paid)))}</span>
+              {paid > rowTotal && <span className="text-amber-700 text-xs">المدفوع أكبر من الإجمالي، الزيادة بتتحسب سداد من حسابه القديم</span>}
             </div>
           )}
           {cust && (() => {
@@ -432,9 +492,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-center">
-              <thead className="bg-gray-50 text-[11px] text-gray-600"><tr><th className="p-2">#</th><th className="text-right">العميل</th><th>الوقت</th><th className="text-right">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الحالة</th><th></th></tr></thead>
+              <thead className="bg-gray-50 text-[11px] text-gray-600"><tr><th className="p-2">#</th><th className="text-right">العميل</th><th>الوقت</th><th className="text-right">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الآجل</th><th>الحالة</th><th></th></tr></thead>
               <tbody>
-                {sales.length === 0 && <tr><td colSpan={8} className="p-6 text-gray-400">لسه مفيش فواتير للموزع ده</td></tr>}
+                {sales.length === 0 && <tr><td colSpan={9} className="p-6 text-gray-400">لسه مفيش فواتير للموزع ده</td></tr>}
                 {[...sales].reverse().map((s, i) => (
                   <tr key={s.id} className={`border-t ${s.status === 'APPROVED' ? 'bg-emerald-50/40' : ''} ${editingId === s.id ? 'bg-amber-50' : ''}`}>
                     <td className="p-2 text-gray-400">{sales.length - i}</td>
@@ -443,6 +503,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                     <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</td>
                     <td className="font-bold">{s.kind === 'COLLECTION' ? '—' : money(s.total)}</td>
                     <td>{money(s.paidAmount)}{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' ? <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div> : null}</td>
+                    <td className="font-bold text-red-700">{s.kind === 'COLLECTION' || s.total - s.paidAmount <= 0.005 ? '' : money(r2(s.total - s.paidAmount))}</td>
                     <td>{s.status === 'APPROVED' ? <span className="text-[11px] font-bold text-emerald-700">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span> : <span className="text-[11px] font-bold text-amber-700">مسودة</span>}</td>
                     <td className="whitespace-nowrap">
                       {s.status === 'DRAFT' && <>
@@ -457,6 +518,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             </table>
           </div>
         </div>
+        {showEditLoad && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );
   };
