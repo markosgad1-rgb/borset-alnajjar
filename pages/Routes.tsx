@@ -174,8 +174,9 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
 
 const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: () => void }> = ({ r, used, onClose }) => {
   const erp: any = useERP();
-  const { products, saveRoute, currentUser } = erp;
+  const { products, saveRoute, currentUser, routeSales, saveRouteSale } = erp;
   const canEditPrices = canDo(currentUser, 'price.edit');
+  const [applyDrafts, setApplyDrafts] = useState(true);
   const activeProducts = (products as any[]).filter(p => !p.isDeleted);
   const extra = r.loaded.filter(li => !activeProducts.some(p => p.code === li.itemCode));
   const [name, setName] = useState(r.distributorName);
@@ -196,6 +197,21 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
     const returned: Record<string, number> = {};
     Object.keys(r.returned || {}).forEach(k => { if (loaded.some(l => l.itemCode === k)) returned[k] = r.returned[k]; });
     await saveRoute({ ...r, distributorName: nm, loaded, returned });
+    // تطبيق الأسعار الجديدة على الفواتير غير المعتمدة (المعتمدة ما بتتغيرش)
+    if (applyDrafts && canEditPrices) {
+      const changed: Record<string, number> = {};
+      loaded.forEach(l => { const old = r.loaded.find(o => o.itemCode === l.itemCode); if (old && Math.abs(old.price - l.price) > 0.0001) changed[l.itemCode] = l.price; });
+      if (Object.keys(changed).length) {
+        const drafts = (routeSales as RouteSale[]).filter(x => x.routeId === r.id && x.status === 'DRAFT' && x.kind !== 'COLLECTION' && x.items.some(i => changed[i.itemCode] !== undefined));
+        for (const d of drafts) {
+          const items = d.items.map(i => changed[i.itemCode] !== undefined ? { ...i, price: changed[i.itemCode], total: r2(i.quantity * changed[i.itemCode]) } : i);
+          const total = r2(items.reduce((a, i) => a + i.total, 0));
+          const wasFull = Math.abs(Number(d.paidAmount || 0) - Number(d.total || 0)) < 0.005;
+          const paidAmount = wasFull ? total : Math.min(Number(d.paidAmount || 0), total);
+          await saveRouteSale({ ...d, items, total, paidAmount });
+        }
+      }
+    }
     onClose();
   };
   return (
@@ -214,7 +230,13 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
             </div>
           ))}
         </div>
-        <p className="text-[11px] text-gray-500">تعديل العهدة بيغيّر أرقام "المباع المفروض" بس. الفواتير المسجلة والمعتمدة ما بتتغيرش. تغيير السعر هنا بيأثر على الفواتير الجديدة بس.</p>
+        {canEditPrices ? (
+          <label className="flex items-start gap-2 text-xs font-bold text-gray-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"><input type="checkbox" checked={applyDrafts} onChange={e => setApplyDrafts(e.target.checked)} className="mt-0.5" />
+            <span>طبّق الأسعار الجديدة على الفواتير غير المعتمدة اللي اتسجلت قبل كده في العهدة دي (الإجمالي بيتحسب تاني. لو الفاتورة كانت مدفوعة بالكامل بيتعدل المدفوع معاها). الفواتير المعتمدة ما بتتغيرش.</span></label>
+        ) : (
+          <p className="text-[11px] text-red-600 font-bold">مفيش عندك صلاحية تعديل الأسعار (خيار "تعديل السعر داخل الفاتورة"). الكميات بس هي اللي بتتعدل.</p>
+        )}
+        <p className="text-[11px] text-gray-500">تعديل العهدة بيغيّر أرقام "المباع المفروض". الفواتير المعتمدة ما بتتغيرش أبداً.</p>
         <div className="flex gap-2 justify-end"><button onClick={onClose} className="px-4 py-2 rounded-lg border text-sm font-bold">إلغاء</button><button onClick={save} className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">حفظ التعديل</button></div>
       </div>
     </div>
@@ -355,6 +377,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const [err, setErr] = useState('');
     const custRef = useRef<HTMLInputElement>(null);
     const qtyRefs = useRef<Record<string, HTMLInputElement | null>>({});
+    const methodRef = useRef<HTMLSelectElement | null>(null);
     const paidRef = useRef<HTMLInputElement>(null);
 
     const priceOf = (code: string, base: number) => (prices[code] !== undefined && prices[code] !== '' ? num(prices[code]) : base);
@@ -693,12 +716,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             ))}
             <div className="col-span-2 sm:col-span-1 sm:w-32">
               <div className="text-[11px] text-gray-600 font-bold mb-0.5 text-center">{mode === 'COLLECTION' ? 'مبلغ التحصيل' : `المدفوع (الإجمالي ${money(rowTotal)})`}</div>
-              <input ref={paidRef} inputMode="decimal" value={paidStr === null ? (rowTotal ? String(rowTotal) : '') : paidStr} onChange={e => setPaidStr(e.target.value.replace(/[^0-9.]/g, ''))} onFocus={e => e.target.select()} onKeyDown={e => keyNext(e, saveRow)} className="w-full border rounded-xl px-2 py-3 text-center text-lg bg-white font-black" placeholder="0" />
+              <input ref={paidRef} inputMode="decimal" value={paidStr === null ? (rowTotal ? String(rowTotal) : '') : paidStr} onChange={e => setPaidStr(e.target.value.replace(/[^0-9.]/g, ''))} onFocus={e => e.target.select()} onKeyDown={e => keyNext(e, mode === 'COLLECTION' ? () => methodRef.current?.focus() : saveRow)} className="w-full border rounded-xl px-2 py-3 text-center text-lg bg-white font-black" placeholder="0" />
             </div>
-            {paid > 0 && (
-              <div className="col-span-2 sm:col-span-1 sm:w-48">
-                <div className="text-[11px] text-gray-600 font-bold mb-0.5">الدفع على</div>
-                <select value={method} onChange={e => setMethod(e.target.value as PaymentMethod)} className={`w-full border rounded-xl px-2 py-3 text-base font-bold bg-white ${method === 'CASH' ? '' : 'border-amber-400 text-amber-800'}`}>
+            {(paid > 0 || mode === 'COLLECTION') && (
+              <div className="col-span-2 sm:col-span-1 sm:w-56">
+                <div className="text-[11px] text-gray-600 font-bold mb-0.5">{mode === 'COLLECTION' ? 'التحصيل على (أي حساب)' : 'الدفع على'}</div>
+                <select ref={methodRef} onKeyDown={e => keyNext(e, saveRow)} value={method} onChange={e => setMethod(e.target.value as PaymentMethod)} className={`w-full border rounded-xl px-2 py-3 text-base font-bold bg-white ${method === 'CASH' ? '' : 'border-amber-400 text-amber-800'}`}>
                   {PM_OPTIONS.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
                 </select>
               </div>
