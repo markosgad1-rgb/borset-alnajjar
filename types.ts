@@ -418,6 +418,7 @@ export interface RouteSale {
   kind?: 'SALE' | 'COLLECTION';
   status: 'DRAFT' | 'APPROVED';
   invoiceId?: string;
+  collectionId?: string;
   createdAt: string;
   timestamp: number;
   createdBy?: string;

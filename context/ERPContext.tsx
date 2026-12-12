@@ -178,7 +178,8 @@ interface ERPContextType {
   deleteRoute: (id: string, force?: boolean) => Promise<boolean>;
   saveRouteSale: (r: RouteSale) => Promise<void>;
   deleteRouteSale: (id: string) => Promise<boolean>;
-  markRouteSaleApproved: (id: string, invoiceId: string) => Promise<void>;
+  markRouteSaleApproved: (id: string, invoiceId: string, collectionId?: string) => Promise<void>;
+  purgeRouteSale: (id: string) => Promise<void>;
   restoreLedgerMovement: (id: string) => Promise<{ success: boolean; message?: string }>;
   purgeLedgerMovement: (id: string) => Promise<{ success: boolean; message?: string }>;
   restoreEntity: (type: 'customer' | 'supplier' | 'invoice' | 'purchase', id: string) => Promise<{ success: boolean; message?: string }>;
@@ -992,9 +993,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (isOnline) { try { await deleteDoc(doc(db, 'routeSales', id)); } catch (e) { handleFirebaseError(e); } }
     return true;
   };
-  const markRouteSaleApproved = async (id: string, invoiceId: string) => {
+  const purgeRouteSale = async (id: string) => {
+    setRouteSales(prev => prev.filter(x => x.id !== id));
+    if (isOnline) { try { await deleteDoc(doc(db, 'routeSales', id)); } catch (e) { handleFirebaseError(e); } }
+  };
+  const markRouteSaleApproved = async (id: string, invoiceId: string, collectionId?: string) => {
     const old = routeSales.find(x => x.id === id);
-    const patch = { status: 'APPROVED' as const, invoiceId, approvedAt: new Date().toISOString(), approvedBy: String(currentUser?.username || '') };
+    const patch = { status: 'APPROVED' as const, invoiceId, ...(collectionId ? { collectionId } : {}), approvedAt: new Date().toISOString(), approvedBy: String(currentUser?.username || '') };
     setRouteSales(prev => prev.map(x => x.id === id ? { ...x, ...patch } : x));
     if (isOnline) { try { await setDoc(doc(db, 'routeSales', id), cleanDoc({ ...(old || { id }), ...patch }), { merge: true }); } catch (e) { handleFirebaseError(e); } }
   };
@@ -6257,7 +6262,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
-      routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved,
+      routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, purgeRouteSale,
       resyncNow, lastSyncAt,
       seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,

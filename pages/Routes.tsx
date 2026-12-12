@@ -137,27 +137,30 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
 
 const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }) => {
     const erp: any = useERP();
-    const { routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, customers, rawCustomers, rawInvoices, addInvoice, addCollection, addCustomer, currentUser, customerBalanceOf, companyLogo } = erp;
+    const { routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, customers, rawCustomers, rawInvoices, addInvoice, addCollection, addCustomer, currentUser, customerBalanceOf, companyLogo, routes: allRoutes, purgeRouteSale, deleteInvoice, deleteTransfer, treasury } = erp;
     const canApprove = canDo(currentUser, 'route.approve');
     const canDeleteRoute = canDo(currentUser, 'route.delete');
     const canEditPrices = canDo(currentUser, 'price.edit');
     const latest = useRef<any>({});
-    latest.current = { rawInvoices, rawCustomers, addInvoice, addCollection, routeSales };
+    latest.current = { rawInvoices, rawCustomers, addInvoice, addCollection, routeSales, treasury, deleteInvoice, deleteTransfer };
+    const routeIds = useMemo(() => new Set((allRoutes as DistRoute[]).map(x => x.id)), [allRoutes]);
     const sales: RouteSale[] = useMemo(() => (routeSales as RouteSale[]).filter(x => x.routeId === r.id), [routeSales, r.id]);
     const drafts = sales.filter(x => x.status === 'DRAFT');
     const customerList: any[] = useMemo(() => (customers as any[]).filter(c => !c.isDeleted), [customers]);
+    // عملاء فرع العهدة بس (للاختيار والبحث)؛ الحسابات والأرصدة بتفضل على القائمة الكاملة
+    const pickList: any[] = useMemo(() => customerList.filter(c => (c.branchId || 'MARG') === r.branchId), [customerList, r.branchId]);
 
     // ---- أرقام التسليم ----
     // الرصيد المتوقع بعد كل مسودة (بالترتيب الزمني، على رصيد الكشف الفعلي)
     const draftAfter: Record<string, number> = useMemo(() => {
       const acc: Record<string, number> = {}; const out: Record<string, number> = {};
-      (routeSales as RouteSale[]).filter(x => x.status === 'DRAFT').forEach(x => {
+      (routeSales as RouteSale[]).filter(x => x.status === 'DRAFT' && routeIds.has(x.routeId)).forEach(x => {
         if (acc[x.customerCode] === undefined) { const cu = customerList.find(c => c.code === x.customerCode); acc[x.customerCode] = cu ? Number(customerBalanceOf(cu)) : 0; }
         acc[x.customerCode] = r2(acc[x.customerCode] - Number(x.total || 0) + Number(x.paidAmount || 0));
         out[x.id] = acc[x.customerCode];
       });
       return out;
-    }, [routeSales, customerList, customerBalanceOf]);
+    }, [routeSales, customerList, customerBalanceOf, routeIds]);
 
     const perItem = r.loaded.map(li => {
       const returned = Number(r.returned?.[li.itemCode] || 0);
@@ -250,11 +253,11 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
     const resolveCustomer = (text: string): { code: string; name: string } | null | 'MANY' => {
       const t = text.trim(); if (!t) return null;
-      const byCode = customerList.find(c => String(c.code).toLowerCase() === t.toLowerCase());
+      const byCode = pickList.find(c => String(c.code).toLowerCase() === t.toLowerCase());
       if (byCode) return { code: byCode.code, name: byCode.name };
       const sep = t.lastIndexOf(' — ');
-      if (sep > 0) { const code = t.slice(sep + 3).trim(); const c = customerList.find(x => String(x.code).toLowerCase() === code.toLowerCase()); if (c) return { code: c.code, name: c.name }; }
-      const byName = customerList.filter(c => String(c.name).trim() === t);
+      if (sep > 0) { const code = t.slice(sep + 3).trim(); const c = pickList.find(x => String(x.code).toLowerCase() === code.toLowerCase()); if (c) return { code: c.code, name: c.name }; }
+      const byName = pickList.filter(c => String(c.name).trim() === t);
       if (byName.length === 1) return { code: byName[0].code, name: byName[0].name };
       if (byName.length > 1) return 'MANY';
       return null;
@@ -352,6 +355,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           if (!cu) { fails.push(`${cur.customerName}: العميل مش موجود`); continue; }
           if (cur.kind === 'COLLECTION') {
             const before = Number(cu.balance || 0);
+            const beforeIds = new Set((L.treasury as any[]).map(t => t.id));
             await L.addCollection({
               customerCode: cur.customerCode, customerName: cur.customerName, amount: Math.max(0, Number(cur.paidAmount || 0)),
               date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`,
@@ -360,7 +364,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             let moved = false;
             for (let k = 0; k < 80; k++) { const c2 = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); if (c2 && Number(c2.balance || 0) !== before) { moved = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
             if (!moved) { fails.push(`${cur.customerName}: التحصيل ما اتسجلش (ممكن يكون مكرر خلال ثواني). راجع صفحة التحصيل`); continue; }
-            await markRouteSaleApproved(cur.id, 'COL');
+            const fresh = (latest.current.treasury as any[]).filter(t => !beforeIds.has(t.id) && t.source === 'COLLECTION' && String(t.description || '').includes(`(${cur.customerCode})`)).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))[0];
+            await markRouteSaleApproved(cur.id, 'COL', fresh?.id);
             ok++;
             await new Promise(res2 => setTimeout(res2, 80));
             continue;
@@ -395,15 +400,54 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
       alert(`تم اعتماد ${ok} عملية${fails.length ? `\nلم تتم:\n${fails.join('\n')}` : ''}`);
     };
 
+    const [deleting, setDeleting] = useState(false);
     const delRoute = async () => {
+      if (deleting) return;
       const dr = sales.filter(x => x.status === 'DRAFT').length;
-      const ap = sales.length - dr;
+      const ap = sales.filter(x => x.status === 'APPROVED');
       const msg = sales.length === 0
         ? 'حذف العهدة دي؟'
-        : `هتتحذف عهدة ${r.distributorName} مع ${dr} مسودة.${ap > 0 ? `\nفيه ${ap} عملية معتمدة: فواتيرها وتحصيلاتها هتفضل في النظام زي ما هي ومش هتتحذف.` : ''}\nتكمل الحذف؟`;
+        : `هتتحذف عهدة ${r.distributorName} بكل فواتيرها:\n• ${dr} مسودة (لسه ما اتعتمدتش)\n• ${ap.length} معتمدة: هتتحذف الفواتير والتحصيلات من النظام، وهيتشال أثرها من حسابات العملاء والمخزن والخزنة (نسخة الفواتير بتروح سلة المهملات).\n\nتكمل الحذف؟`;
       if (!confirm(msg)) return;
-      const ok = await deleteRoute(r.id, sales.length > 0);
-      if (!ok) { alert('تعذّر حذف العهدة.'); return; }
+      setDeleting(true);
+      const fails: string[] = [];
+      const waitFor = async (cond: () => boolean) => { for (let k = 0; k < 80; k++) { if (cond()) return true; await new Promise(res => setTimeout(res, 50)); } return cond(); };
+      const approvedList = [...ap].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      for (const x of approvedList) {
+        try {
+          const L = latest.current;
+          if (x.kind === 'COLLECTION') {
+            let tid = x.collectionId;
+            if (!tid) {
+              const ref = Date.parse(x.approvedAt || '') || x.timestamp;
+              const cands = (L.treasury as any[]).filter(t => t.source === 'COLLECTION' && String(t.description || '').includes(`(${x.customerCode})`) && String(t.description || '').includes(`عن طريق الموزع ${r.distributorName}`) && Math.abs(Number(t.credit || 0) - Number(x.paidAmount || 0)) < 0.01)
+                .sort((a, b) => Math.abs((Number(a.timestamp) || 0) - ref) - Math.abs((Number(b.timestamp) || 0) - ref));
+              tid = cands[0]?.id;
+            }
+            if (tid && (L.treasury as any[]).some(t => t.id === tid)) {
+              await L.deleteTransfer(tid);
+              const gone = await waitFor(() => !(latest.current.treasury as any[]).some(t => t.id === tid));
+              if (!gone) { fails.push(`${x.customerName}: التحصيل ما اتحذفش (راجع صلاحية حذف التحويلات)`); continue; }
+            }
+          } else if (x.invoiceId) {
+            const id = x.invoiceId;
+            if ((L.rawInvoices as any[]).some(i => i.id === id)) {
+              await L.deleteInvoice(id);
+              const gone = await waitFor(() => !(latest.current.rawInvoices as any[]).some(i => i.id === id));
+              if (!gone) { fails.push(`${x.customerName}: الفاتورة #${id} ما اتحذفتش (راجع صلاحية حذف الفواتير)`); continue; }
+            }
+          }
+          await purgeRouteSale(x.id);
+          await new Promise(res => setTimeout(res, 150));
+        } catch (e) { console.error(e); fails.push(`${x.customerName}: حصل خطأ`); }
+      }
+      if (fails.length) {
+        setDeleting(false);
+        alert(`العهدة ما اتحذفتش بالكامل. اللي ما اتحذفش:\n${fails.join('\n')}\nاللي اتحذف قبله خلاص اتشال من الحسابات. صلّح السبب وجرّب الحذف تاني.`);
+        return;
+      }
+      await deleteRoute(r.id, true);
+      setDeleting(false);
       onBack();
     };
 
@@ -421,7 +465,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           <div className="grid grid-cols-2 sm:flex gap-2">
             <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>
             <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>
-            {(sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} className="col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
+            {(sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} disabled={deleting} className="disabled:opacity-60 col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
           </div>
         </div>
 
@@ -465,7 +509,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             <div className="col-span-2 sm:flex-1 sm:min-w-[200px]">
               <div className="text-[11px] text-gray-600 font-bold mb-0.5">العميل</div>
               <input ref={custRef} list="route-customers" value={custText} onChange={e => { setCustText(e.target.value); setCust(null); setErr(''); }} onKeyDown={e => keyNext(e, onCustEnter)} onBlur={() => { if (!cust) { const res = resolveCustomer(custText); if (res && res !== 'MANY') setCust(res); } }} className="w-full border rounded-xl px-3 py-3 text-base bg-white" placeholder="اكتب اسم أو كود العميل" />
-              <datalist id="route-customers">{customerList.map(c => <option key={c.code} value={`${c.name} — ${c.code}`} label={(() => { const b = Number(customerBalanceOf(c)); return b < 0 ? `عليه ${money(-b)}` : b > 0 ? `له ${money(b)}` : ''; })()} />)}</datalist>
+              <datalist id="route-customers">{pickList.map(c => <option key={c.code} value={`${c.name} — ${c.code}`} label={(() => { const b = Number(customerBalanceOf(c)); return b < 0 ? `عليه ${money(-b)}` : b > 0 ? `له ${money(b)}` : ''; })()} />)}</datalist>
             </div>
             {mode === 'SALE' && r.loaded.map((li, idx) => (
               <div key={li.itemCode} className="sm:w-24">
@@ -516,7 +560,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           {cust && (() => {
             const cu = customerList.find(c => c.code === cust.code);
             const bal = cu ? Number(customerBalanceOf(cu)) : 0;
-            const pend = (routeSales as RouteSale[]).filter(s => s.customerCode === cust.code && s.status === 'DRAFT' && s.id !== editingId);
+            const pend = (routeSales as RouteSale[]).filter(s => s.customerCode === cust.code && s.status === 'DRAFT' && s.id !== editingId && routeIds.has(s.routeId));
             const pendEffect = r2(pend.reduce((a, s) => a + (Number(s.paidAmount || 0) - Number(s.total || 0)), 0));
             const before = r2(bal + pendEffect);
             const after = r2(before - rowTotal + paid);
@@ -575,7 +619,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                     <td className="p-2 text-gray-400">{sales.length - i}</td>
                     <td className="text-right font-semibold">{s.customerName}</td>
                     <td className="text-gray-500">{s.time}</td>
-                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName} × ${money(it.price)}`).join('، ')}</td>
+                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : <><div>{s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</div><div className="text-[10px] text-gray-500 font-bold">الأسعار: {s.items.map(it => `${it.itemName.replace(/^طبق\s*/, '')} ${money(it.price)}`).join(' · ')}</div></>}</td>
                     <td className="font-bold">{s.kind === 'COLLECTION' ? '—' : money(s.total)}</td>
                     <td>{money(s.paidAmount)}{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' ? <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div> : null}</td>
                     <td className="font-bold text-red-700">{s.kind === 'COLLECTION' || s.total - s.paidAmount <= 0.005 ? '' : money(r2(s.total - s.paidAmount))}</td>
@@ -648,10 +692,14 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
 export const Routes: React.FC = () => {
   const erp: any = useERP();
-  const { routes, routeSales } = erp;
+  const { routes, routeSales, purgeRouteSale } = erp;
 
   const [day, setDay] = useState<string>(() => { try { return currentBusinessDay(); } catch { return nowLocalDate(); } });
-  const [allDays, setAllDays] = useState(false);
+  const [viewMode, setViewMode] = useState<'DAY' | 'RANGE' | 'ALL'>('DAY');
+  const todayBD = (() => { try { return currentBusinessDay(); } catch { return nowLocalDate(); } })();
+  const [rangeFrom, setRangeFrom] = useState<string>(() => { const d = new Date(); d.setDate(d.getDate() - 7); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  const [rangeTo, setRangeTo] = useState<string>(todayBD);
+  const shiftDay = (d: string, n: number) => { const t = new Date(`${d}T12:00:00`); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
   const [distFilter, setDistFilter] = useState('');
   const [routeId, setRouteId] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
@@ -660,23 +708,63 @@ export const Routes: React.FC = () => {
   const distNames: string[] = useMemo(() => Array.from(new Set((routes as DistRoute[]).map(r => r.distributorName).filter(Boolean))), [routes]);
 
   const listRoutes: DistRoute[] = useMemo(
-    () => (routes as DistRoute[]).filter(r => (allDays || r.date === day) && (!distFilter || r.distributorName === distFilter)),
-    [routes, day, allDays, distFilter]
+    () => (routes as DistRoute[]).filter(r => (viewMode === 'ALL' || (viewMode === 'DAY' ? r.date === day : (r.date >= rangeFrom && r.date <= rangeTo))) && (!distFilter || r.distributorName === distFilter)).sort((a, b) => (b.date.localeCompare(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))),
+    [routes, day, viewMode, rangeFrom, rangeTo, distFilter]
   );
 
   // ===================== قائمة العهد =====================
+  const orphans: RouteSale[] = useMemo(() => {
+    const ids = new Set((routes as DistRoute[]).map(x => x.id));
+    return (routeSales as RouteSale[]).filter(x => !ids.has(x.routeId));
+  }, [routes, routeSales]);
+  const cleanOrphans = async () => {
+    const dr = orphans.filter(x => x.status === 'DRAFT');
+    if (!confirm(`فيه ${orphans.length} سجل فاضل من عهد اتحذفت (منهم ${dr.length} مسودة). أمسحهم؟\n(الفواتير المعتمدة في النظام مش هتتأثر)`)) return;
+    for (const x of orphans) await purgeRouteSale(x.id);
+  };
   const renderList = () => (
     <div className="space-y-3" dir="rtl">
-      <div className="flex flex-wrap items-center gap-2 bg-white rounded-xl border border-brand-100 px-3 py-2">
-        <input type="date" value={day} onChange={e => { setDay(e.target.value); setAllDays(false); }} className="border rounded-lg px-2 py-1.5 text-sm" />
-        <label className="flex items-center gap-1 text-xs font-bold text-gray-600"><input type="checkbox" checked={allDays} onChange={e => setAllDays(e.target.checked)} />كل الأيام</label>
-        <select value={distFilter} onChange={e => setDistFilter(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm bg-white">
-          <option value="">كل الموزعين</option>
-          {distNames.map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <button onClick={() => setShowNew(true)} className="mr-auto flex items-center gap-1 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"><Plus size={16} />عهدة جديدة</button>
+      {orphans.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
+          <AlertTriangle size={16} />فيه {orphans.length} سجل فاضل من عهد اتحذفت قبل كده.
+          <button onClick={cleanOrphans} className="mr-auto px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold">مسحهم</button>
+        </div>
+      )}
+      <div className="bg-white rounded-xl border border-brand-100 px-3 py-2 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg overflow-hidden border border-gray-300">
+            {([['DAY', 'يوم'], ['RANGE', 'فترة'], ['ALL', 'الكل']] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setViewMode(k)} className={`px-4 py-2 text-sm font-bold ${viewMode === k ? 'bg-brand-600 text-white' : 'bg-white text-gray-600'}`}>{l}</button>
+            ))}
+          </div>
+          <select value={distFilter} onChange={e => setDistFilter(e.target.value)} className="border rounded-lg px-2 py-2 text-sm bg-white">
+            <option value="">كل الموزعين</option>
+            {distNames.map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <button onClick={() => setShowNew(true)} className="mr-auto flex items-center gap-1 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"><Plus size={16} />عهدة جديدة</button>
+        </div>
+        {viewMode === 'DAY' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setDay(shiftDay(day, 1))} className="px-3 py-2 rounded-lg border text-sm font-bold" title="اليوم اللي بعده">›</button>
+            <input type="date" value={day} onChange={e => e.target.value && setDay(e.target.value)} className="border rounded-lg px-2 py-2 text-sm" />
+            <button type="button" onClick={() => setDay(shiftDay(day, -1))} className="px-3 py-2 rounded-lg border text-sm font-bold" title="اليوم اللي قبله">‹</button>
+            {day !== todayBD && <button type="button" onClick={() => setDay(todayBD)} className="px-3 py-2 rounded-lg bg-brand-50 text-brand-700 text-sm font-bold border border-brand-200">النهاردة</button>}
+            <span className="text-[11px] text-gray-500">يوم العمل: من 8 الصبح {day} لحد 8 الصبح {shiftDay(day, 1)}</span>
+          </div>
+        )}
+        {viewMode === 'RANGE' && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-bold text-gray-600">من</span><input type="date" value={rangeFrom} onChange={e => e.target.value && setRangeFrom(e.target.value)} className="border rounded-lg px-2 py-2 text-sm" />
+            <span className="font-bold text-gray-600">إلى</span><input type="date" value={rangeTo} onChange={e => e.target.value && setRangeTo(e.target.value)} className="border rounded-lg px-2 py-2 text-sm" />
+            <span className="text-[11px] text-gray-500">{listRoutes.length} عهدة</span>
+          </div>
+        )}
+        {viewMode === 'ALL' && <div className="text-[11px] text-gray-500">كل العهد القديمة والجديدة ({listRoutes.length}) — الأحدث فوق.</div>}
       </div>
-      {listRoutes.length === 0 && <div className="bg-white rounded-xl border p-10 text-center text-gray-400 font-bold">مفيش عهد {allDays ? '' : 'في اليوم ده'}. دوس «عهدة جديدة» لما الموزع يطلع الصبح.</div>}
+      {listRoutes.length === 0 && <div className="bg-white rounded-xl border p-10 text-center text-gray-400 font-bold space-y-3">
+        <div>مفيش عهد {viewMode === 'DAY' ? 'في اليوم ده' : viewMode === 'RANGE' ? 'في الفترة دي' : ''}.{viewMode === 'DAY' ? ' دوس «عهدة جديدة» لما الموزع يطلع الصبح.' : ''}</div>
+        {viewMode === 'DAY' && <div className="flex justify-center gap-2"><button onClick={() => setViewMode('ALL')} className="px-4 py-2 rounded-lg border text-sm text-brand-700">عرض كل العهد القديمة</button></div>}
+      </div>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {listRoutes.map(r => {
           const sales = (routeSales as RouteSale[]).filter(s => s.routeId === r.id);
