@@ -175,7 +175,7 @@ interface ERPContextType {
   routes: DistRoute[];
   routeSales: RouteSale[];
   saveRoute: (r: DistRoute) => Promise<void>;
-  deleteRoute: (id: string) => Promise<boolean>;
+  deleteRoute: (id: string, force?: boolean) => Promise<boolean>;
   saveRouteSale: (r: RouteSale) => Promise<void>;
   deleteRouteSale: (id: string) => Promise<boolean>;
   markRouteSaleApproved: (id: string, invoiceId: string) => Promise<void>;
@@ -965,8 +965,16 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setRoutes(prev => [r, ...prev.filter(x => x.id !== r.id)].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))));
     if (isOnline) { try { await setDoc(doc(db, 'routes', r.id), cleanDoc(r)); } catch (e) { handleFirebaseError(e); } }
   };
-  const deleteRoute = async (id: string): Promise<boolean> => {
-    if (routeSales.some(x => x.routeId === id)) return false;
+  const deleteRoute = async (id: string, force?: boolean): Promise<boolean> => {
+    const mine = routeSales.filter(x => x.routeId === id);
+    if (mine.length > 0 && !force) return false;
+    // الحذف الكامل: بيمسح العهدة ومسودات/سجلات الموزع بس. الفواتير والتحصيلات المعتمدة بتفضل في النظام زي ما هي.
+    if (mine.length > 0) {
+      const rt = routes.find(x => x.id === id);
+      logOp('delete', `حذف عهدة الموزع ${rt?.distributorName || ''} (${rt?.date || ''})`, [`مسودات اتحذفت: ${mine.filter(x => x.status === 'DRAFT').length}`, `معتمدة (فواتيرها فضلت): ${mine.filter(x => x.status === 'APPROVED').length}`]);
+      setRouteSales(prev => prev.filter(x => x.routeId !== id));
+      if (isOnline) { for (const x of mine) { try { await deleteDoc(doc(db, 'routeSales', x.id)); } catch (e) { handleFirebaseError(e); } } }
+    }
     setRoutes(prev => prev.filter(x => x.id !== id));
     if (isOnline) { try { await deleteDoc(doc(db, 'routes', id)); } catch (e) { handleFirebaseError(e); } }
     return true;

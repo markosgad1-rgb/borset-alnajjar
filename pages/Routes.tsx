@@ -139,6 +139,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const erp: any = useERP();
     const { routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, customers, rawCustomers, rawInvoices, addInvoice, addCollection, addCustomer, currentUser, customerBalanceOf, companyLogo } = erp;
     const canApprove = canDo(currentUser, 'route.approve');
+    const canDeleteRoute = canDo(currentUser, 'route.delete');
     const canEditPrices = canDo(currentUser, 'price.edit');
     const latest = useRef<any>({});
     latest.current = { rawInvoices, rawCustomers, addInvoice, addCollection, routeSales };
@@ -312,7 +313,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
       setEditingId(s.id); setCust({ code: s.customerCode, name: s.customerName }); setCustText(`${s.customerName} — ${s.customerCode}`);
       const q: Record<string, string> = {}; const p: Record<string, string> = {};
       s.items.forEach(i => { q[i.itemCode] = String(i.quantity); p[i.itemCode] = String(i.price); });
-      setQtys(q); setPrices(p); setPaidStr(String(s.paidAmount)); setMethod((s.paymentMethod as PaymentMethod) || 'CASH'); setMode(s.kind === 'COLLECTION' ? 'COLLECTION' : 'SALE'); setErr('');
+      setQtys(q); setPrices(p); setShowPrices(true); setPaidStr(String(s.paidAmount)); setMethod((s.paymentMethod as PaymentMethod) || 'CASH'); setMode(s.kind === 'COLLECTION' ? 'COLLECTION' : 'SALE'); setErr('');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -395,9 +396,14 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     };
 
     const delRoute = async () => {
-      if (!confirm('حذف العهدة دي؟')) return;
-      const ok = await deleteRoute(r.id);
-      if (!ok) { alert('مينفعش تحذف عهدة فيها فواتير. احذف الفواتير الأول.'); return; }
+      const dr = sales.filter(x => x.status === 'DRAFT').length;
+      const ap = sales.length - dr;
+      const msg = sales.length === 0
+        ? 'حذف العهدة دي؟'
+        : `هتتحذف عهدة ${r.distributorName} مع ${dr} مسودة.${ap > 0 ? `\nفيه ${ap} عملية معتمدة: فواتيرها وتحصيلاتها هتفضل في النظام زي ما هي ومش هتتحذف.` : ''}\nتكمل الحذف؟`;
+      if (!confirm(msg)) return;
+      const ok = await deleteRoute(r.id, sales.length > 0);
+      if (!ok) { alert('تعذّر حذف العهدة.'); return; }
       onBack();
     };
 
@@ -415,7 +421,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           <div className="grid grid-cols-2 sm:flex gap-2">
             <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>
             <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>
-            {sales.length === 0 && <button onClick={delRoute} className="col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
+            {(sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} className="col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
           </div>
         </div>
 
@@ -467,6 +473,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                 <input ref={el => { qtyRefs.current[li.itemCode] = el; }} inputMode="decimal" value={qtys[li.itemCode] || ''} onChange={e => setQtys({ ...qtys, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} onFocus={e => e.target.select()}
                   onKeyDown={e => keyNext(e, () => { const nx = r.loaded[idx + 1]; if (nx) qtyRefs.current[nx.itemCode]?.focus(); else paidRef.current?.focus(); })}
                   className="w-full border rounded-xl px-2 py-3 text-center text-lg font-bold bg-white" placeholder="0" />
+                <div className="text-[11px] font-bold text-gray-600 text-center mt-0.5">× {money(priceOf(li.itemCode, li.price))}{num(qtys[li.itemCode]) > 0 ? ` = ${money(r2(num(qtys[li.itemCode]) * priceOf(li.itemCode, li.price)))}` : ''}</div>
               </div>
             ))}
             <div className="col-span-2 sm:col-span-1 sm:w-32">
@@ -568,7 +575,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                     <td className="p-2 text-gray-400">{sales.length - i}</td>
                     <td className="text-right font-semibold">{s.customerName}</td>
                     <td className="text-gray-500">{s.time}</td>
-                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</td>
+                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName} × ${money(it.price)}`).join('، ')}</td>
                     <td className="font-bold">{s.kind === 'COLLECTION' ? '—' : money(s.total)}</td>
                     <td>{money(s.paidAmount)}{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' ? <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div> : null}</td>
                     <td className="font-bold text-red-700">{s.kind === 'COLLECTION' || s.total - s.paidAmount <= 0.005 ? '' : money(r2(s.total - s.paidAmount))}</td>
