@@ -558,38 +558,33 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             )}
             {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
           </div>
-          <div className="p-2 space-y-2">
-            {sales.length === 0 && <div className="p-6 text-center text-gray-400 font-bold">لسه مفيش فواتير للموزع ده</div>}
-            {[...sales].reverse().map((s, i) => {
-              const owe = s.kind === 'COLLECTION' ? 0 : r2(s.total - s.paidAmount);
-              const after = s.status === 'DRAFT' ? draftAfter[s.id] : undefined;
-              return (
-                <div key={s.id} className={`rounded-xl border p-3 space-y-2 ${s.status === 'APPROVED' ? 'bg-emerald-50/50 border-emerald-200' : 'bg-white'} ${editingId === s.id ? 'ring-2 ring-amber-400' : ''}`}>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-gray-400">#{sales.length - i}</span>
-                    <span className="font-black text-base text-brand-900 truncate">{s.customerName}</span>
-                    <span className="text-xs text-gray-500 mr-auto whitespace-nowrap">{s.time}</span>
-                    {s.status === 'APPROVED'
-                      ? <span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-800 whitespace-nowrap">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span>
-                      : <span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">مسودة</span>}
-                  </div>
-                  <div className="text-sm text-gray-700">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</div>
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-lg bg-gray-50 py-1.5"><div className="text-[10px] text-gray-500">{s.kind === 'COLLECTION' ? 'نوع' : 'الإجمالي'}</div><div className="font-black text-sm">{s.kind === 'COLLECTION' ? 'تحصيل' : money(s.total)}</div></div>
-                    <div className="rounded-lg bg-gray-50 py-1.5"><div className="text-[10px] text-gray-500">{s.kind === 'COLLECTION' ? 'المبلغ' : 'المدفوع'}</div><div className="font-black text-sm text-emerald-700">{money(s.paidAmount)}</div>{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' && <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div>}</div>
-                    <div className="rounded-lg bg-gray-50 py-1.5"><div className="text-[10px] text-gray-500">الآجل</div><div className={`font-black text-sm ${owe > 0.005 ? 'text-red-700' : 'text-gray-400'}`}>{owe > 0.005 ? money(owe) : '—'}</div></div>
-                  </div>
-                  {after !== undefined && <div className="text-xs font-bold">الرصيد بعدها: <span className={after < 0 ? 'text-red-700' : after > 0 ? 'text-emerald-700' : 'text-gray-500'}>{after < 0 ? `عليه ${money(-after)}` : after > 0 ? `له ${money(after)}` : 'صفر'}</span></div>}
-                  {s.status === 'DRAFT' && (
-                    <div className="grid grid-cols-3 gap-2">
-                      <button onClick={() => startEdit(s)} className="flex items-center justify-center gap-1 py-2.5 rounded-xl border text-sm font-bold text-brand-700 active:bg-gray-100"><Pencil size={15} />تعديل</button>
-                      <button onClick={() => removeRow(s)} className="flex items-center justify-center gap-1 py-2.5 rounded-xl border border-red-200 text-sm font-bold text-red-700 active:bg-red-50"><Trash2 size={15} />حذف</button>
-                      {canApprove ? <button onClick={() => approve([s])} disabled={approving} className="flex items-center justify-center gap-1 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold active:bg-emerald-800 disabled:opacity-60"><CheckCircle2 size={15} />اعتماد</button> : <span />}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-center min-w-[760px] whitespace-nowrap">
+              <thead className="bg-gray-50 text-[11px] text-gray-600"><tr><th className="p-2">#</th><th className="text-right">العميل</th><th>الوقت</th><th className="text-right">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الآجل</th><th>الرصيد بعدها</th><th>الحالة</th><th></th></tr></thead>
+              <tbody>
+                {sales.length === 0 && <tr><td colSpan={10} className="p-6 text-gray-400">لسه مفيش فواتير للموزع ده</td></tr>}
+                {[...sales].reverse().map((s, i) => (
+                  <tr key={s.id} className={`border-t ${s.status === 'APPROVED' ? 'bg-emerald-50/40' : ''} ${editingId === s.id ? 'bg-amber-50' : ''}`}>
+                    <td className="p-2 text-gray-400">{sales.length - i}</td>
+                    <td className="text-right font-semibold">{s.customerName}</td>
+                    <td className="text-gray-500">{s.time}</td>
+                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</td>
+                    <td className="font-bold">{s.kind === 'COLLECTION' ? '—' : money(s.total)}</td>
+                    <td>{money(s.paidAmount)}{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' ? <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div> : null}</td>
+                    <td className="font-bold text-red-700">{s.kind === 'COLLECTION' || s.total - s.paidAmount <= 0.005 ? '' : money(r2(s.total - s.paidAmount))}</td>
+                    <td className="text-xs font-bold">{s.status === 'DRAFT' && draftAfter[s.id] !== undefined ? <span className={draftAfter[s.id] < 0 ? 'text-red-700' : draftAfter[s.id] > 0 ? 'text-emerald-700' : 'text-gray-500'}>{draftAfter[s.id] < 0 ? `عليه ${money(-draftAfter[s.id])}` : draftAfter[s.id] > 0 ? `له ${money(draftAfter[s.id])}` : 'صفر'}</span> : ''}</td>
+                    <td>{s.status === 'APPROVED' ? <span className="text-[11px] font-bold text-emerald-700">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span> : <span className="text-[11px] font-bold text-amber-700">مسودة</span>}</td>
+                    <td className="whitespace-nowrap">
+                      {s.status === 'DRAFT' && <>
+                        <button onClick={() => startEdit(s)} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded" title="تعديل"><Pencil size={14} /></button>
+                        <button onClick={() => removeRow(s)} className="p-1.5 text-red-600 hover:bg-red-50 rounded" title="حذف"><Trash2 size={14} /></button>
+                        {canApprove && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد"><CheckCircle2 size={14} /></button>}
+                      </>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
 
