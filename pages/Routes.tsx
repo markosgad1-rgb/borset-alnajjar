@@ -649,6 +649,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                 <div className="font-black text-base leading-tight">{x.left === 0 ? '✓' : x.left > 0 ? `باقي ${x.left}` : `زيادة ${-x.left}`}</div>
               </div>
             ))}
+            {perItem.length > 1 && (() => { const tl = r2(perItem.reduce((a, x) => a + x.left, 0)); const tOut = r2(perItem.reduce((a, x) => a + x.qty, 0)); return (
+              <div className={`shrink-0 rounded-xl border-2 px-3 py-1.5 text-center ${diffCls(tl)}`}>
+                <div className="text-[11px] font-bold opacity-80 whitespace-nowrap">إجمالي الأطباق · خرج {tOut}</div>
+                <div className="font-black text-base leading-tight whitespace-nowrap">{tl === 0 ? '✓' : tl > 0 ? `باقي ${tl}` : `زيادة ${-tl}`}</div>
+              </div>
+            ); })()}
             {received > 0 ? (
               <div className={`shrink-0 rounded-xl border px-3 py-1.5 text-center ${diffCls(Math.abs(cashDiff) < 0.01 ? 0 : cashDiff)}`}>
                 <div className="text-[11px] font-bold opacity-80 whitespace-nowrap">الكاش</div>
