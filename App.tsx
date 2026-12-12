@@ -21,6 +21,7 @@ import { Trash } from './pages/Trash';
 import { ActivityLog } from './pages/ActivityLog';
 import { Assistant } from './pages/Assistant';
 import { SystemAdmin } from './pages/SystemAdmin';
+import { Routes as RoutesPage } from './pages/Routes';
 import { PageView, User, UserPermissions } from './types';
 import { setupBackNavigation, clearAllBackHandlers } from './utils/backNavigation';
 import { canViewPage, firstAllowedPage } from './utils/permissions';
@@ -99,6 +100,7 @@ const AppContent: React.FC = () => {
       case 'purchases': return <Purchases />;
       case 'warehouse': return <Warehouse />;
       case 'sales': return <Sales />;
+      case 'routes': return <RoutesPage />;
       case 'sales-history': return <SalesHistory />;
       case 'customers': return <Customers />;
       case 'suppliers': return <Suppliers />;

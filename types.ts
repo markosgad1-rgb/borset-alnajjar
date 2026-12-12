@@ -268,6 +268,10 @@ export interface SalesInvoice {
   createdByName?: string;
   reviewedBy?: string;
   reviewedAt?: string;
+  /** لو الفاتورة جت من عهدة موزع (بعد اعتماد مسودته) */
+  routeId?: string;
+  routeSaleId?: string;
+  distributorName?: string;
 }
 
 export type PaymentMethod = 'CASH' | 'BANK_MISR' | 'BANK_AHLY' | 'VF_CASH_AYMAN' | 'VF_CASH_KYRILLOS' | 'INSTA_AYMAN' | 'INSTA_KYRILLOS';
@@ -349,7 +353,7 @@ export interface User {
   features?: { clearStatement?: boolean; archiveStatement?: boolean; invoiceDiscount?: boolean; voiceAssistant?: boolean };
 }
 
-export type PageView = 'dashboard' | 'reports' | 'purchases' | 'warehouse' | 'sales' | 'sales-history' | 'customers' | 'suppliers' | 'employees' | 'treasury' | 'collections' | 'transfers' | 'expenses' | 'users' | 'trash' | 'activity' | 'assistant' | 'system';
+export type PageView = 'routes' | 'dashboard' | 'reports' | 'purchases' | 'warehouse' | 'sales' | 'sales-history' | 'customers' | 'suppliers' | 'employees' | 'treasury' | 'collections' | 'transfers' | 'expenses' | 'users' | 'trash' | 'activity' | 'assistant' | 'system';
 
 export interface SystemBackup {
   version: string;
@@ -377,4 +381,47 @@ export interface SystemBackup {
     users?: User[];
     companyLogo?: string | null;
   };
+}
+
+
+// ===== عهدة الموزعين =====
+export interface RouteLoadItem { itemCode: string; itemName: string; qty: number; price: number; }
+export interface DistRoute {
+  id: string;
+  date: string;
+  branchId: BranchId;
+  distributorName: string;
+  loaded: RouteLoadItem[];
+  returned: Record<string, number>;
+  receivedCash?: number;
+  otherCollections?: number;
+  status: 'OPEN' | 'SETTLED';
+  note?: string;
+  createdAt: string;
+  createdBy?: string;
+  createdByName?: string;
+}
+export interface RouteSale {
+  id: string;
+  routeId: string;
+  distributorName: string;
+  branchId: BranchId;
+  date: string;
+  time: string;
+  customerCode: string;
+  customerName: string;
+  items: InvoiceItem[];
+  total: number;
+  paidAmount: number;
+  paymentMethod?: PaymentMethod;
+  /** SALE = فاتورة بضاعة (الافتراضي) — COLLECTION = تحصيل فلوس بس من غير بضاعة */
+  kind?: 'SALE' | 'COLLECTION';
+  status: 'DRAFT' | 'APPROVED';
+  invoiceId?: string;
+  createdAt: string;
+  timestamp: number;
+  createdBy?: string;
+  createdByName?: string;
+  approvedAt?: string;
+  approvedBy?: string;
 }

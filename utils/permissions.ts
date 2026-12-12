@@ -12,6 +12,7 @@ const pg = (key: string, label: string, legacy: (p: Legacy) => boolean): Def => 
 export const PAGE_DEFS: Def[] = [
   pg('dashboard', 'الرئيسية', () => true),
   pg('sales', 'فواتير البيع', p => !!p.canViewSales),
+  pg('routes', 'عهدة الموزعين', () => false),
   pg('sales-history', 'سجل الفواتير', p => !!p.canViewInvoicesLog),
   pg('purchases', 'المشتريات', p => !!p.canViewPurchases),
   pg('warehouse', 'المخزن', p => !!p.canViewInventory),
@@ -41,6 +42,9 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('invoice.review', 'مراجعة واعتماد الفواتير الجديدة (والتنبيه بها)', () => false),
     ac('invoice.clearAll', 'مسح كل الفواتير', p => !!p.canDeleteLedgers),
     ac('price.edit', 'تعديل السعر داخل الفاتورة', p => !!p.canEditPrices),
+  ]},
+  { title: 'عهدة الموزعين', items: [
+    ac('route.approve', 'اعتماد فواتير الموزعين (ترحيلها لحسابات العملاء والمخزن والخزنة)', () => false),
   ]},
   { title: 'المشتريات', items: [
     ac('purchase.edit', 'تعديل فاتورة مشتريات (وتسعير المعلّق)', p => !!p.canEditPurchases),

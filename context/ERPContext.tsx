@@ -1,6 +1,6 @@
 
 import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useMemo } from 'react';
-import { Product, Customer, CustomerHistory, Supplier, Employee, Purchase, SalesInvoice, TreasuryTransaction, InvoiceItem, User, PaymentMethod, SystemBackup, BranchId, LedgerTrashItem } from '../types';
+import { Product, Customer, CustomerHistory, Supplier, Employee, Purchase, SalesInvoice, TreasuryTransaction, InvoiceItem, User, PaymentMethod, SystemBackup, BranchId, LedgerTrashItem, DistRoute, RouteSale } from '../types';
 import { app, db, isFirebaseConfigured, firebaseConfig } from '../firebaseConfig';
 import * as XLSX from 'xlsx';
 import { getLinkedPaidTotal } from '../utils/linkedPayments';
@@ -95,6 +95,9 @@ interface ERPContextType {
     discount?: number;
     discountPct?: number;
     crossBranch?: boolean;
+    routeId?: string;
+    routeSaleId?: string;
+    distributorName?: string;
   }) => Promise<string | void>;
   updateInvoice: (oldInvoice: SalesInvoice, newInvoiceData: SalesInvoice) => Promise<void>; 
   markInvoicesReviewed: (ids: string[]) => Promise<void>;
@@ -169,6 +172,13 @@ interface ERPContextType {
   customerBalanceOf: (c: any) => number;
   // Trash and Soft Delete operations
   ledgerTrash: LedgerTrashItem[];
+  routes: DistRoute[];
+  routeSales: RouteSale[];
+  saveRoute: (r: DistRoute) => Promise<void>;
+  deleteRoute: (id: string) => Promise<boolean>;
+  saveRouteSale: (r: RouteSale) => Promise<void>;
+  deleteRouteSale: (id: string) => Promise<boolean>;
+  markRouteSaleApproved: (id: string, invoiceId: string) => Promise<void>;
   restoreLedgerMovement: (id: string) => Promise<{ success: boolean; message?: string }>;
   purgeLedgerMovement: (id: string) => Promise<{ success: boolean; message?: string }>;
   restoreEntity: (type: 'customer' | 'supplier' | 'invoice' | 'purchase', id: string) => Promise<{ success: boolean; message?: string }>;
@@ -447,6 +457,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
   const [treasury, setTreasury] = useState<TreasuryTransaction[]>([]);
   const [ledgerTrash, setLedgerTrash] = useState<LedgerTrashItem[]>([]);
+  const [routes, setRoutes] = useState<DistRoute[]>([]);
+  const [routeSales, setRouteSales] = useState<RouteSale[]>([]);
   // الإصلاح الذاتي ما يشتغلش إلا بعد ما الموردين والمشتريات والخزنة يتأكدوا من السيرفر (يمنع تكرار حركات الخزنة)
   const syncedRef = useRef<{ s: boolean; p: boolean; t: boolean }>({ s: false, p: false, t: false });
   const healedRef = useRef<Set<string>>(new Set());
@@ -720,6 +732,14 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setLedgerTrash(snap.docs.map((d: any) => ({ ...(d.data() as LedgerTrashItem), id: d.id })).sort((a: LedgerTrashItem, b: LedgerTrashItem) => String(b.deletedAt).localeCompare(String(a.deletedAt))));
         }, () => {}));
 
+        // عهدة الموزعين ومسوداتهم (منفصلة تماماً عن الفواتير والحسابات لحد الاعتماد)
+        unsubs.push(onSnapshot(collection(db, 'routes'), (snap: any) => {
+          setRoutes(snap.docs.map((d: any) => ({ ...(d.data() as DistRoute), id: d.id })).sort((a: DistRoute, b: DistRoute) => String(b.createdAt).localeCompare(String(a.createdAt))));
+        }, handleSnapshotError));
+        unsubs.push(onSnapshot(collection(db, 'routeSales'), (snap: any) => {
+          setRouteSales(snap.docs.map((d: any) => ({ ...(d.data() as RouteSale), id: d.id })).sort((a: RouteSale, b: RouteSale) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)));
+        }, handleSnapshotError));
+
         unsubs.push(onSnapshot(collection(db, 'treasury'), (snap: any) => {
            const data = snap.docs.map((d: any) => {
              const t = d.data() as TreasuryTransaction;
@@ -938,6 +958,37 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } else {
       alert("حدث خطأ أثناء الاتصال بقاعدة البيانات:\n" + msg);
     }
+  };
+
+  // ===== عهدة الموزعين =====
+  const saveRoute = async (r: DistRoute) => {
+    setRoutes(prev => [r, ...prev.filter(x => x.id !== r.id)].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))));
+    if (isOnline) { try { await setDoc(doc(db, 'routes', r.id), cleanDoc(r)); } catch (e) { handleFirebaseError(e); } }
+  };
+  const deleteRoute = async (id: string): Promise<boolean> => {
+    if (routeSales.some(x => x.routeId === id)) return false;
+    setRoutes(prev => prev.filter(x => x.id !== id));
+    if (isOnline) { try { await deleteDoc(doc(db, 'routes', id)); } catch (e) { handleFirebaseError(e); } }
+    return true;
+  };
+  const saveRouteSale = async (r: RouteSale) => {
+    const old = routeSales.find(x => x.id === r.id);
+    if (old && old.status === 'APPROVED') return; // المعتمدة ما تتعدلش من هنا
+    setRouteSales(prev => [...prev.filter(x => x.id !== r.id), r].sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)));
+    if (isOnline) { try { await setDoc(doc(db, 'routeSales', r.id), cleanDoc(r)); } catch (e) { handleFirebaseError(e); } }
+  };
+  const deleteRouteSale = async (id: string): Promise<boolean> => {
+    const old = routeSales.find(x => x.id === id);
+    if (!old || old.status === 'APPROVED') return false;
+    setRouteSales(prev => prev.filter(x => x.id !== id));
+    if (isOnline) { try { await deleteDoc(doc(db, 'routeSales', id)); } catch (e) { handleFirebaseError(e); } }
+    return true;
+  };
+  const markRouteSaleApproved = async (id: string, invoiceId: string) => {
+    const old = routeSales.find(x => x.id === id);
+    const patch = { status: 'APPROVED' as const, invoiceId, approvedAt: new Date().toISOString(), approvedBy: String(currentUser?.username || '') };
+    setRouteSales(prev => prev.map(x => x.id === id ? { ...x, ...patch } : x));
+    if (isOnline) { try { await setDoc(doc(db, 'routeSales', id), cleanDoc({ ...(old || { id }), ...patch }), { merge: true }); } catch (e) { handleFirebaseError(e); } }
   };
 
   // تحديث يدوي: بيعيد فتح اتصال السيرفر (وده بيرفع أي حاجة مستنية) ويعيد بناء قنوات التحديث الفوري من غير ما تخرج من البرنامج
@@ -2852,6 +2903,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     discount?: number;
     discountPct?: number;
     crossBranch?: boolean;
+    routeId?: string;
+    routeSaleId?: string;
+    distributorName?: string;
   }) => {
     let crossOk = false;
     {
@@ -2924,6 +2978,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdAt: new Date().toISOString(),
       timestamp: Date.now(),
       ...(crossOk ? { crossBranch: true, customerBranchId: ((currentCustomer?.branchId || 'MARG') as BranchId) } : {}),
+      ...(invoiceData.routeId ? { routeId: invoiceData.routeId, routeSaleId: invoiceData.routeSaleId || '', distributorName: invoiceData.distributorName || '' } : {}),
       items: invoiceData.items.map(item => ({
         itemCode: item.itemCode,
         itemName: item.itemName,
@@ -6194,6 +6249,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
+      routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved,
       resyncNow, lastSyncAt,
       seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,

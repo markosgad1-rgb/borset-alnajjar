@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { canViewPage, canDo } from '../utils/permissions';
-import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles, RefreshCw } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles, RefreshCw, ClipboardList } from 'lucide-react';
 import { PageView, UserPermissions } from '../types';
 import { useERP } from '../context/ERPContext';
 import { BackupModal } from './BackupModal';
@@ -78,6 +78,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
   const navItems: { id: PageView; label: string; icon: React.ReactNode; permission?: keyof UserPermissions }[] = [
     { id: 'dashboard', label: 'الرئيسية', icon: <LayoutDashboard size={20} /> },
     { id: 'sales', label: 'فواتير البيع', icon: <FileText size={20} />, permission: 'canViewSales' },
+    { id: 'routes', label: 'عهدة الموزعين', icon: <ClipboardList size={20} /> },
     { id: 'sales-history', label: 'سجل الفواتير', icon: <History size={20} />, permission: 'canViewInvoicesLog' },
     { id: 'purchases', label: 'المشتريات', icon: <ShoppingCart size={20} />, permission: 'canViewPurchases' },
     { id: 'warehouse', label: 'المخزن', icon: <Package size={20} />, permission: 'canViewInventory' },
