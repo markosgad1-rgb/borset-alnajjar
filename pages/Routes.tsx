@@ -5,6 +5,7 @@ import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod } from '../t
 import { currentBusinessDay } from '../utils/businessDay';
 import { canDo } from '../utils/permissions';
 import type { RouteSettlementOptions } from '../utils/printTemplates';
+import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { printRouteSettlement, shareRouteSettlementViaWhatsApp, downloadRouteSettlementPdf, getRouteSettlementFileName } from '../utils/whatsapp';
 
 const nowLocalDate = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; };
@@ -209,12 +210,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             total: x.kind === 'COLLECTION' ? 0 : x.total, paid: x.paidAmount,
             method: x.paidAmount > 0 && (x.paymentMethod || 'CASH') !== 'CASH' ? (PM_SHORT[x.paymentMethod as string] || String(x.paymentMethod)) : '',
             owe: x.kind === 'COLLECTION' ? 0 : r2(x.total - x.paidAmount),
-            status: x.status === 'APPROVED' ? 'معتمد' : 'مسودة',
+            status: x.status === 'APPROVED' ? 'معتمدة' : 'غير معتمدة',
             after: a !== undefined ? (a < 0 ? `الرصيد بعدها: عليه ${money(-a)}` : a > 0 ? `الرصيد بعدها: له ${money(a)}` : 'الرصيد بعدها: صفر') : undefined
           };
         }),
         totals: { total: totalSum, paid: paidSum, owe: oweSum, count: rowsS.length },
-        note: 'الأرقام للمسودات تقديرية لحد ما يتم الاعتماد.'
+        note: 'الأرقام للفواتير غير المعتمدة تقديرية لحد ما يتم الاعتماد.'
       };
     };
     const doPrintS = () => { try { printRouteSettlement(buildSettlement(), companyLogo); } catch (e) { console.error(e); alert('حصل خطأ في الطباعة'); } };
@@ -225,6 +226,33 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         if (mode === 'wa') await shareRouteSettlementViaWhatsApp(o, fn, companyLogo); else await downloadRouteSettlementPdf(o, fn, companyLogo);
       } catch (e: any) { if (e?.name !== 'AbortError') { console.error(e); alert('حصل خطأ في تجهيز الـ PDF'); } }
       finally { setPBusy(''); }
+    };
+
+    // ---- فاتورة المسودة للعميل (PDF / صورة) من غير ما تتعتمد ----
+    const [shareBusy, setShareBusy] = useState('');
+    const shareDraft = async (x: RouteSale, kind: 'pdf' | 'img') => {
+      if (shareBusy) return; setShareBusy(x.id + kind);
+      let syncTab: Window | null = null;
+      const isNative = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && typeof navigator.share === 'function';
+      if (!isNative) { try { syncTab = window.open('about:blank', '_blank'); } catch {} }
+      try {
+        const cu = customerList.find(c => c.code === x.customerCode);
+        const after = draftAfter[x.id] !== undefined ? draftAfter[x.id] : (cu ? Number(customerBalanceOf(cu)) : 0);
+        const before = r2(after + Number(x.total || 0) - Number(x.paidAmount || 0));
+        const paid = Number(x.paidAmount || 0);
+        const inv: any = {
+          id: String(x.id).replace(/\D/g, '').slice(-6), branchId: x.branchId, date: x.date, time: x.time,
+          customerCode: x.customerCode, customerName: x.customerName, customerPhone: cu?.phone,
+          items: x.items, total: x.total, paidAmount: paid, remainingAmount: Math.max(0, r2(Number(x.total || 0) - paid)),
+          paymentMethod: x.paymentMethod || 'CASH', previousBalance: before, currentBalance: after, liveCustomerBalance: after,
+          distributorName: x.distributorName
+        };
+        if (kind === 'pdf') await shareSalesInvoicePdfViaWhatsApp(inv, companyLogo, cu?.phone, null, syncTab);
+        else await shareSalesInvoiceImageViaWhatsApp(inv, companyLogo, cu?.phone, syncTab);
+      } catch (e: any) {
+        if (syncTab && !syncTab.closed) syncTab.close();
+        if (e?.name !== 'AbortError') { console.error(e); alert('حصل خطأ في تجهيز الفاتورة'); }
+      } finally { setShareBusy(''); }
     };
 
     // ---- شريط الإدخال السريع ----
@@ -322,7 +350,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
     const removeRow = async (s: RouteSale) => {
       if (s.status !== 'DRAFT') return;
-      if (!confirm(`حذف مسودة ${s.customerName}؟`)) return;
+      if (!confirm(`حذف فاتورة ${s.customerName}؟`)) return;
       await deleteRouteSale(s.id);
       if (editingId === s.id) resetRow();
     };
@@ -407,7 +435,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
       const ap = sales.filter(x => x.status === 'APPROVED');
       const msg = sales.length === 0
         ? 'حذف العهدة دي؟'
-        : `هتتحذف عهدة ${r.distributorName} بكل فواتيرها:\n• ${dr} مسودة (لسه ما اتعتمدتش)\n• ${ap.length} معتمدة: هتتحذف الفواتير والتحصيلات من النظام، وهيتشال أثرها من حسابات العملاء والمخزن والخزنة (نسخة الفواتير بتروح سلة المهملات).\n\nتكمل الحذف؟`;
+        : `هتتحذف عهدة ${r.distributorName} بكل فواتيرها:\n• ${dr} فاتورة (لسه ما اتعتمدتش)\n• ${ap.length} معتمدة: هتتحذف الفواتير والتحصيلات من النظام، وهيتشال أثرها من حسابات العملاء والمخزن والخزنة (نسخة الفواتير بتروح سلة المهملات).\n\nتكمل الحذف؟`;
       if (!confirm(msg)) return;
       setDeleting(true);
       const fails: string[] = [];
@@ -500,24 +528,24 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
         {/* الإدخال السريع */}
         <div className={`rounded-xl border p-3 ${editingId ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200'}`}>
-          <div className="flex flex-wrap items-center gap-2 font-bold text-sm mb-2"><Users size={16} />{editingId ? 'تعديل مسودة' : mode === 'SALE' ? 'تسجيل فاتورة جديدة' : 'تسجيل تحصيل (من غير بضاعة)'}
+          <div className="flex flex-wrap items-center gap-2 font-bold text-sm mb-2"><Users size={16} />{editingId ? 'تعديل فاتورة' : mode === 'SALE' ? 'تسجيل فاتورة جديدة' : 'تسجيل تحصيل (من غير بضاعة)'}
             <span className="inline-flex rounded-lg overflow-hidden border border-gray-300 bg-white mr-2">
               <button type="button" onClick={() => { setMode('SALE'); setErr(''); }} className={`px-4 py-2 text-sm font-bold ${mode === 'SALE' ? 'bg-emerald-600 text-white' : 'text-gray-600'}`}>فاتورة بضاعة</button>
               <button type="button" onClick={() => { setMode('COLLECTION'); setQtys({}); setPrices({}); setErr(''); }} className={`px-4 py-2 text-sm font-bold ${mode === 'COLLECTION' ? 'bg-indigo-600 text-white' : 'text-gray-600'}`}>تحصيل فقط</button>
             </span> <span className="hidden sm:inline text-[11px] font-normal text-gray-500">Enter للانتقال للحقل اللي بعده، وآخر Enter يحفظ</span></div>
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-x-3 gap-y-7 pb-5">
             <div className="col-span-2 sm:flex-1 sm:min-w-[200px]">
               <div className="text-[11px] text-gray-600 font-bold mb-0.5">العميل</div>
               <input ref={custRef} list="route-customers" value={custText} onChange={e => { setCustText(e.target.value); setCust(null); setErr(''); }} onKeyDown={e => keyNext(e, onCustEnter)} onBlur={() => { if (!cust) { const res = resolveCustomer(custText); if (res && res !== 'MANY') setCust(res); } }} className="w-full border rounded-xl px-3 py-3 text-base bg-white" placeholder="اكتب اسم أو كود العميل" />
               <datalist id="route-customers">{pickList.map(c => <option key={c.code} value={`${c.name} — ${c.code}`} label={(() => { const b = Number(customerBalanceOf(c)); return b < 0 ? `عليه ${money(-b)}` : b > 0 ? `له ${money(b)}` : ''; })()} />)}</datalist>
             </div>
             {mode === 'SALE' && r.loaded.map((li, idx) => (
-              <div key={li.itemCode} className="sm:w-24">
+              <div key={li.itemCode} className="sm:w-24 relative">
                 <div className="text-[11px] text-gray-600 font-bold mb-0.5 truncate" title={li.itemName}>{li.itemName}</div>
                 <input ref={el => { qtyRefs.current[li.itemCode] = el; }} inputMode="decimal" value={qtys[li.itemCode] || ''} onChange={e => setQtys({ ...qtys, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} onFocus={e => e.target.select()}
                   onKeyDown={e => keyNext(e, () => { const nx = r.loaded[idx + 1]; if (nx) qtyRefs.current[nx.itemCode]?.focus(); else paidRef.current?.focus(); })}
                   className="w-full border rounded-xl px-2 py-3 text-center text-lg font-bold bg-white" placeholder="0" />
-                <div className="text-[11px] font-bold text-gray-600 text-center mt-0.5">× {money(priceOf(li.itemCode, li.price))}{num(qtys[li.itemCode]) > 0 ? ` = ${money(r2(num(qtys[li.itemCode]) * priceOf(li.itemCode, li.price)))}` : ''}</div>
+                <div dir="ltr" className="absolute inset-x-0 top-full pt-0.5 text-[11px] leading-none font-bold text-gray-600 text-center whitespace-nowrap">{money(priceOf(li.itemCode, li.price))} ×{num(qtys[li.itemCode]) > 0 ? ` ${num(qtys[li.itemCode])} = ${money(r2(num(qtys[li.itemCode]) * priceOf(li.itemCode, li.price)))}` : ""}</div>
               </div>
             ))}
             <div className="col-span-2 sm:col-span-1 sm:w-32">
@@ -572,7 +600,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                 <div className="font-bold">{cust.name}</div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                   <span>الحساب في الكشف (المعتمد): <b className={cls(bal)}>{lbl(bal)}</b></span>
-                  {pend.length > 0 && <span className="text-amber-700">+ مسودات سابقة لسه ما اتعتمدتش ({pend.length}): <b>{pendEffect > 0 ? `له ${money(pendEffect)}` : pendEffect < 0 ? `عليه ${money(-pendEffect)}` : 'صفر'}</b></span>}
+                  {pend.length > 0 && <span className="text-amber-700">+ فواتير سابقة لسه ما اتعتمدتش ({pend.length}): <b>{pendEffect > 0 ? `له ${money(pendEffect)}` : pendEffect < 0 ? `عليه ${money(-pendEffect)}` : 'صفر'}</b></span>}
                   {pend.length > 0 && <span>= قبل الفاتورة دي: <b className={cls(before)}>{lbl(before)}</b></span>}
                 </div>
                 {hasRow && (
@@ -603,9 +631,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         <div className="bg-white rounded-xl border border-brand-100 overflow-hidden">
           <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-brand-50">
             <ClipboardList size={16} />
-            <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — مسودات {drafts.length} · معتمدة {sales.length - drafts.length}</span>
+            <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — غير معتمدة {drafts.length} · معتمدة {sales.length - drafts.length}</span>
             {canApprove && drafts.length > 0 && (
-              <button onClick={() => approve(drafts)} disabled={approving} className="mr-auto flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold"><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل المسودات (${drafts.length})`}</button>
+              <button onClick={() => approve(drafts)} disabled={approving} className="mr-auto flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold"><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل الفواتير (${drafts.length})`}</button>
             )}
             {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
           </div>
@@ -619,17 +647,24 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                     <td className="p-2 text-gray-400">{sales.length - i}</td>
                     <td className="text-right font-semibold">{s.customerName}</td>
                     <td className="text-gray-500">{s.time}</td>
-                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : <><div>{s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</div><div className="text-[10px] text-gray-500 font-bold">الأسعار: {s.items.map(it => `${it.itemName.replace(/^طبق\s*/, '')} ${money(it.price)}`).join(' · ')}</div></>}</td>
+                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : <table className="border-collapse text-center whitespace-nowrap"><tbody>
+                      <tr>{s.items.map((it, k) => <td key={k} className="border border-gray-300 bg-white/70 px-2 py-0.5 font-bold text-gray-800">{it.itemName.replace(/^طبق\s*/, '')} <span className="text-brand-900">×{it.quantity}</span></td>)}</tr>
+                      <tr>{s.items.map((it, k) => <td key={k} className="border border-gray-300 bg-white/40 px-2 py-0.5 text-[11px] font-bold text-gray-600">{money(it.price)}</td>)}</tr>
+                    </tbody></table>}</td>
                     <td className="font-bold">{s.kind === 'COLLECTION' ? '—' : money(s.total)}</td>
                     <td>{money(s.paidAmount)}{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' ? <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div> : null}</td>
                     <td className="font-bold text-red-700">{s.kind === 'COLLECTION' || s.total - s.paidAmount <= 0.005 ? '' : money(r2(s.total - s.paidAmount))}</td>
                     <td className="text-xs font-bold">{s.status === 'DRAFT' && draftAfter[s.id] !== undefined ? <span className={draftAfter[s.id] < 0 ? 'text-red-700' : draftAfter[s.id] > 0 ? 'text-emerald-700' : 'text-gray-500'}>{draftAfter[s.id] < 0 ? `عليه ${money(-draftAfter[s.id])}` : draftAfter[s.id] > 0 ? `له ${money(draftAfter[s.id])}` : 'صفر'}</span> : ''}</td>
-                    <td>{s.status === 'APPROVED' ? <span className="text-[11px] font-bold text-emerald-700">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span> : <span className="text-[11px] font-bold text-amber-700">مسودة</span>}</td>
+                    <td>{s.status === 'APPROVED' ? <span className="text-[11px] font-bold text-emerald-700">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span> : <span className="text-[11px] font-bold text-amber-700">غير معتمدة</span>}</td>
                     <td className="whitespace-nowrap">
+                      {s.status === 'DRAFT' && s.kind !== 'COLLECTION' && <>
+                        <button onClick={() => shareDraft(s, 'pdf')} disabled={!!shareBusy} className="p-1.5 text-sky-700 hover:bg-sky-50 rounded disabled:opacity-40" title="إرسال فاتورة للعميل PDF (واتساب)"><FileDown size={14} /></button>
+                        <button onClick={() => shareDraft(s, 'img')} disabled={!!shareBusy} className="p-1.5 text-green-700 hover:bg-green-50 rounded disabled:opacity-40" title="إرسال فاتورة للعميل كصورة (واتساب)"><MessageCircle size={14} /></button>
+                      </>}
                       {s.status === 'DRAFT' && <>
                         <button onClick={() => startEdit(s)} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded" title="تعديل"><Pencil size={14} /></button>
                         <button onClick={() => removeRow(s)} className="p-1.5 text-red-600 hover:bg-red-50 rounded" title="حذف"><Trash2 size={14} /></button>
-                        {canApprove && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد"><CheckCircle2 size={14} /></button>}
+                        {canApprove && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد الفاتورة"><CheckCircle2 size={14} /></button>}
                       </>}
                     </td>
                   </tr>
@@ -719,7 +754,7 @@ export const Routes: React.FC = () => {
   }, [routes, routeSales]);
   const cleanOrphans = async () => {
     const dr = orphans.filter(x => x.status === 'DRAFT');
-    if (!confirm(`فيه ${orphans.length} سجل فاضل من عهد اتحذفت (منهم ${dr.length} مسودة). أمسحهم؟\n(الفواتير المعتمدة في النظام مش هتتأثر)`)) return;
+    if (!confirm(`فيه ${orphans.length} سجل فاضل من عهد اتحذفت (منهم ${dr.length} غير معتمدة). أمسحهم؟\n(الفواتير المعتمدة في النظام مش هتتأثر)`)) return;
     for (const x of orphans) await purgeRouteSale(x.id);
   };
   const renderList = () => (
@@ -776,7 +811,7 @@ export const Routes: React.FC = () => {
               <div className="text-xs text-gray-600">{r.loaded.map(li => `${li.qty} ${li.itemName}`).join(' · ')}</div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-bold pt-1">
                 <span className="rounded px-2 py-0.5 bg-gray-100">{sales.length} فاتورة</span>
-                {dr > 0 && <span className="rounded px-2 py-0.5 bg-amber-100 text-amber-800">{dr} مسودة</span>}
+                {dr > 0 && <span className="rounded px-2 py-0.5 bg-amber-100 text-amber-800">{dr} غير معتمدة</span>}
                 {sales.length - dr > 0 && <span className="rounded px-2 py-0.5 bg-emerald-100 text-emerald-800">{sales.length - dr} معتمدة</span>}
                 {Math.abs(left) > 0.001 && r.status === 'OPEN' ? <span className="rounded px-2 py-0.5 bg-red-50 text-red-700">باقي {left} طبق</span> : sales.length > 0 ? <span className="rounded px-2 py-0.5 bg-emerald-50 text-emerald-700">الأطباق مظبوطة</span> : null}
                 <span className={`rounded px-2 py-0.5 ${r.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>{r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة'}</span>

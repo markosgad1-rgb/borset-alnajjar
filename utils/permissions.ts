@@ -44,7 +44,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('price.edit', 'تعديل السعر داخل الفاتورة', p => !!p.canEditPrices),
   ]},
   { title: 'عهدة الموزعين', items: [
-    ac('route.delete', 'حذف عهدة موزع (حتى لو فيها فواتير مسودة)', () => false),
+    ac('route.delete', 'حذف عهدة موزع (حتى لو فيها فواتير غير معتمدة)', () => false),
     ac('route.approve', 'اعتماد فواتير الموزعين (ترحيلها لحسابات العملاء والمخزن والخزنة)', () => false),
   ]},
   { title: 'المشتريات', items: [
