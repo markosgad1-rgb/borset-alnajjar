@@ -1,9 +1,11 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
-import { ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
+import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
 import { canDo } from '../utils/permissions';
+import type { RouteSettlementOptions } from '../utils/printTemplates';
+import { printRouteSettlement, shareRouteSettlementViaWhatsApp, downloadRouteSettlementPdf, getRouteSettlementFileName } from '../utils/whatsapp';
 
 const nowLocalDate = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; };
 const nowLocalTime = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -135,7 +137,7 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
 
 const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }) => {
     const erp: any = useERP();
-    const { routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, customers, rawCustomers, rawInvoices, addInvoice, addCollection, addCustomer, currentUser, customerBalanceOf } = erp;
+    const { routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, customers, rawCustomers, rawInvoices, addInvoice, addCollection, addCustomer, currentUser, customerBalanceOf, companyLogo } = erp;
     const canApprove = canDo(currentUser, 'route.approve');
     const canEditPrices = canDo(currentUser, 'price.edit');
     const latest = useRef<any>({});
@@ -145,6 +147,17 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const customerList: any[] = useMemo(() => (customers as any[]).filter(c => !c.isDeleted), [customers]);
 
     // ---- أرقام التسليم ----
+    // الرصيد المتوقع بعد كل مسودة (بالترتيب الزمني، على رصيد الكشف الفعلي)
+    const draftAfter: Record<string, number> = useMemo(() => {
+      const acc: Record<string, number> = {}; const out: Record<string, number> = {};
+      (routeSales as RouteSale[]).filter(x => x.status === 'DRAFT').forEach(x => {
+        if (acc[x.customerCode] === undefined) { const cu = customerList.find(c => c.code === x.customerCode); acc[x.customerCode] = cu ? Number(customerBalanceOf(cu)) : 0; }
+        acc[x.customerCode] = r2(acc[x.customerCode] - Number(x.total || 0) + Number(x.paidAmount || 0));
+        out[x.id] = acc[x.customerCode];
+      });
+      return out;
+    }, [routeSales, customerList, customerBalanceOf]);
+
     const perItem = r.loaded.map(li => {
       const returned = Number(r.returned?.[li.itemCode] || 0);
       const expected = r2(li.qty - returned);
@@ -162,6 +175,54 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
     const patchRoute = (p: Partial<DistRoute>) => saveRoute({ ...r, ...p });
 
+    // ---- طباعة / واتساب / PDF لكشف تسليم الموزع ----
+    const [pBusy, setPBusy] = useState<'' | 'wa' | 'pdf'>('');
+    const buildSettlement = (): RouteSettlementOptions => {
+      const rowsS = [...sales].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+      const oweSum = r2(rowsS.reduce((a, x) => a + (x.kind === 'COLLECTION' ? 0 : Math.max(0, x.total - x.paidAmount)), 0));
+      const totalSum = r2(rowsS.reduce((a, x) => a + (x.kind === 'COLLECTION' ? 0 : x.total), 0));
+      const paidSum = r2(rowsS.reduce((a, x) => a + x.paidAmount, 0));
+      const money2: RouteSettlementOptions['money'] = [
+        { label: 'قيمة المباع المفروض (خرج − رجع)', value: expectedValue },
+        { label: 'قيمة الفواتير المسجلة', value: enteredValue, tone: Math.abs(expectedValue - enteredValue) < 0.01 ? 'good' : 'warn' },
+        { label: 'المدفوع كاش (مسجل)', value: enteredPaid },
+        ...(enteredNonCash > 0 ? [{ label: 'المدفوع تحويلات / حسابات', value: enteredNonCash }] : []),
+        { label: 'الآجل على العملاء', value: oweSum, tone: oweSum > 0 ? 'bad' as const : undefined },
+        ...(received > 0 ? [{ label: 'الفلوس اللي سلّمها الموزع', value: received }] : []),
+        ...(other > 0 ? [{ label: 'تحصيل ديون قديمة (مسجل في التحصيل)', value: other }] : []),
+        ...(received > 0 ? [{ label: 'فرق الكاش (مسلّم − مسجّل)', value: cashDiff, tone: Math.abs(cashDiff) < 0.01 ? 'good' as const : 'bad' as const, text: Math.abs(cashDiff) < 0.01 ? 'مطابق' : cashDiff > 0 ? `زيادة ${money(cashDiff)}` : `عجز ${money(-cashDiff)}` }] : []),
+      ];
+      return {
+        distributor: r.distributorName, branchLabel: BR_LABEL[r.branchId] || r.branchId, dateLabel: r.date,
+        statusLabel: r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة',
+        plates: perItem.map(x => ({ name: x.itemName, out: x.qty, ret: x.returned, expected: x.expected, entered: x.entered, left: x.left })),
+        money: money2,
+        rows: rowsS.map(x => {
+          const a = x.status === 'DRAFT' ? draftAfter[x.id] : undefined;
+          return {
+            time: x.time, customer: x.customerName,
+            items: x.kind === 'COLLECTION' ? 'تحصيل فقط (من غير بضاعة)' : x.items.map(it => `${it.quantity} ${it.itemName}`).join('، '),
+            total: x.kind === 'COLLECTION' ? 0 : x.total, paid: x.paidAmount,
+            method: x.paidAmount > 0 && (x.paymentMethod || 'CASH') !== 'CASH' ? (PM_SHORT[x.paymentMethod as string] || String(x.paymentMethod)) : '',
+            owe: x.kind === 'COLLECTION' ? 0 : r2(x.total - x.paidAmount),
+            status: x.status === 'APPROVED' ? 'معتمد' : 'مسودة',
+            after: a !== undefined ? (a < 0 ? `الرصيد بعدها: عليه ${money(-a)}` : a > 0 ? `الرصيد بعدها: له ${money(a)}` : 'الرصيد بعدها: صفر') : undefined
+          };
+        }),
+        totals: { total: totalSum, paid: paidSum, owe: oweSum, count: rowsS.length },
+        note: 'الأرقام للمسودات تقديرية لحد ما يتم الاعتماد.'
+      };
+    };
+    const doPrintS = () => { try { printRouteSettlement(buildSettlement(), companyLogo); } catch (e) { console.error(e); alert('حصل خطأ في الطباعة'); } };
+    const doPdfS = async (mode: 'wa' | 'pdf') => {
+      if (pBusy) return; setPBusy(mode);
+      try {
+        const o = buildSettlement(); const fn = getRouteSettlementFileName(r.id, r.date);
+        if (mode === 'wa') await shareRouteSettlementViaWhatsApp(o, fn, companyLogo); else await downloadRouteSettlementPdf(o, fn, companyLogo);
+      } catch (e: any) { if (e?.name !== 'AbortError') { console.error(e); alert('حصل خطأ في تجهيز الـ PDF'); } }
+      finally { setPBusy(''); }
+    };
+
     // ---- شريط الإدخال السريع ----
     const [custText, setCustText] = useState('');
     const [cust, setCust] = useState<{ code: string; name: string } | null>(null);
@@ -172,6 +233,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const [method, setMethod] = useState<PaymentMethod>('CASH');
     const [mode, setMode] = useState<'SALE' | 'COLLECTION'>('SALE');
     const [showEditLoad, setShowEditLoad] = useState(false);
+    const [showDetails, setShowDetails] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [err, setErr] = useState('');
     const custRef = useRef<HTMLInputElement>(null);
@@ -343,19 +405,201 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
     return (
       <div className="space-y-3" dir="rtl">
-        <div className="flex flex-wrap items-center gap-2 bg-white rounded-xl border border-brand-100 px-3 py-2">
-          <button onClick={() => onBack()} className="flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline"><ArrowRight size={16} />كل العهد</button>
-          <h2 className="font-bold text-brand-900 text-lg">{r.distributorName}</h2>
-          <span className="text-xs bg-gray-100 rounded px-2 py-0.5">{r.date}</span>
-          <span className="text-xs bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>
-          <span className={`text-xs rounded px-2 py-0.5 font-bold ${r.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة'}</span>
-          <div className="mr-auto flex gap-2">
-            <button onClick={() => setShowEditLoad(true)} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-300 text-brand-700 hover:bg-brand-50">تعديل العهدة</button>
-            <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-xs font-bold px-3 py-1.5 rounded-lg border hover:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>
-            {sales.length === 0 && <button onClick={delRoute} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50">حذف</button>}
+        <div className="bg-white rounded-xl border border-brand-100 p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <button onClick={() => onBack()} className="flex items-center gap-1 text-sm font-bold text-brand-700 py-2 pl-2"><ArrowRight size={18} />رجوع</button>
+            <h2 className="font-black text-brand-900 text-xl truncate">{r.distributorName}</h2>
+            <span className={`mr-auto text-xs rounded-full px-3 py-1 font-bold whitespace-nowrap ${r.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة'}</span>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs text-gray-600"><span className="bg-gray-100 rounded-full px-3 py-1">{r.date}</span><span className="bg-gray-100 rounded-full px-3 py-1">{BR_LABEL[r.branchId]}</span></div>
+          <div className="grid grid-cols-2 sm:flex gap-2">
+            <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>
+            <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>
+            {sales.length === 0 && <button onClick={delRoute} className="col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
           </div>
         </div>
 
+        <div className="grid grid-cols-3 gap-2">
+          <button type="button" onClick={doPrintS} className="flex items-center justify-center gap-1.5 py-3 rounded-xl bg-gray-800 text-white text-sm font-bold active:bg-black"><Printer size={16} />طباعة</button>
+          <button type="button" disabled={!!pBusy} onClick={() => doPdfS('wa')} className="flex items-center justify-center gap-1.5 py-3 rounded-xl bg-[#25D366] text-white text-sm font-bold disabled:opacity-60"><MessageCircle size={16} />{pBusy === 'wa' ? 'جاري...' : 'واتساب'}</button>
+          <button type="button" disabled={!!pBusy} onClick={() => doPdfS('pdf')} className="flex items-center justify-center gap-1.5 py-3 rounded-xl bg-brand-600 text-white text-sm font-bold disabled:opacity-60"><FileDown size={16} />{pBusy === 'pdf' ? 'جاري...' : 'PDF'}</button>
+        </div>
+
+        {/* شريط الحالة: الباقي تسجيله */}
+        <div className="sticky top-0 z-20 -mx-1 px-1 py-2 bg-gray-50/95 backdrop-blur">
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {perItem.map(x => (
+              <div key={x.itemCode} className={`shrink-0 rounded-xl border px-3 py-1.5 text-center ${diffCls(x.left)}`}>
+                <div className="text-[11px] font-bold opacity-80 whitespace-nowrap">{x.itemName}</div>
+                <div className="font-black text-base leading-tight">{x.left === 0 ? '✓' : x.left > 0 ? `باقي ${x.left}` : `زيادة ${-x.left}`}</div>
+              </div>
+            ))}
+            {received > 0 ? (
+              <div className={`shrink-0 rounded-xl border px-3 py-1.5 text-center ${diffCls(Math.abs(cashDiff) < 0.01 ? 0 : cashDiff)}`}>
+                <div className="text-[11px] font-bold opacity-80 whitespace-nowrap">الكاش</div>
+                <div className="font-black text-base leading-tight whitespace-nowrap">{Math.abs(cashDiff) < 0.01 ? '✓' : cashDiff > 0 ? `زيادة ${money(cashDiff)}` : `عجز ${money(-cashDiff)}`}</div>
+              </div>
+            ) : (
+              <div className="shrink-0 rounded-xl border px-3 py-1.5 text-center bg-gray-100 border-gray-200 text-gray-700">
+                <div className="text-[11px] font-bold opacity-80 whitespace-nowrap">كاش مسجل</div>
+                <div className="font-black text-base leading-tight whitespace-nowrap">{money(enteredPaid)}</div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* الإدخال السريع */}
+        <div className={`rounded-xl border p-3 ${editingId ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200'}`}>
+          <div className="flex flex-wrap items-center gap-2 font-bold text-sm mb-2"><Users size={16} />{editingId ? 'تعديل مسودة' : mode === 'SALE' ? 'تسجيل فاتورة جديدة' : 'تسجيل تحصيل (من غير بضاعة)'}
+            <span className="inline-flex rounded-lg overflow-hidden border border-gray-300 bg-white mr-2">
+              <button type="button" onClick={() => { setMode('SALE'); setErr(''); }} className={`px-4 py-2 text-sm font-bold ${mode === 'SALE' ? 'bg-emerald-600 text-white' : 'text-gray-600'}`}>فاتورة بضاعة</button>
+              <button type="button" onClick={() => { setMode('COLLECTION'); setQtys({}); setPrices({}); setErr(''); }} className={`px-4 py-2 text-sm font-bold ${mode === 'COLLECTION' ? 'bg-indigo-600 text-white' : 'text-gray-600'}`}>تحصيل فقط</button>
+            </span> <span className="hidden sm:inline text-[11px] font-normal text-gray-500">Enter للانتقال للحقل اللي بعده، وآخر Enter يحفظ</span></div>
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-3">
+            <div className="col-span-2 sm:flex-1 sm:min-w-[200px]">
+              <div className="text-[11px] text-gray-600 font-bold mb-0.5">العميل</div>
+              <input ref={custRef} list="route-customers" value={custText} onChange={e => { setCustText(e.target.value); setCust(null); setErr(''); }} onKeyDown={e => keyNext(e, onCustEnter)} onBlur={() => { if (!cust) { const res = resolveCustomer(custText); if (res && res !== 'MANY') setCust(res); } }} className="w-full border rounded-xl px-3 py-3 text-base bg-white" placeholder="اكتب اسم أو كود العميل" />
+              <datalist id="route-customers">{customerList.map(c => <option key={c.code} value={`${c.name} — ${c.code}`} label={(() => { const b = Number(customerBalanceOf(c)); return b < 0 ? `عليه ${money(-b)}` : b > 0 ? `له ${money(b)}` : ''; })()} />)}</datalist>
+            </div>
+            {mode === 'SALE' && r.loaded.map((li, idx) => (
+              <div key={li.itemCode} className="sm:w-24">
+                <div className="text-[11px] text-gray-600 font-bold mb-0.5 truncate" title={li.itemName}>{li.itemName}</div>
+                <input ref={el => { qtyRefs.current[li.itemCode] = el; }} inputMode="decimal" value={qtys[li.itemCode] || ''} onChange={e => setQtys({ ...qtys, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} onFocus={e => e.target.select()}
+                  onKeyDown={e => keyNext(e, () => { const nx = r.loaded[idx + 1]; if (nx) qtyRefs.current[nx.itemCode]?.focus(); else paidRef.current?.focus(); })}
+                  className="w-full border rounded-xl px-2 py-3 text-center text-lg font-bold bg-white" placeholder="0" />
+              </div>
+            ))}
+            <div className="col-span-2 sm:col-span-1 sm:w-32">
+              <div className="text-[11px] text-gray-600 font-bold mb-0.5">{mode === 'COLLECTION' ? 'مبلغ التحصيل' : `المدفوع (الإجمالي ${money(rowTotal)})`}</div>
+              <input ref={paidRef} inputMode="decimal" value={paidStr === null ? (rowTotal ? String(rowTotal) : '') : paidStr} onChange={e => setPaidStr(e.target.value.replace(/[^0-9.]/g, ''))} onFocus={e => e.target.select()} onKeyDown={e => keyNext(e, saveRow)} className="w-full border rounded-xl px-2 py-3 text-center text-lg bg-white font-black" placeholder="0" />
+            </div>
+            {paid > 0 && (
+              <div className="col-span-2 sm:col-span-1 sm:w-48">
+                <div className="text-[11px] text-gray-600 font-bold mb-0.5">الدفع على</div>
+                <select value={method} onChange={e => setMethod(e.target.value as PaymentMethod)} className={`w-full border rounded-xl px-2 py-3 text-base font-bold bg-white ${method === 'CASH' ? '' : 'border-amber-400 text-amber-800'}`}>
+                  {PM_OPTIONS.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
+                </select>
+              </div>
+            )}
+            <div className="col-span-2 sm:col-span-1 grid grid-cols-3 sm:flex gap-2">
+              {mode === 'SALE' && <button onClick={() => setPaidStr(null)} className="px-2 py-3 text-sm font-bold rounded-xl border bg-white active:bg-gray-100" title="المدفوع = الإجمالي كله">كله مدفوع</button>}
+              {mode === 'SALE' && <button onClick={() => setPaidStr('0')} className="px-2 py-3 text-sm font-bold rounded-xl border bg-white active:bg-gray-100" title="آجل بالكامل">آجل</button>}
+              {canEditPrices && mode === 'SALE' && <button onClick={() => setShowPrices(v => !v)} className="px-2 py-3 text-sm font-bold rounded-xl border bg-white active:bg-gray-100">أسعار</button>}
+              <button onClick={saveRow} className="col-span-3 sm:col-span-1 order-first sm:order-none px-4 py-3.5 text-base font-black rounded-xl bg-emerald-600 active:bg-emerald-800 text-white flex items-center justify-center gap-2"><Check size={20} />{editingId ? 'تحديث' : 'حفظ'}</button>
+              {(editingId || custText) && <button onClick={resetRow} className="col-span-3 sm:col-span-1 px-2 py-3 text-sm font-bold rounded-xl border bg-white active:bg-gray-100">مسح</button>}
+            </div>
+          </div>
+          {showPrices && canEditPrices && mode === 'SALE' && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              {r.loaded.map(li => (
+                <label key={li.itemCode} className="text-[11px] font-bold text-gray-600">سعر {li.itemName}
+                  <input inputMode="decimal" value={prices[li.itemCode] ?? String(li.price)} onChange={e => setPrices({ ...prices, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} className="block w-24 border rounded-lg px-2 py-1 text-center bg-white" />
+                </label>
+              ))}
+            </div>
+          )}
+          {mode === 'SALE' && rowTotal > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg bg-white border px-3 py-2 text-sm font-bold">
+              <span>الإجمالي: {money(rowTotal)}</span>
+              <span className="text-emerald-700">مدفوع: {money(paid)}</span>
+              <span className={paid < rowTotal ? 'text-red-700' : 'text-gray-500'}>آجل (على العميل): {money(Math.max(0, r2(rowTotal - paid)))}</span>
+              {paid > rowTotal && <span className="text-amber-700 text-xs">المدفوع أكبر من الإجمالي، الزيادة بتتحسب سداد من حسابه القديم</span>}
+            </div>
+          )}
+          {cust && (() => {
+            const cu = customerList.find(c => c.code === cust.code);
+            const bal = cu ? Number(customerBalanceOf(cu)) : 0;
+            const pend = (routeSales as RouteSale[]).filter(s => s.customerCode === cust.code && s.status === 'DRAFT' && s.id !== editingId);
+            const pendEffect = r2(pend.reduce((a, s) => a + (Number(s.paidAmount || 0) - Number(s.total || 0)), 0));
+            const before = r2(bal + pendEffect);
+            const after = r2(before - rowTotal + paid);
+            const lbl = (v: number) => v < 0 ? `عليه ${money(-v)}` : v > 0 ? `له ${money(v)}` : 'صفر';
+            const cls = (v: number) => v < 0 ? 'text-red-700' : v > 0 ? 'text-emerald-700' : 'text-gray-600';
+            const hasRow = rowTotal > 0 || paid > 0;
+            return (
+              <div className="mt-2 rounded-lg bg-white border px-3 py-2 text-sm space-y-1">
+                <div className="font-bold">{cust.name}</div>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span>الحساب في الكشف (المعتمد): <b className={cls(bal)}>{lbl(bal)}</b></span>
+                  {pend.length > 0 && <span className="text-amber-700">+ مسودات سابقة لسه ما اتعتمدتش ({pend.length}): <b>{pendEffect > 0 ? `له ${money(pendEffect)}` : pendEffect < 0 ? `عليه ${money(-pendEffect)}` : 'صفر'}</b></span>}
+                  {pend.length > 0 && <span>= قبل الفاتورة دي: <b className={cls(before)}>{lbl(before)}</b></span>}
+                </div>
+                {hasRow && (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                    {mode === 'SALE' && <span>+ الفاتورة: <b className="text-red-700">{money(rowTotal)}</b></span>}
+                    <span>− {mode === 'COLLECTION' ? 'التحصيل' : 'المدفوع'}: <b className="text-emerald-700">{money(paid)}</b></span>
+                    <span className="rounded-lg border px-3 py-1 font-black bg-gray-50">هيبقى بعد كده: <span className={cls(after)}>{lbl(after)}</span></span>
+                  </div>
+                )}
+                <div className="text-[10px] text-gray-400">الأرقام دي تقدير قبل الاعتماد. مفيش حاجة بتتسجل في كشف حساب العميل إلا بعد اعتماد المدير.</div>
+              </div>
+            );
+          })()}
+          <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+            {custText.trim() && !cust && resolveCustomer(custText) === null && (
+              <button onClick={addNewCustomer} className="flex items-center gap-1 px-4 py-3 rounded-xl bg-brand-700 text-white font-bold text-sm"><UserPlus size={14} />عميل جديد باسم «{custText.trim()}»</button>
+            )}
+            {lastForCustomer && (
+              <button onClick={() => { const q: Record<string, string> = {}; lastForCustomer.items.forEach(i => { if (r.loaded.some(li => li.itemCode === i.itemCode)) q[i.itemCode] = String(i.quantity); }); setQtys(q); }} className="px-4 py-3 rounded-xl border bg-white font-bold text-gray-700 text-sm text-right">
+                آخر مرة: {lastForCustomer.items.map(i => `${i.quantity} ${i.itemName}`).join('، ')} — تعبئة
+              </button>
+            )}
+            {err && <span className="text-red-700 font-bold flex items-center gap-1"><AlertTriangle size={14} />{err}</span>}
+          </div>
+        </div>
+
+        {/* فواتير الموزع */}
+        <div className="bg-white rounded-xl border border-brand-100 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-brand-50">
+            <ClipboardList size={16} />
+            <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — مسودات {drafts.length} · معتمدة {sales.length - drafts.length}</span>
+            {canApprove && drafts.length > 0 && (
+              <button onClick={() => approve(drafts)} disabled={approving} className="mr-auto flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold"><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل المسودات (${drafts.length})`}</button>
+            )}
+            {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
+          </div>
+          <div className="p-2 space-y-2">
+            {sales.length === 0 && <div className="p-6 text-center text-gray-400 font-bold">لسه مفيش فواتير للموزع ده</div>}
+            {[...sales].reverse().map((s, i) => {
+              const owe = s.kind === 'COLLECTION' ? 0 : r2(s.total - s.paidAmount);
+              const after = s.status === 'DRAFT' ? draftAfter[s.id] : undefined;
+              return (
+                <div key={s.id} className={`rounded-xl border p-3 space-y-2 ${s.status === 'APPROVED' ? 'bg-emerald-50/50 border-emerald-200' : 'bg-white'} ${editingId === s.id ? 'ring-2 ring-amber-400' : ''}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-gray-400">#{sales.length - i}</span>
+                    <span className="font-black text-base text-brand-900 truncate">{s.customerName}</span>
+                    <span className="text-xs text-gray-500 mr-auto whitespace-nowrap">{s.time}</span>
+                    {s.status === 'APPROVED'
+                      ? <span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-800 whitespace-nowrap">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span>
+                      : <span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">مسودة</span>}
+                  </div>
+                  <div className="text-sm text-gray-700">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-lg bg-gray-50 py-1.5"><div className="text-[10px] text-gray-500">{s.kind === 'COLLECTION' ? 'نوع' : 'الإجمالي'}</div><div className="font-black text-sm">{s.kind === 'COLLECTION' ? 'تحصيل' : money(s.total)}</div></div>
+                    <div className="rounded-lg bg-gray-50 py-1.5"><div className="text-[10px] text-gray-500">{s.kind === 'COLLECTION' ? 'المبلغ' : 'المدفوع'}</div><div className="font-black text-sm text-emerald-700">{money(s.paidAmount)}</div>{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' && <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div>}</div>
+                    <div className="rounded-lg bg-gray-50 py-1.5"><div className="text-[10px] text-gray-500">الآجل</div><div className={`font-black text-sm ${owe > 0.005 ? 'text-red-700' : 'text-gray-400'}`}>{owe > 0.005 ? money(owe) : '—'}</div></div>
+                  </div>
+                  {after !== undefined && <div className="text-xs font-bold">الرصيد بعدها: <span className={after < 0 ? 'text-red-700' : after > 0 ? 'text-emerald-700' : 'text-gray-500'}>{after < 0 ? `عليه ${money(-after)}` : after > 0 ? `له ${money(after)}` : 'صفر'}</span></div>}
+                  {s.status === 'DRAFT' && (
+                    <div className="grid grid-cols-3 gap-2">
+                      <button onClick={() => startEdit(s)} className="flex items-center justify-center gap-1 py-2.5 rounded-xl border text-sm font-bold text-brand-700 active:bg-gray-100"><Pencil size={15} />تعديل</button>
+                      <button onClick={() => removeRow(s)} className="flex items-center justify-center gap-1 py-2.5 rounded-xl border border-red-200 text-sm font-bold text-red-700 active:bg-red-50"><Trash2 size={15} />حذف</button>
+                      {canApprove ? <button onClick={() => approve([s])} disabled={approving} className="flex items-center justify-center gap-1 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold active:bg-emerald-800 disabled:opacity-60"><CheckCircle2 size={15} />اعتماد</button> : <span />}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* تفاصيل التسليم: الأطباق والفلوس */}
+        <div className="bg-white rounded-xl border border-brand-100 overflow-hidden">
+          <button onClick={() => setShowDetails(v => !v)} className="w-full flex items-center gap-2 px-3 py-3 bg-brand-50 font-bold text-brand-900 text-sm">
+            <Package size={16} />تسليم الموزع (الراجع والفلوس)
+            <span className="mr-auto text-xs text-brand-700">{showDetails ? 'إخفاء ▲' : 'عرض ▼'}</span>
+          </button>
+          {showDetails && <div className="p-2 space-y-3">
         {/* الأطباق */}
         <div className="bg-white rounded-xl border border-brand-100 overflow-hidden">
           <div className="flex items-center gap-2 px-3 py-2 bg-brand-50 font-bold text-brand-900 text-sm"><Package size={16} />الأطباق</div>
@@ -392,132 +636,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>
         </div>
 
-        {/* الإدخال السريع */}
-        <div className={`rounded-xl border p-3 ${editingId ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200'}`}>
-          <div className="flex flex-wrap items-center gap-2 font-bold text-sm mb-2"><Users size={16} />{editingId ? 'تعديل مسودة' : mode === 'SALE' ? 'تسجيل فاتورة جديدة' : 'تسجيل تحصيل (من غير بضاعة)'}
-            <span className="inline-flex rounded-lg overflow-hidden border border-gray-300 bg-white mr-2">
-              <button type="button" onClick={() => { setMode('SALE'); setErr(''); }} className={`px-3 py-1 text-xs font-bold ${mode === 'SALE' ? 'bg-emerald-600 text-white' : 'text-gray-600'}`}>فاتورة بضاعة</button>
-              <button type="button" onClick={() => { setMode('COLLECTION'); setQtys({}); setPrices({}); setErr(''); }} className={`px-3 py-1 text-xs font-bold ${mode === 'COLLECTION' ? 'bg-indigo-600 text-white' : 'text-gray-600'}`}>تحصيل فقط</button>
-            </span> <span className="text-[11px] font-normal text-gray-500">Enter للانتقال للحقل اللي بعده، وآخر Enter يحفظ</span></div>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="flex-1 min-w-[200px]">
-              <div className="text-[11px] text-gray-600 font-bold mb-0.5">العميل</div>
-              <input ref={custRef} list="route-customers" value={custText} onChange={e => { setCustText(e.target.value); setCust(null); setErr(''); }} onKeyDown={e => keyNext(e, onCustEnter)} onBlur={() => { if (!cust) { const res = resolveCustomer(custText); if (res && res !== 'MANY') setCust(res); } }} className="w-full border rounded-lg px-3 py-2 text-sm bg-white" placeholder="اكتب اسم أو كود العميل" />
-              <datalist id="route-customers">{customerList.map(c => <option key={c.code} value={`${c.name} — ${c.code}`} label={(() => { const b = Number(customerBalanceOf(c)); return b < 0 ? `عليه ${money(-b)}` : b > 0 ? `له ${money(b)}` : ''; })()} />)}</datalist>
-            </div>
-            {mode === 'SALE' && r.loaded.map((li, idx) => (
-              <div key={li.itemCode} className="w-24">
-                <div className="text-[11px] text-gray-600 font-bold mb-0.5 truncate" title={li.itemName}>{li.itemName}</div>
-                <input ref={el => { qtyRefs.current[li.itemCode] = el; }} inputMode="decimal" value={qtys[li.itemCode] || ''} onChange={e => setQtys({ ...qtys, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} onFocus={e => e.target.select()}
-                  onKeyDown={e => keyNext(e, () => { const nx = r.loaded[idx + 1]; if (nx) qtyRefs.current[nx.itemCode]?.focus(); else paidRef.current?.focus(); })}
-                  className="w-full border rounded-lg px-2 py-2 text-center text-sm bg-white" placeholder="0" />
-              </div>
-            ))}
-            <div className="w-28">
-              <div className="text-[11px] text-gray-600 font-bold mb-0.5">{mode === 'COLLECTION' ? 'مبلغ التحصيل' : `المدفوع (الإجمالي ${money(rowTotal)})`}</div>
-              <input ref={paidRef} inputMode="decimal" value={paidStr === null ? (rowTotal ? String(rowTotal) : '') : paidStr} onChange={e => setPaidStr(e.target.value.replace(/[^0-9.]/g, ''))} onFocus={e => e.target.select()} onKeyDown={e => keyNext(e, saveRow)} className="w-full border rounded-lg px-2 py-2 text-center text-sm bg-white font-bold" placeholder="0" />
-            </div>
-            {paid > 0 && (
-              <div className="w-44">
-                <div className="text-[11px] text-gray-600 font-bold mb-0.5">الدفع على</div>
-                <select value={method} onChange={e => setMethod(e.target.value as PaymentMethod)} className={`w-full border rounded-lg px-2 py-2 text-sm font-bold bg-white ${method === 'CASH' ? '' : 'border-amber-400 text-amber-800'}`}>
-                  {PM_OPTIONS.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
-                </select>
-              </div>
-            )}
-            <div className="flex gap-1">
-              {mode === 'SALE' && <button onClick={() => setPaidStr(null)} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50" title="المدفوع = الإجمالي كله">كله مدفوع</button>}
-              {mode === 'SALE' && <button onClick={() => setPaidStr('0')} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50" title="آجل بالكامل">آجل</button>}
-              {canEditPrices && mode === 'SALE' && <button onClick={() => setShowPrices(v => !v)} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50">أسعار</button>}
-              <button onClick={saveRow} className="px-4 py-2 text-sm font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1"><Check size={16} />{editingId ? 'تحديث' : 'حفظ'}</button>
-              {(editingId || custText) && <button onClick={resetRow} className="px-2 py-2 text-xs font-bold rounded-lg border bg-white hover:bg-gray-50">مسح</button>}
-            </div>
-          </div>
-          {showPrices && canEditPrices && mode === 'SALE' && (
-            <div className="flex flex-wrap gap-2 mt-2">
-              {r.loaded.map(li => (
-                <label key={li.itemCode} className="text-[11px] font-bold text-gray-600">سعر {li.itemName}
-                  <input inputMode="decimal" value={prices[li.itemCode] ?? String(li.price)} onChange={e => setPrices({ ...prices, [li.itemCode]: e.target.value.replace(/[^0-9.]/g, '') })} className="block w-24 border rounded-lg px-2 py-1 text-center bg-white" />
-                </label>
-              ))}
-            </div>
-          )}
-          {mode === 'SALE' && rowTotal > 0 && (
-            <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg bg-white border px-3 py-2 text-sm font-bold">
-              <span>الإجمالي: {money(rowTotal)}</span>
-              <span className="text-emerald-700">مدفوع: {money(paid)}</span>
-              <span className={paid < rowTotal ? 'text-red-700' : 'text-gray-500'}>آجل (على العميل): {money(Math.max(0, r2(rowTotal - paid)))}</span>
-              {paid > rowTotal && <span className="text-amber-700 text-xs">المدفوع أكبر من الإجمالي، الزيادة بتتحسب سداد من حسابه القديم</span>}
-            </div>
-          )}
-          {cust && (() => {
-            const cu = customerList.find(c => c.code === cust.code);
-            const bal = cu ? Number(customerBalanceOf(cu)) : 0;
-            const pend = (routeSales as RouteSale[]).filter(s => s.customerCode === cust.code && s.status === 'DRAFT' && s.id !== editingId);
-            const pendNet = r2(pend.reduce((a, s) => a + (Number(s.total || 0) - Number(s.paidAmount || 0)), 0));
-            const after = r2(bal - rowTotal + paid);
-            const lbl = (v: number) => v < 0 ? `عليه ${money(-v)}` : v > 0 ? `له ${money(v)}` : 'صفر';
-            const cls = (v: number) => v < 0 ? 'text-red-700' : v > 0 ? 'text-emerald-700' : 'text-gray-600';
-            return (
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-white border px-3 py-2 text-sm">
-                <span className="font-bold">{cust.name}</span>
-                <span>الحساب القديم: <b className={cls(bal)}>{lbl(bal)}</b></span>
-                {pend.length > 0 && <span className="text-amber-700 text-xs font-bold">+ مسودات لسه ما اتعتمدتش ({pend.length}): {pendNet > 0 ? `عليه ${money(pendNet)}` : pendNet < 0 ? `له ${money(-pendNet)}` : 'مسددة'}</span>}
-                {(rowTotal > 0 || paid > 0) && <span>{mode === 'COLLECTION' ? 'بعد التحصيل' : 'بعد الفاتورة'}: <b className={cls(after)}>{lbl(after)}</b></span>}
-              </div>
-            );
-          })()}
-          <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-            {custText.trim() && !cust && resolveCustomer(custText) === null && (
-              <button onClick={addNewCustomer} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-700 text-white font-bold"><UserPlus size={14} />عميل جديد باسم «{custText.trim()}»</button>
-            )}
-            {lastForCustomer && (
-              <button onClick={() => { const q: Record<string, string> = {}; lastForCustomer.items.forEach(i => { if (r.loaded.some(li => li.itemCode === i.itemCode)) q[i.itemCode] = String(i.quantity); }); setQtys(q); }} className="px-3 py-1.5 rounded-lg border bg-white font-bold text-gray-700">
-                آخر مرة: {lastForCustomer.items.map(i => `${i.quantity} ${i.itemName}`).join('، ')} — تعبئة
-              </button>
-            )}
-            {err && <span className="text-red-700 font-bold flex items-center gap-1"><AlertTriangle size={14} />{err}</span>}
-          </div>
+          </div>}
         </div>
 
-        {/* فواتير الموزع */}
-        <div className="bg-white rounded-xl border border-brand-100 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-brand-50">
-            <ClipboardList size={16} />
-            <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — مسودات {drafts.length} · معتمدة {sales.length - drafts.length}</span>
-            {canApprove && drafts.length > 0 && (
-              <button onClick={() => approve(drafts)} disabled={approving} className="mr-auto flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold"><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل المسودات (${drafts.length})`}</button>
-            )}
-            {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-center">
-              <thead className="bg-gray-50 text-[11px] text-gray-600"><tr><th className="p-2">#</th><th className="text-right">العميل</th><th>الوقت</th><th className="text-right">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الآجل</th><th>الحالة</th><th></th></tr></thead>
-              <tbody>
-                {sales.length === 0 && <tr><td colSpan={9} className="p-6 text-gray-400">لسه مفيش فواتير للموزع ده</td></tr>}
-                {[...sales].reverse().map((s, i) => (
-                  <tr key={s.id} className={`border-t ${s.status === 'APPROVED' ? 'bg-emerald-50/40' : ''} ${editingId === s.id ? 'bg-amber-50' : ''}`}>
-                    <td className="p-2 text-gray-400">{sales.length - i}</td>
-                    <td className="text-right font-semibold">{s.customerName}</td>
-                    <td className="text-gray-500">{s.time}</td>
-                    <td className="text-right text-xs">{s.kind === 'COLLECTION' ? <span className="font-bold text-indigo-700">تحصيل فقط (من غير بضاعة)</span> : s.items.map(it => `${it.quantity} ${it.itemName}`).join('، ')}</td>
-                    <td className="font-bold">{s.kind === 'COLLECTION' ? '—' : money(s.total)}</td>
-                    <td>{money(s.paidAmount)}{s.paidAmount > 0 && (s.paymentMethod || 'CASH') !== 'CASH' ? <div className="text-[10px] font-bold text-amber-700">{PM_SHORT[s.paymentMethod as string] || s.paymentMethod}</div> : null}</td>
-                    <td className="font-bold text-red-700">{s.kind === 'COLLECTION' || s.total - s.paidAmount <= 0.005 ? '' : money(r2(s.total - s.paidAmount))}</td>
-                    <td>{s.status === 'APPROVED' ? <span className="text-[11px] font-bold text-emerald-700">معتمد {s.kind === 'COLLECTION' ? '(تحصيل)' : s.invoiceId ? `#${s.invoiceId}` : ''}</span> : <span className="text-[11px] font-bold text-amber-700">مسودة</span>}</td>
-                    <td className="whitespace-nowrap">
-                      {s.status === 'DRAFT' && <>
-                        <button onClick={() => startEdit(s)} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded" title="تعديل"><Pencil size={14} /></button>
-                        <button onClick={() => removeRow(s)} className="p-1.5 text-red-600 hover:bg-red-50 rounded" title="حذف"><Trash2 size={14} /></button>
-                        {canApprove && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد"><CheckCircle2 size={14} /></button>}
-                      </>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
         {showEditLoad && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );

@@ -10,7 +10,10 @@ import {
   GeneralReportPrintOptions,
   CashDrawerPrintOptions,
   getCashDrawerHtml,
-  splitCashDrawerPages
+  splitCashDrawerPages,
+  RouteSettlementOptions,
+  getRouteSettlementHtml,
+  splitRoutePages
 } from './printTemplates';
 
 /**
@@ -1460,4 +1463,40 @@ export async function downloadCashDrawerPdf(options: CashDrawerPrintOptions, fil
 
 export function printCashDrawer(options: CashDrawerPrintOptions, companyLogo?: string): void {
   printHtmlDocument(getCashDrawerHtml(options, companyLogo));
+}
+
+
+// ===== كشف تسليم الموزع (عهدة الموزعين) =====
+export function getRouteSettlementFileName(routeId: string, date: string): string {
+  return `Kashf_Tasleem_Mowze3_${date}_${routeId}.pdf`;
+}
+export async function generateRouteSettlementPdfFile(o: RouteSettlementOptions, fileName: string, companyLogo?: string): Promise<File> {
+  const pages = splitRoutePages(o.rows, o.plates.length * 2 + o.money.length + 12);
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const margin = 6; const pw = 210 - margin * 2; const ph = 297 - margin * 2;
+  for (let i = 0; i < pages.length; i++) {
+    const html = getRouteSettlementHtml(o, companyLogo, { from: pages[i].from, to: pages[i].to, index: i, count: pages.length });
+    const canvas = await renderHtmlToCanvas(html, 880, 960);
+    const img = canvas.toDataURL('image/jpeg', 0.95);
+    if (i > 0) pdf.addPage();
+    const h = (canvas.height * pw) / canvas.width;
+    if (h <= ph) pdf.addImage(img, 'JPEG', margin, margin, pw, h);
+    else { const k = ph / h; pdf.addImage(img, 'JPEG', margin + (pw - pw * k) / 2, margin, pw * k, ph); }
+  }
+  const blob = pdf.output('blob');
+  return new File([blob], fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`, { type: 'application/pdf' });
+}
+export async function shareRouteSettlementViaWhatsApp(o: RouteSettlementOptions, fileName: string, companyLogo?: string): Promise<void> {
+  const file = await generateRouteSettlementPdfFile(o, fileName, companyLogo);
+  await sharePdfViaWhatsApp({ htmlContent: '', fileName, title: 'كشف تسليم موزع', text: `كشف تسليم الموزع ${o.distributor} - ${o.dateLabel}`, orientation: 'portrait', cachedFile: file });
+}
+export async function downloadRouteSettlementPdf(o: RouteSettlementOptions, fileName: string, companyLogo?: string): Promise<void> {
+  const file = await generateRouteSettlementPdfFile(o, fileName, companyLogo);
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a'); a.href = url; a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+export function printRouteSettlement(o: RouteSettlementOptions, companyLogo?: string): void {
+  printHtmlDocument(getRouteSettlementHtml(o, companyLogo));
 }
