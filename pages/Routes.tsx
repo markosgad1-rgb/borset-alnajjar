@@ -18,6 +18,8 @@ const PM_OPTIONS: { v: PaymentMethod; l: string }[] = [
   { v: 'VF_CASH_AYMAN', l: 'فودافون كاش - أيمن' }, { v: 'VF_CASH_KYRILLOS', l: 'فودافون كاش - كيرلس' }, { v: 'INSTA_AYMAN', l: 'انستا أيمن' }, { v: 'INSTA_KYRILLOS', l: 'انستا كيرلس' },
 ];
 const PM_SHORT: Record<string, string> = { CASH: 'كاش', BANK_MISR: 'بنك مصر', BANK_AHLY: 'الأهلي', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس', INSTA_AYMAN: 'انستا أيمن', INSTA_KYRILLOS: 'انستا كيرلس' };
+// أرقام فواتير اتولدت في الجلسة دي (عشان رقم فاتورة محذوفة ما يتكررش في نفس الوقت)
+const usedInvNums = new Set<number>();
 const BR_LABEL: Record<string, string> = { MARG: 'المرج', NOZHA: 'النزهة' };
 
 // ===================== عهدة جديدة =====================
@@ -357,6 +359,49 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
 
     const keyNext = (e: React.KeyboardEvent, next: () => void) => { if (e.key === 'Enter') { e.preventDefault(); next(); } };
 
+    // ---- تعديل / حذف فاتورة بعد اعتمادها (للأدمن أو صلاحية route.delete) ----
+    const [apBusy, setApBusy] = useState('');
+    const undoApproved = async (x: RouteSale, action: 'edit' | 'delete') => {
+      if (apBusy || x.status !== 'APPROVED') return;
+      const what = x.kind === 'COLLECTION' ? 'التحصيل' : `الفاتورة${x.invoiceId ? ' #' + x.invoiceId : ''}`;
+      const msg = action === 'delete'
+        ? `حذف ${what} الخاصة بـ ${x.customerName} نهائياً؟\nهيتشال أثرها من حساب العميل والمخزن والخزنة، وتتنقل لسلة المهملات.`
+        : `تعديل ${what} الخاصة بـ ${x.customerName}؟\nهيتلغي اعتمادها وأثرها (حساب العميل والمخزن والخزنة)، وترجع فاتورة غير معتمدة تعدّلها وتعتمدها تاني (هتاخد رقم جديد).`;
+      if (!confirm(msg)) return;
+      setApBusy(x.id);
+      const waitFor = async (cond: () => boolean) => { for (let k = 0; k < 80; k++) { if (cond()) return true; await new Promise(res => setTimeout(res, 50)); } return cond(); };
+      try {
+        const L = latest.current;
+        if (x.kind === 'COLLECTION') {
+          let tid = x.collectionId;
+          if (!tid) {
+            const ref = Date.parse(x.approvedAt || '') || x.timestamp;
+            const cands = (L.treasury as any[]).filter(t => t.source === 'COLLECTION' && String(t.description || '').includes(`(${x.customerCode})`) && String(t.description || '').includes(`عن طريق الموزع ${r.distributorName}`) && Math.abs(Number(t.credit || 0) - Number(x.paidAmount || 0)) < 0.01)
+              .sort((a, b) => Math.abs((Number(a.timestamp) || 0) - ref) - Math.abs((Number(b.timestamp) || 0) - ref));
+            tid = cands[0]?.id;
+          }
+          if (tid && (L.treasury as any[]).some(t => t.id === tid)) {
+            await L.deleteTransfer(tid);
+            if (!(await waitFor(() => !(latest.current.treasury as any[]).some(t => t.id === tid)))) { alert('التحصيل ما اتحذفش (راجع صلاحية حذف التحويلات). مفيش حاجة اتغيرت.'); return; }
+          }
+        } else if (x.invoiceId) {
+          const id = x.invoiceId;
+          if ((L.rawInvoices as any[]).some(i => i.id === id)) {
+            await L.deleteInvoice(id);
+            if (!(await waitFor(() => !(latest.current.rawInvoices as any[]).some(i => i.id === id)))) { alert('الفاتورة ما اتحذفتش (راجع صلاحية حذف الفواتير). مفيش حاجة اتغيرت.'); return; }
+          }
+        }
+        await purgeRouteSale(x.id);
+        if (action === 'edit') {
+          const nd: RouteSale = { ...x, id: 'RS' + Date.now(), status: 'DRAFT' } as any;
+          delete (nd as any).invoiceId; delete (nd as any).collectionId; delete (nd as any).approvedAt; delete (nd as any).approvedBy;
+          await saveRouteSale(nd);
+          startEdit(nd);
+        }
+      } catch (e) { console.error(e); alert('حصل خطأ. راجع حالة الفاتورة في سجل الفواتير قبل ما تعيد المحاولة.'); }
+      finally { setApBusy(''); }
+    };
+
     // ---- الاعتماد ----
     const [approving, setApproving] = useState(false);
     const [progress, setProgress] = useState('');
@@ -399,7 +444,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             continue;
           }
           const nIds = (L.rawInvoices as any[]).filter(inv => String(inv.id).startsWith('N')).map(inv => parseInt(String(inv.id).replace(/\D/g, ''))).filter(n => !isNaN(n));
-          const nextId = `N${((nIds.length ? Math.max(...nIds) : 0) + 1).toString().padStart(3, '0')}`;
+          const nextNum = Math.max(nIds.length ? Math.max(...nIds) : 0, usedInvNums.size ? Math.max(...Array.from(usedInvNums)) : 0) + 1; usedInvNums.add(nextNum);
+          const nextId = `N${nextNum.toString().padStart(3, '0')}`;
           const isCross = (cu.branchId || 'MARG') !== r.branchId;
           const paidAmt = Math.max(0, Number(cur.paidAmount || 0));
           const data: any = {
@@ -414,10 +460,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           };
           const res = await L.addInvoice(data);
           const finalId = typeof res === 'string' && res ? res : nextId;
+          // نستنى الفاتورة تظهر فعلاً قبل ما نعتبرها معتمدة
+          let appeared = false;
+          for (let k = 0; k < 100; k++) { if ((latest.current.rawInvoices as any[]).some(inv => inv.id === finalId)) { appeared = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
+          if (!appeared) { fails.push(`${cur.customerName}: الفاتورة ما اتسجلتش في النظام (استنى دقيقتين وجرّب تاني)`); continue; }
           await markRouteSaleApproved(cur.id, finalId);
           ok++;
-          // نستنى الواجهة تتحدث بالفاتورة والرصيد الجديد قبل اللي بعدها
-          for (let k = 0; k < 80; k++) { if ((latest.current.rawInvoices as any[]).some(inv => inv.id === finalId)) break; await new Promise(res2 => setTimeout(res2, 50)); }
           await new Promise(res2 => setTimeout(res2, 80));
         } catch (e: any) {
           fails.push(`${s.customerName}: تعذّر الحفظ`);
@@ -665,6 +713,10 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                         <button onClick={() => startEdit(s)} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded" title="تعديل"><Pencil size={14} /></button>
                         <button onClick={() => removeRow(s)} className="p-1.5 text-red-600 hover:bg-red-50 rounded" title="حذف"><Trash2 size={14} /></button>
                         {canApprove && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد الفاتورة"><CheckCircle2 size={14} /></button>}
+                      </>}
+                      {s.status === 'APPROVED' && canDeleteRoute && <>
+                        <button onClick={() => undoApproved(s, 'edit')} disabled={!!apBusy} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded disabled:opacity-40" title="تعديل (يلغي الاعتماد ويرجعها للتعديل)"><Pencil size={14} /></button>
+                        <button onClick={() => undoApproved(s, 'delete')} disabled={!!apBusy} className="p-1.5 text-red-600 hover:bg-red-50 rounded disabled:opacity-40" title="حذف نهائي"><Trash2 size={14} /></button>
                       </>}
                     </td>
                   </tr>
