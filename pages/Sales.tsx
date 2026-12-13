@@ -1082,7 +1082,13 @@ export const Sales: React.FC = () => {
         <div className="bg-white rounded-xl shadow-sm border border-brand-100 flex flex-col shrink-0 min-h-[260px] max-h-[600px]">
           <div className="p-3 bg-brand-50 border-b border-brand-100 font-bold text-brand-800 flex justify-between items-center text-sm">
             <span className="flex items-center gap-2"><ShoppingCart size={18}/> الأصناف</span>
-            <span className="bg-white px-2 py-0.5 rounded-full text-xs border">{cartItems.length}</span>
+            <span className="flex items-center gap-2">
+              <span className="flex items-center gap-2 bg-white border-2 border-gray-800 rounded-lg px-3 py-1" title="إجمالي كمية الأطباق في الفاتورة (من غير الإكرامية 116)">
+                <span className="text-[11px] font-bold text-gray-700">إجمالي الأطباق</span>
+                <span className="text-xl font-black font-mono text-gray-900 leading-none">{String(invoiceTotalQty(cartItems))}</span>
+              </span>
+              <span className="bg-white px-2 py-0.5 rounded-full text-xs border">{cartItems.length}</span>
+            </span>
           </div>
           <div className="overflow-x-auto overflow-y-auto max-h-[540px] flex-1">
             <table className="w-full text-right text-sm">
@@ -1328,9 +1334,9 @@ export const Sales: React.FC = () => {
                <span className="font-mono">- {discountAmount.toLocaleString()} ج.م</span>
              </div>
            )}
-           <div className="flex justify-between items-center text-gray-300 text-sm">
-             <span>إجمالي الأطباق <span className="text-[10px] text-gray-500">(من غير الإكرامية)</span></span>
-             <span className="font-mono text-lg text-white">{String(invoiceTotalQty(cartItems))}</span>
+           <div className="flex justify-between items-center bg-white text-gray-900 border-2 border-gray-300 rounded-xl px-4 py-2">
+             <span className="font-bold text-sm">إجمالي الأطباق <span className="text-[10px] text-gray-500 font-normal">(من غير الإكرامية)</span></span>
+             <span className="font-black font-mono text-3xl leading-none">{String(invoiceTotalQty(cartItems))}</span>
            </div>
            <div className="flex justify-between items-center text-gray-300">
              <span>إجمالي الفاتورة</span>
