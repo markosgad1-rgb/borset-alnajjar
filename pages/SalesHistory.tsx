@@ -1,3 +1,4 @@
+import { isWholesale } from '../utils/customerType';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
@@ -42,6 +43,7 @@ export const SalesHistory: React.FC = () => {
 
   const [selectedDate, setSelectedDate] = useState(currentBusinessDay());
   const [searchTerm, setSearchTerm] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>('ALL');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'ALL');
   // فلتر المراجعة: ALL = الكل، PENDING = لم تُراجع (من كل التواريخ)، REVIEWED = تمت مراجعتها
   const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'REVIEWED'>(() => {
@@ -230,9 +232,10 @@ export const SalesHistory: React.FC = () => {
       const invArea = inv.area || cust?.area || '';
       const matchesArea = selectedAreaFilter === 'ALL' || invArea === selectedAreaFilter;
 
-      return matchesDate && matchesSearch && matchesBranch && matchesArea;
+      const matchesType = typeFilter === 'ALL' || (typeFilter === 'WHOLESALE') === isWholesale(cust);
+      return matchesDate && matchesSearch && matchesBranch && matchesArea && matchesType;
     });
-  }, [invoices, selectedDate, searchTerm, selectedBranchFilter, selectedAreaFilter, customers, reviewFilter, invTsMap]);
+  }, [invoices, selectedDate, searchTerm, selectedBranchFilter, selectedAreaFilter, typeFilter, customers, reviewFilter, invTsMap]);
 
   const pendingReviewTotal = useMemo(() => invoices.filter(i => !i.isDeleted && i.reviewStatus === 'PENDING_REVIEW').length, [invoices]);
 
@@ -545,6 +548,14 @@ export const SalesHistory: React.FC = () => {
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">نوع العميل</label>
+            <div className="flex items-center gap-1 bg-gray-50 p-1 rounded-lg border border-gray-200">
+              {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setTypeFilter(k)} className={`flex-1 px-3 py-1.5 rounded-md text-xs font-bold ${typeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : 'bg-brand-600 text-white') : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {/* Totals Summary Cards for Selected Filters */}
@@ -630,6 +641,7 @@ export const SalesHistory: React.FC = () => {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-gray-900 block">{inv.customerName}</span>
+                          {isWholesale(cust) && <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-purple-100 text-purple-800 border border-purple-200">جملة</span>}
                           <span 
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${
                               (cust ? customerBalanceOf(cust) : (inv.currentBalance || 0)) < 0 

@@ -90,6 +90,7 @@ export interface Customer {
   phone?: string;
   branchId: BranchId; // Mandatory branch ('MARG' | 'NOZHA')
   area: string; // Mandatory area under branch
+  customerType?: 'WHOLESALE' | 'RETAIL'; // جملة / قطاعي (الافتراضي قطاعي)
   balance: number; // Negative = Debt (Owes us), Positive = Credit (We owe him)
   currentBalance?: number;
   history: CustomerHistory[];

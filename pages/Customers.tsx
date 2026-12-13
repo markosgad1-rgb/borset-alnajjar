@@ -1,3 +1,4 @@
+import { isWholesale } from '../utils/customerType';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
@@ -41,6 +42,7 @@ export const Customers: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'ALL');
   const [selectedAreaFilter, setSelectedAreaFilter] = useState<string>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>('ALL');
 
   // Consolidated Ledger Modal state
   const [isConsolidatedModalOpen, setIsConsolidatedModalOpen] = useState(false);
@@ -54,6 +56,7 @@ export const Customers: React.FC = () => {
     phone: string;
     branchId: BranchId;
     area: string;
+    customerType: 'WHOLESALE' | 'RETAIL';
     balance: string;
     adjustmentReason: string;
   }>({
@@ -62,6 +65,7 @@ export const Customers: React.FC = () => {
     phone: '',
     branchId: 'MARG',
     area: BRANCH_AREAS.MARG[0],
+    customerType: 'RETAIL',
     balance: '',
     adjustmentReason: ''
   });
@@ -155,6 +159,9 @@ export const Customers: React.FC = () => {
     if (selectedAreaFilter !== 'ALL') {
       list = list.filter(c => (c.area || '') === selectedAreaFilter);
     }
+    if (typeFilter !== 'ALL') {
+      list = list.filter(c => (typeFilter === 'WHOLESALE') === isWholesale(c));
+    }
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
       list = list.filter(c => 
@@ -165,7 +172,7 @@ export const Customers: React.FC = () => {
       );
     }
     return list;
-  }, [activeCustomers, searchTerm, selectedBranchFilter, selectedAreaFilter]);
+  }, [activeCustomers, searchTerm, selectedBranchFilter, selectedAreaFilter, typeFilter]);
 
   const selectedCustomer = useMemo(() => {
     return activeCustomers.find(c => c.code === selectedCustomerCode) || (filteredCustomers.length > 0 ? filteredCustomers[0] : (activeCustomers.length > 0 ? activeCustomers[0] : null));
@@ -200,6 +207,7 @@ export const Customers: React.FC = () => {
       phone: '', 
       branchId: defaultBranch,
       area: defaultArea,
+      customerType: typeFilter === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
       balance: '',
       adjustmentReason: ''
     });
@@ -219,6 +227,7 @@ export const Customers: React.FC = () => {
       phone: customer.phone || '',
       branchId: bId,
       area: cArea,
+      customerType: customer.customerType === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
       balance: formatWithCommas(customer.balance),
       adjustmentReason: ''
     });
@@ -275,6 +284,7 @@ export const Customers: React.FC = () => {
           phone: formData.phone,
           branchId: formData.branchId,
           area: formData.area,
+          customerType: formData.customerType,
           balance: parsedBal,
           history: updatedHistory
         });
@@ -304,6 +314,7 @@ export const Customers: React.FC = () => {
           phone: formData.phone, 
           branchId: formData.branchId,
           area: formData.area,
+          customerType: formData.customerType,
           balance: parsedBal, 
           history: initialHistory 
         });
@@ -894,6 +905,13 @@ export const Customers: React.FC = () => {
             </div>
           )}
 
+          {/* فلتر نوع العميل: جملة / قطاعي */}
+          <div className="flex items-center gap-0.5 bg-gray-50 p-0.5 rounded-lg border border-gray-200">
+            {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setTypeFilter(k)} className={`px-2.5 py-1 rounded-md text-xs font-bold ${typeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : 'bg-brand-600 text-white') : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>
+            ))}
+          </div>
+
           {/* Real-time Search Input */}
           <div className="relative">
             <Search size={15} className="absolute right-2.5 top-2.5 text-gray-400" />
@@ -995,6 +1013,7 @@ export const Customers: React.FC = () => {
                         }`}>
                           {bId === 'NOZHA' ? 'النزهة' : 'المرج'}
                         </span>
+                        {isWholesale(c) && <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-purple-100 text-purple-800 border border-purple-200">جملة</span>}
                       </div>
                       <div className="flex items-center gap-2 mt-0.5 text-[11px] text-gray-400">
                         {c.area && (
@@ -1023,6 +1042,13 @@ export const Customers: React.FC = () => {
 
                       {/* Quick Action Buttons (Edit / Delete) */}
                       <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                        {canEditCustomer && (<button
+                          onClick={(e) => { e.stopPropagation(); updateCustomer(c.code, { customerType: isWholesale(c) ? 'RETAIL' : 'WHOLESALE' }); }}
+                          className="px-1.5 py-0.5 mx-0.5 text-[10px] font-bold text-purple-700 border border-purple-200 hover:bg-purple-50 rounded transition-colors"
+                          title={isWholesale(c) ? 'تحويل لعميل قطاعي' : 'تحويل لعميل جملة'}
+                        >
+                          {isWholesale(c) ? '→ قطاعي' : '→ جملة'}
+                        </button>)}
                         {canEditCustomer && (<button 
                           onClick={(e) => handleOpenEditModal(e, c)}
                           className="p-1 text-blue-600 hover:bg-blue-50 rounded transition-colors"
@@ -1217,6 +1243,11 @@ export const Customers: React.FC = () => {
                       <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-xs font-mono font-bold border border-gray-200">
                         كود: {selectedCustomer.code}
                       </span>
+                      <button type="button" disabled={!canEditCustomer} onClick={() => updateCustomer(selectedCustomer.code, { customerType: isWholesale(selectedCustomer) ? 'RETAIL' : 'WHOLESALE' })}
+                        title={canEditCustomer ? 'اضغط لتغيير النوع (جملة / قطاعي)' : ''}
+                        className={`px-2 py-0.5 rounded text-xs font-bold border ${isWholesale(selectedCustomer) ? 'bg-purple-100 text-purple-800 border-purple-300' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                        {isWholesale(selectedCustomer) ? 'جملة' : 'قطاعي'}
+                      </button>
                       <span className={`px-2 py-0.5 rounded text-xs font-bold border ${
                         (selectedCustomer.branchId || 'MARG') === 'NOZHA' 
                           ? 'bg-amber-100 text-amber-800 border-amber-300' 
@@ -1810,6 +1841,16 @@ export const Customers: React.FC = () => {
                   <option value="MARG">إدارة المرج</option>
                   <option value="NOZHA">إدارة النزهة</option>
                 </select>
+              </div>
+
+              {/* نوع العميل */}
+              <div>
+                <label className="text-xs font-bold text-gray-700 mb-1 block">نوع العميل</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([['RETAIL', 'قطاعي'], ['WHOLESALE', 'جملة']] as const).map(([k, l]) => (
+                    <button key={k} type="button" onClick={() => setFormData({ ...formData, customerType: k })} className={`py-2.5 rounded-lg border-2 text-sm font-bold ${formData.customerType === k ? (k === 'WHOLESALE' ? 'border-purple-600 bg-purple-50 text-purple-800' : 'border-brand-600 bg-brand-50 text-brand-800') : 'border-gray-200 text-gray-500 bg-white'}`}>{l}</button>
+                  ))}
+                </div>
               </div>
 
               {/* Area Selection - Creatable Combobox & Datalist */}

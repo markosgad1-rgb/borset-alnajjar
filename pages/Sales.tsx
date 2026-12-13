@@ -1,3 +1,4 @@
+import { isWholesale } from '../utils/customerType';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -48,6 +49,7 @@ export const Sales: React.FC = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerBalance, setCustomerBalance] = useState(0);
   const [customerSearchText, setCustomerSearchText] = useState('');
+  const [custTypeFilter, setCustTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>('ALL');
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const customerDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -303,16 +305,17 @@ export const Sales: React.FC = () => {
     const q = customerSearchText.trim().toLowerCase();
     const cleanQ = q.replace(/^\[[a-z0-9_-]+\]\s*/i, '');
     if (crossBranch && cleanQ.length < 2) return [];
-    if (!cleanQ) return availableCustomers.slice(0, 30);
+    const typed = custTypeFilter === 'ALL' ? availableCustomers : availableCustomers.filter(c => (custTypeFilter === 'WHOLESALE') === isWholesale(c));
+    if (!cleanQ) return typed.slice(0, 30);
 
-    return availableCustomers.filter(c => {
+    return typed.filter(c => {
       const codeMatch = c.code.toLowerCase().includes(cleanQ);
       const nameMatch = c.name.toLowerCase().includes(cleanQ);
       const areaMatch = (c.area || '').toLowerCase().includes(cleanQ);
       const phoneMatch = (c.phone || '').includes(cleanQ);
       return codeMatch || nameMatch || areaMatch || phoneMatch;
     }).slice(0, 35);
-  }, [availableCustomers, customerSearchText, crossBranch]);
+  }, [availableCustomers, customerSearchText, crossBranch, custTypeFilter]);
 
   // Handle Item Selection (By Code)
   const handleItemCode = (code: string) => {
@@ -810,8 +813,15 @@ export const Sales: React.FC = () => {
                   <span className="w-5 h-5 rounded-full bg-blue-600 text-white inline-flex items-center justify-center text-[11px] font-bold">3</span>
                   {crossBranch ? `اختيار العميل (من ${selectedBranch === 'NOZHA' ? 'المرج' : 'النزهة'} — بالبحث)` : `اختيار العميل (مفلتر حسب ${selectedBranch === 'NOZHA' ? 'النزهة' : 'المرج'} ${selectedArea !== 'ALL' ? `- ${selectedArea}` : ''})`}
                 </span>
-                <span className="text-[11px] text-blue-600 font-medium">
-                  {crossBranch ? '' : `(${availableCustomers.length} عميل نشط)`}
+                <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-blue-200">
+                    {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setCustTypeFilter(k)} className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${custTypeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : 'bg-blue-600 text-white') : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>
+                    ))}
+                  </span>
+                  <span className="text-[11px] text-blue-600 font-medium">
+                    {crossBranch ? '' : `(${availableCustomers.length} عميل نشط)`}
+                  </span>
                 </span>
               </label>
 
@@ -870,6 +880,7 @@ export const Sales: React.FC = () => {
                               <span className="font-bold text-gray-800 text-sm">
                                 {c.name}
                               </span>
+                              {isWholesale(c) && <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-purple-100 text-purple-800 border border-purple-200">جملة</span>}
                               {c.area && (
                                 <span className="text-gray-500 text-[11px]">
                                   - {c.area}

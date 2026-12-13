@@ -90,7 +90,7 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
   };
 
 // ===================== شاشة الموزع =====================
-type NewCustData = { code: string; name: string; phone: string; branchId: BranchId; area: string; balance: number; reason: string };
+type NewCustData = { code: string; name: string; phone: string; branchId: BranchId; area: string; balance: number; reason: string; customerType: 'WHOLESALE' | 'RETAIL' };
 const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; initialCode: string; allCustomers: any[]; restricted: boolean; onClose: () => void; onSave: (d: NewCustData) => Promise<void> }> = ({ branchId, initialName, initialCode, allCustomers, restricted, onClose, onSave }) => {
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState(initialName);
@@ -100,6 +100,7 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
   const [balStr, setBalStr] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [ctype, setCtype] = useState<'WHOLESALE' | 'RETAIL'>('RETAIL');
   const areas = useMemo(() => getBranchAreas(br, allCustomers), [br, allCustomers]);
   const bal = (() => { const n = parseFloat(balStr.replace(/,/g, '')); return isFinite(n) ? n : 0; })();
   const dup = name.trim() && allCustomers.some(c => !c.isDeleted && (c.branchId || 'MARG') === br && String(c.name).trim() === name.trim());
@@ -117,7 +118,7 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
     const ex = allCustomers.find(c => String(c.code).trim().toLowerCase() === code.trim().toLowerCase());
     if (ex) { alert(ex.isDeleted ? `الكود ${code} محجوز لعميل محذوف (${ex.name}) في سلة المهملات.` : 'الكود ده مستخدم لعميل تاني!'); return; }
     if (dup && !confirm('فيه عميل بنفس الاسم في الفرع ده. تضيف برضو؟')) return;
-    setBusy(true); try { await onSave({ code: code.trim(), name: name.trim(), phone: phone.trim(), branchId: br, area: area.trim(), balance: bal, reason: reason.trim() }); } finally { setBusy(false); }
+    setBusy(true); try { await onSave({ code: code.trim(), name: name.trim(), phone: phone.trim(), branchId: br, area: area.trim(), balance: bal, reason: reason.trim(), customerType: ctype }); } finally { setBusy(false); }
   };
   return (
     <div className="fixed inset-0 bg-black/50 z-[70] flex items-center justify-center p-3" dir="rtl">
@@ -136,6 +137,11 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
             </select>
           </label>
           {br !== branchId && <div className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">⚠ الفرع مختلف عن فرع العهدة ({branchId === 'NOZHA' ? 'النزهة' : 'المرج'}). العميل هيتختار هنا، لكن مش هيظهر في قائمة عملاء العهدة بعد كده.</div>}
+          <div className="grid grid-cols-2 gap-2">
+            {([['RETAIL', 'قطاعي'], ['WHOLESALE', 'جملة']] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setCtype(k)} className={`py-2 rounded-lg border-2 text-sm font-bold ${ctype === k ? (k === 'WHOLESALE' ? 'border-purple-600 bg-purple-50 text-purple-800' : 'border-brand-600 bg-brand-50 text-brand-800') : 'border-gray-200 text-gray-500 bg-white'}`}>{l}</button>
+            ))}
+          </div>
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">المنطقة الجغرافية <span className="text-red-500">*</span></label>
             <input list="route-modal-areas" value={area} onChange={e => setArea(e.target.value)} className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-bold bg-white" placeholder="اختر من القائمة أو اكتب منطقة جديدة..." />
@@ -422,7 +428,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     };
     const createCustomer = async (d: NewCustData) => {
       const history = d.balance !== 0 ? [{ date: new Date().toISOString().split('T')[0], description: d.reason || 'رصيد افتتاحي', amount: d.balance }] : [];
-      await addCustomer({ code: d.code, name: d.name, phone: d.phone, branchId: d.branchId, area: d.area, balance: d.balance, history } as any);
+      await addCustomer({ code: d.code, name: d.name, phone: d.phone, branchId: d.branchId, area: d.area, balance: d.balance, customerType: d.customerType, history } as any);
       for (let k = 0; k < 60; k++) { if ((latest.current.rawCustomers as any[]).some(c => c.code === d.code)) break; await new Promise(res => setTimeout(res, 50)); }
       setCust({ code: d.code, name: d.name }); setCustText(`${d.name} — ${d.code}`); setErr(''); setShowAddCust(false);
       const first = r.loaded[0]; if (mode === 'COLLECTION') paidRef.current?.focus(); else if (first) qtyRefs.current[first.itemCode]?.focus();
