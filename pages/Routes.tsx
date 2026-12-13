@@ -20,6 +20,7 @@ const PM_OPTIONS: { v: PaymentMethod; l: string }[] = [
 const PM_SHORT: Record<string, string> = { CASH: 'كاش', BANK_MISR: 'بنك مصر', BANK_AHLY: 'الأهلي', VF_CASH_AYMAN: 'فودافون أيمن', VF_CASH_KYRILLOS: 'فودافون كيرلس', INSTA_AYMAN: 'انستا أيمن', INSTA_KYRILLOS: 'انستا كيرلس' };
 // أرقام فواتير اتولدت في الجلسة دي (عشان رقم فاتورة محذوفة ما يتكررش في نفس الوقت)
 const usedInvNums = new Set<number>();
+let approveRunning = false;
 const BR_LABEL: Record<string, string> = { MARG: 'المرج', NOZHA: 'النزهة' };
 
 // ===================== عهدة جديدة =====================
@@ -249,8 +250,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const canApprove = canDo(currentUser, 'route.approve');
     const canDeleteRoute = canDo(currentUser, 'route.delete');
     const canEditPrices = canDo(currentUser, 'price.edit');
-    const latest = useRef<any>({});
-    latest.current = { rawInvoices, rawCustomers, addInvoice, addCollection, routeSales, treasury, deleteInvoice, deleteTransfer };
+    // ref على مستوى الـProvider: بيفضل محدّث حتى لو سبت الصفحة والاعتماد شغال
+    const latest = erp.latestApi as React.MutableRefObject<any>;
     const routeIds = useMemo(() => new Set((allRoutes as DistRoute[]).map(x => x.id)), [allRoutes]);
     const sales: RouteSale[] = useMemo(() => (routeSales as RouteSale[]).filter(x => x.routeId === r.id), [routeSales, r.id]);
     const drafts = sales.filter(x => x.status === 'DRAFT');
@@ -520,13 +521,14 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const busyIds = useRef<Set<string>>(new Set());
     const approve = async (list: RouteSale[]) => {
       if (approving) return;
+      if (approveRunning) { alert('فيه اعتماد شغال دلوقتي (ممكن تكون بدأته قبل ما تخرج من الصفحة). استنى لما يخلص وتظهر رسالة النتيجة، وبعدها راجع الفواتير.'); return; }
       const todo = list.filter(s => s.status === 'DRAFT');
       if (todo.length === 0) return;
       const sum = r2(todo.reduce((a, s) => a + s.total, 0));
       if (!allMatched && !confirm('لسه فيه فرق في الأطباق أو الكاش. تعتمد برضو؟')) return;
       if (!confirm(`اعتماد ${todo.length} عملية (فواتير وتحصيلات) بإجمالي فواتير ${money(sum)}؟\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
-      setApproving(true);
-      let ok = 0; const fails: string[] = [];
+      setApproving(true); approveRunning = true;
+      let ok = 0; const fails: string[] = []; let stalled = '';
       for (let i = 0; i < todo.length; i++) {
         const s = todo[i];
         setProgress(`جاري الاعتماد ${i + 1} من ${todo.length}...`);
@@ -539,11 +541,13 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           const cu = (L.rawCustomers as any[]).find(c => c.code === cur.customerCode && !c.isDeleted);
           if (!cu) { fails.push(`${cur.customerName}: العميل مش موجود`); continue; }
           if (cur.kind === 'COLLECTION') {
+            const alreadyCol = (L.treasury as any[]).find(t => t.routeSaleId === cur.id);
+            if (alreadyCol) { await markRouteSaleApproved(cur.id, 'COL', alreadyCol.id); ok++; continue; }
             const before = Number(cu.balance || 0);
             const beforeIds = new Set((L.treasury as any[]).map(t => t.id));
             await L.addCollection({
               customerCode: cur.customerCode, customerName: cur.customerName, amount: Math.max(0, Number(cur.paidAmount || 0)),
-              date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`,
+              date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`, routeSaleId: cur.id,
               ...(((cu.branchId || 'MARG') !== r.branchId) ? { crossBranch: true, branchId: r.branchId } : {})
             });
             let moved = false;
@@ -555,6 +559,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             await new Promise(res2 => setTimeout(res2, 80));
             continue;
           }
+          // لو الفاتورة دي اتسجلت قبل كده (مثلاً اعتماد اتقطع) نربطها بس من غير ما نكررها
+          const already = (L.rawInvoices as any[]).find(inv => inv.routeSaleId === cur.id && !inv.isDeleted);
+          if (already) { await markRouteSaleApproved(cur.id, already.id); ok++; continue; }
           const nIds = (L.rawInvoices as any[]).filter(inv => String(inv.id).startsWith('N')).map(inv => parseInt(String(inv.id).replace(/\D/g, ''))).filter(n => !isNaN(n));
           const nextNum = Math.max(nIds.length ? Math.max(...nIds) : 0, usedInvNums.size ? Math.max(...Array.from(usedInvNums)) : 0) + 1; usedInvNums.add(nextNum);
           const nextId = `N${nextNum.toString().padStart(3, '0')}`;
@@ -574,8 +581,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           const finalId = typeof res === 'string' && res ? res : nextId;
           // نستنى الفاتورة تظهر فعلاً قبل ما نعتبرها معتمدة
           let appeared = false;
-          for (let k = 0; k < 100; k++) { if ((latest.current.rawInvoices as any[]).some(inv => inv.id === finalId)) { appeared = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
-          if (!appeared) { fails.push(`${cur.customerName}: الفاتورة ما اتسجلتش في النظام (استنى دقيقتين وجرّب تاني)`); continue; }
+          for (let k = 0; k < 600; k++) { if ((latest.current.rawInvoices as any[]).some(inv => inv.routeSaleId === cur.id && !inv.isDeleted)) { appeared = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
+          if (!appeared) { stalled = cur.customerName; break; }
           await markRouteSaleApproved(cur.id, finalId);
           ok++;
           await new Promise(res2 => setTimeout(res2, 80));
@@ -584,8 +591,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           console.error(e);
         } finally { busyIds.current.delete(s.id); }
       }
-      setApproving(false); setProgress('');
-      alert(`تم اعتماد ${ok} عملية${fails.length ? `\nلم تتم:\n${fails.join('\n')}` : ''}`);
+      approveRunning = false; setApproving(false); setProgress('');
+      alert(`تم اعتماد ${ok} عملية${fails.length ? `\nلم تتم:\n${fails.join('\n')}` : ''}${stalled ? `\n\n⚠ الاعتماد اتأخر عند "${stalled}" وتوقف. متضغطش اعتماد تاني دلوقتي؛ استنى دقيقة وراجع سجل الفواتير. أي فاتورة ظهرت هتتربط بالعهدة تلقائياً ومش هتتكرر.` : ''}`);
     };
 
     const [deleting, setDeleting] = useState(false);
@@ -919,6 +926,39 @@ export const Routes: React.FC = () => {
   );
 
   // ===================== قائمة العهد =====================
+  // ---- ترميم تلقائي: سجل لسه "غير معتمد" وله فاتورة/تحصيل متسجل فعلاً (بسبب اعتماد اتقطع) → نربطه من غير تكرار ----
+  const healed = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (approveRunning) return;
+    const t = setTimeout(async () => {
+      if (approveRunning) return;
+      const invs: any[] = (erp.rawInvoices as any[]) || [];
+      const trs: any[] = (erp.treasury as any[]) || [];
+      for (const x of (routeSales as RouteSale[])) {
+        if (x.status !== 'DRAFT' || healed.current.has(x.id)) continue;
+        if (x.kind === 'COLLECTION') {
+          const t2 = trs.find(t => t.routeSaleId === x.id);
+          if (t2) { healed.current.add(x.id); try { await erp.markRouteSaleApproved(x.id, 'COL', t2.id); } catch {} }
+        } else {
+          const inv = invs.find(i => i.routeSaleId === x.id && !i.isDeleted);
+          if (inv) { healed.current.add(x.id); try { await erp.markRouteSaleApproved(x.id, inv.id); } catch {} }
+        }
+      }
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [routeSales, erp.rawInvoices, erp.treasury]);
+  // ---- تنبيه فواتير مكررة لنفس سجل العهدة ----
+  const dupInvoices = useMemo(() => {
+    const g: Record<string, any[]> = {};
+    ((erp.rawInvoices as any[]) || []).forEach(i => { if (i.routeSaleId && !i.isDeleted) (g[i.routeSaleId] = g[i.routeSaleId] || []).push(i); });
+    return Object.values(g).filter(a => a.length > 1);
+  }, [erp.rawInvoices]);
+  const dupBanner = dupInvoices.length > 0 ? (
+    <div className="mb-2 rounded-xl border-2 border-red-400 bg-red-50 px-3 py-2 text-xs font-bold text-red-800" dir="rtl">
+      <div className="flex items-center gap-2 text-sm"><AlertTriangle size={16} />تنبيه: فيه {dupInvoices.length} فاتورة اتسجلت أكتر من مرة من العهدة</div>
+      <ul className="mt-1 list-disc pr-5 space-y-0.5">{dupInvoices.map(a => <li key={a[0].routeSaleId}>{a[0].customerName} — {a[0].distributorName || ''}: الفواتير {a.map(i => i.id).join(' و ')} ({Number(a[0].total).toLocaleString()} ج.م). احذف الزيادة من "سجل الفواتير" وسيب واحدة بس.</li>)}</ul>
+    </div>
+  ) : null;
   const orphans: RouteSale[] = useMemo(() => {
     const ids = new Set((routes as DistRoute[]).map(x => x.id));
     return (routeSales as RouteSale[]).filter(x => !ids.has(x.routeId));
@@ -996,6 +1036,7 @@ export const Routes: React.FC = () => {
 
   return (
     <div className="p-1" dir="rtl">
+      {dupBanner}
       {route ? <RouteView key={route.id} r={route} onBack={() => setRouteId(null)} /> : renderList()}
       {showNew && <NewRoute day={day} distNames={distNames} onClose={() => setShowNew(false)} onCreated={(id) => { setShowNew(false); setRouteId(id); }} />}
     </div>

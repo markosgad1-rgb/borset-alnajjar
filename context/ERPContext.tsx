@@ -46,6 +46,7 @@ interface ERPContextType {
   currentUser: User | null;
   isOnline: boolean;
   resyncNow: () => Promise<{ pending: number; at: number }>;
+  latestApi: React.MutableRefObject<any>;
   lastSyncAt: number;
   permissionError: boolean;
   companyLogo: string | null;
@@ -4038,6 +4039,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     notes?: string;
     branchId?: BranchId;
     crossBranch?: boolean;
+    routeSaleId?: string;
   }) => {
     const { customerCode, invoiceId, amount, date, paymentMethod, notes } = data;
     // تحصيل من عميل مسجّل في فرع تاني: الخزنة على فرع التحصيل، والرصيد على كشف العميل الأصلي
@@ -4124,7 +4126,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       date: fullDate,
       createdAt: timestampIso,
       timestamp: now.getTime(),
-      ...(invoiceId && invoiceId.trim() ? { invoiceNumber: invoiceId.trim().replace(/^#/, '') } : {})
+      ...(invoiceId && invoiceId.trim() ? { invoiceNumber: invoiceId.trim().replace(/^#/, '') } : {}),
+      ...(data.routeSaleId ? { routeSaleId: data.routeSaleId } : {})
     });
   };
 
@@ -6214,17 +6217,38 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     return id;
   };
+  const latestApiRef = useRef<any>({});
+  const routeSaleInflight = useRef<Set<string>>(new Set());
   const sInvoice = dg(a => `inv|${a.id}`, 120000, async (a: any, ...r: any[]) => {
+    // حماية من تكرار فاتورة عهدة موزع: لو اتسجلت فاتورة لنفس السجل قبل كده نرجّعها ومنسجلش تاني
+    const rsId: string = a.routeSaleId || '';
+    if (rsId) {
+      const exist = ((latestApiRef.current.rawInvoices as any[]) || invoices).find((i: any) => i.routeSaleId === rsId && !i.isDeleted);
+      if (exist) return exist.id;
+      if (routeSaleInflight.current.has(rsId)) return undefined;
+      routeSaleInflight.current.add(rsId);
+    }
+    try {
     const finalId = discountBypassRef.current ? a.id : await resolveUniqueDocId('invoices', a.id, (x) => invoices.some(i => String(i.id) === x));
     await (addInvoice as any)({ ...a, id: finalId }, ...r);
     return finalId;
+    } finally { if (rsId) setTimeout(() => routeSaleInflight.current.delete(rsId), 15000); }
   });
   const sPurchase = dg(a => `pur|${a.id}`, 120000, async (a: any, ...r: any[]) => {
     const finalId = await resolveUniqueDocId('purchases', a.id, (x) => purchases.some(p => String(p.id) === x));
     await (addPurchase as any)({ ...a, id: finalId }, ...r);
     return finalId;
   });
-  const sCollection = dg(a => `col|${a.customerCode}|${a.amount}|${a.date}|${a.paymentMethod}|${a.invoiceId || ''}|${a.notes || ''}`, 8000, addCollection);
+  const sCollection = dg(a => `col|${a.customerCode}|${a.amount}|${a.date}|${a.paymentMethod}|${a.invoiceId || ''}|${a.notes || ''}`, 8000, async (a: any, ...r: any[]) => {
+    const rsId: string = a.routeSaleId || '';
+    if (rsId) {
+      if (((latestApiRef.current.treasury as any[]) || treasury).some((t: any) => t.routeSaleId === rsId)) return;
+      if (routeSaleInflight.current.has(rsId)) return;
+      routeSaleInflight.current.add(rsId);
+    }
+    try { return await (addCollection as any)(a, ...r); }
+    finally { if (rsId) setTimeout(() => routeSaleInflight.current.delete(rsId), 15000); }
+  });
   const sTransfer = dg(a => `tr|${a.entityType}|${a.entityCode}|${a.type}|${a.amount}|${a.date}|${a.paymentMethod}|${a.notes || ''}|${a.groupId || ''}|${a.invoiceId || ''}`, 8000, addTransfer);
   const sC2S = dg(a => `c2s|${a.customerCode}|${a.supplierCode}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, addCustomerToSupplierTransfer, { success: true });
   const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}`, 8000, addExpense);
@@ -6256,6 +6280,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     instaKyrillos: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'INSTA_KYRILLOS')),
   } : balances;
 
+  latestApiRef.current = { addInvoice: sInvoice, addCollection: sCollection, deleteInvoice: gDeleteInvoice, deleteTransfer: gDeleteTransfer, rawInvoices: invoices, rawCustomers: customers, treasury, routeSales };
+
   return (
     <ERPContext.Provider value={{
       customerBalanceOf,
@@ -6268,7 +6294,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
       routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, purgeRouteSale,
-      resyncNow, lastSyncAt,
+      resyncNow, lastSyncAt, latestApi: latestApiRef,
       seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,
       currentTreasuryBalance: userScope.restricted ? sumTr(scopedTreasury) : currentTreasuryBalance,
