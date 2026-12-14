@@ -393,6 +393,9 @@ export interface DistRoute {
   date: string;
   branchId: BranchId;
   distributorName: string;
+  /** المستخدم المسؤول عن العهدة (لو المستخدم مقفول عليه "رؤية كل العُهد" مبيشوف غير عُهده) */
+  ownerUsername?: string;
+  ownerName?: string;
   loaded: RouteLoadItem[];
   returned: Record<string, number>;
   receivedCash?: number;

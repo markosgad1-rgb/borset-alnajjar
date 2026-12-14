@@ -27,10 +27,12 @@ const BR_LABEL: Record<string, string> = { MARG: 'المرج', NOZHA: 'النز�
 // ===================== عهدة جديدة =====================
 const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void; onCreated: (id: string) => void }> = ({ day, distNames, onClose, onCreated }) => {
     const erp: any = useERP();
-    const { products, saveRoute, currentUser, userScope } = erp;
+    const { products, saveRoute, currentUser, userScope, users } = erp;
     const canEditPrices = canDo(currentUser, 'price.edit');
+    const seeAllRoutes = canDo(currentUser, 'route.viewAll');
+    const [owner, setOwner] = useState('');
     const activeProducts = (products as any[]).filter(p => !p.isDeleted);
-    const [name, setName] = useState('');
+    const [name, setName] = useState(() => (!canDo(currentUser, 'route.viewAll') ? String(currentUser?.fullName || '') : ''));
     const [branch, setBranch] = useState<BranchId>(userScope?.restricted ? userScope.branch : 'MARG');
     const [qty, setQty] = useState<Record<string, string>>({});
     const [price, setPrice] = useState<Record<string, string>>({});
@@ -47,6 +49,7 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
       const id = `R${Date.now()}`;
       const r: DistRoute = {
         id, date: day, branchId: branch, distributorName: nm, loaded, returned: {}, status: 'OPEN',
+        ...(seeAllRoutes ? (owner ? { ownerUsername: owner, ownerName: String(((users as any[]) || []).find(u => u.username === owner)?.fullName || owner) } : {}) : { ownerUsername: String(currentUser?.username || ''), ownerName: String(currentUser?.fullName || currentUser?.username || '') }),
         createdAt: new Date().toISOString(), createdBy: String(currentUser?.username || ''), createdByName: String(currentUser?.fullName || currentUser?.username || '')
       };
       await saveRoute(r);
@@ -70,6 +73,14 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
               </select>
             </label>
           </div>
+          {seeAllRoutes && (
+            <label className="text-xs font-bold text-gray-600 block">المستخدم المسؤول عن العهدة (اختياري)
+              <select value={owner} onChange={e => setOwner(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
+                <option value="">— من غير تحديد (يشوفها اللي معاه صلاحية كل العُهد بس) —</option>
+                {((users as any[]) || []).filter(u => u.username !== 'admin').map(u => <option key={u.username} value={u.username}>{u.fullName || u.username}</option>)}
+              </select>
+            </label>
+          )}
           <div className="border rounded-xl overflow-hidden">
             <div className="grid grid-cols-[1fr_90px_90px] bg-gray-50 text-[11px] font-bold text-gray-600 px-3 py-2"><span>الصنف</span><span className="text-center">الكمية الخارجة</span><span className="text-center">السعر</span></div>
             {activeProducts.map(p => (
@@ -182,8 +193,10 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
 
 const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: () => void }> = ({ r, used, onClose }) => {
   const erp: any = useERP();
-  const { products, saveRoute, currentUser, routeSales, saveRouteSale } = erp;
+  const { products, saveRoute, currentUser, routeSales, saveRouteSale, users } = erp;
   const canEditPrices = canDo(currentUser, 'price.edit');
+  const canAssignOwner = canDo(currentUser, 'route.viewAll');
+  const [owner, setOwner] = useState(r.ownerUsername || '');
   const [applyDrafts, setApplyDrafts] = useState(true);
   const [branch, setBranch] = useState<BranchId>(r.branchId);
   const myRouteSales = (routeSales as RouteSale[]).filter(x => x.routeId === r.id);
@@ -215,7 +228,8 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
       const lbl = (b: string) => (b === 'NOZHA' ? 'النزهة' : 'المرج');
       if (!confirm(`تنقل العهدة من فرع ${lbl(r.branchId)} لفرع ${lbl(branch)}؟${drafts.length ? `\n${drafts.length} فاتورة/تحصيل غير معتمد هيتنقلوا للفرع الجديد، والمخزون هيتخصم من الفرع الجديد وقت الاعتماد.` : ''}`)) return;
     }
-    await saveRoute({ ...r, distributorName: nm, loaded, returned, branchId: branch });
+    const ownerPatch = canAssignOwner ? (owner ? { ownerUsername: owner, ownerName: String(((users as any[]) || []).find(u => u.username === owner)?.fullName || owner) } : { ownerUsername: '', ownerName: '' }) : {};
+    await saveRoute({ ...r, distributorName: nm, loaded, returned, branchId: branch, ...ownerPatch });
     if (branchChanged) {
       for (const d of myRouteSales.filter(x => x.status === 'DRAFT')) await saveRouteSale({ ...d, branchId: branch });
       logOp('update', `نقل عهدة الموزع ${nm} (${r.date}) من فرع ${r.branchId === 'NOZHA' ? 'النزهة' : 'المرج'} لفرع ${branch === 'NOZHA' ? 'النزهة' : 'المرج'}`, [`مسودات اتنقلت: ${myRouteSales.filter(x => x.status === 'DRAFT').length}`], r.id);
@@ -242,6 +256,14 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
       <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 space-y-3">
         <div className="flex items-center justify-between"><h3 className="font-bold text-lg text-brand-900">تعديل العهدة (البضاعة اللي خرجت)</h3><button onClick={onClose} className="p-1 rounded hover:bg-gray-100"><X size={18} /></button></div>
         <label className="text-xs font-bold text-gray-600 block">اسم الموزع<input value={name} onChange={e => setName(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" /></label>
+        {canAssignOwner && (
+          <label className="text-xs font-bold text-gray-600 block">المستخدم المسؤول عن العهدة
+            <select value={owner} onChange={e => setOwner(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
+              <option value="">— من غير تحديد (يشوفها اللي معاه صلاحية كل العُهد بس) —</option>
+              {((users as any[]) || []).filter(u => u.username !== 'admin').map(u => <option key={u.username} value={u.username}>{u.fullName || u.username}</option>)}
+            </select>
+          </label>
+        )}
         <div>
           <div className="text-xs font-bold text-gray-600 mb-1">فرع العهدة</div>
           <div className="grid grid-cols-2 gap-2">
@@ -689,7 +711,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>
           <div className="flex flex-wrap gap-2 text-xs text-gray-600"><span className="bg-gray-100 rounded-full px-3 py-1">{r.date}</span><span className="bg-gray-100 rounded-full px-3 py-1">{BR_LABEL[r.branchId]}</span></div>
           <div className="grid grid-cols-2 sm:flex gap-2">
-            <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>
+            {canDo(currentUser, 'route.editLoad') && <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>}
             <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>
             {(sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} disabled={deleting} className="disabled:opacity-60 col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
           </div>
@@ -929,7 +951,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         </div>
 
         {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
-        {showEditLoad && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
+        {showEditLoad && canDo(currentUser, 'route.editLoad') && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );
   };
@@ -948,12 +970,19 @@ export const Routes: React.FC = () => {
   const [routeId, setRouteId] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
 
-  const route: DistRoute | undefined = useMemo(() => (routes as DistRoute[]).find(r => r.id === routeId), [routes, routeId]);
-  const distNames: string[] = useMemo(() => Array.from(new Set((routes as DistRoute[]).map(r => r.distributorName).filter(Boolean))), [routes]);
+  // المستخدم اللي مقفول عليه "رؤية كل العُهد" مبيشوف ولا يسجّل غير على العُهد المسجّلة باسمه
+  const seeAll = canDo(erp.currentUser, 'route.viewAll');
+  const myUser = String(erp.currentUser?.username || '');
+  const visibleRoutes: DistRoute[] = useMemo(
+    () => seeAll ? (routes as DistRoute[]) : (routes as DistRoute[]).filter(r => (r.ownerUsername ?? r.createdBy ?? '') === myUser && myUser !== ''),
+    [routes, seeAll, myUser]
+  );
+  const route: DistRoute | undefined = useMemo(() => visibleRoutes.find(r => r.id === routeId), [visibleRoutes, routeId]);
+  const distNames: string[] = useMemo(() => Array.from(new Set(visibleRoutes.map(r => r.distributorName).filter(Boolean))), [visibleRoutes]);
 
   const listRoutes: DistRoute[] = useMemo(
-    () => (routes as DistRoute[]).filter(r => (viewMode === 'ALL' || (viewMode === 'DAY' ? r.date === day : (r.date >= rangeFrom && r.date <= rangeTo))) && (!distFilter || r.distributorName === distFilter)).sort((a, b) => (b.date.localeCompare(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))),
-    [routes, day, viewMode, rangeFrom, rangeTo, distFilter]
+    () => visibleRoutes.filter(r => (viewMode === 'ALL' || (viewMode === 'DAY' ? r.date === day : (r.date >= rangeFrom && r.date <= rangeTo))) && (!distFilter || r.distributorName === distFilter)).sort((a, b) => (b.date.localeCompare(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))),
+    [visibleRoutes, day, viewMode, rangeFrom, rangeTo, distFilter]
   );
 
   // ===================== قائمة العهد =====================
@@ -1049,7 +1078,7 @@ export const Routes: React.FC = () => {
           const left = r.loaded.reduce((a, li) => a + (li.qty - Number(r.returned?.[li.itemCode] || 0) - sales.reduce((b, s) => b + s.items.filter(i => i.itemCode === li.itemCode).reduce((c, i) => c + Number(i.quantity || 0), 0), 0)), 0);
           return (
             <button key={r.id} onClick={() => setRouteId(r.id)} className="text-right bg-white rounded-xl border border-brand-100 hover:border-brand-400 hover:shadow p-3 space-y-1">
-              <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span><span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
+              <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>{r.ownerName && seeAll && <span className="text-[11px] bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5">👤 {r.ownerName}</span>}<span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
               <div className="text-xs text-gray-600">{r.loaded.map(li => `${li.qty} ${li.itemName}`).join(' · ')}</div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-bold pt-1">
                 <span className="rounded px-2 py-0.5 bg-gray-100">{sales.length} فاتورة</span>
