@@ -152,6 +152,7 @@ self.addEventListener('fetch', (event) => {
   if (
     event.request.method !== 'GET' ||
     url.pathname === '/manifest.json' ||
+    url.pathname === '/version.json' ||
     url.pathname.endsWith('/manifest.json') ||
     url.protocol === 'chrome-extension:' ||
     url.hostname.includes('firestore.googleapis.com') ||

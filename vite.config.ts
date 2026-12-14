@@ -8,6 +8,14 @@ export default defineConfig({
   plugins: [
     react(),
     {
+      name: 'emit-version-json',
+      generateBundle() {
+        const src = fs.readFileSync(path.resolve(__dirname, 'utils/appVersion.ts'), 'utf-8')
+        const m = src.match(/APP_VERSION\s*=\s*'([^']+)'/)
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: m ? m[1] : '' }) })
+      }
+    },
+    {
       name: 'serve-manifest-json',
       configureServer(server) {
         server.middlewares.use((req, res, next) => {

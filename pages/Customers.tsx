@@ -13,19 +13,90 @@ import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas 
 import { ConsolidatedLedgerModal } from '../components/ConsolidatedLedgerModal';
 import { shareCustomerStatementPdfViaWhatsApp, shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { useDialog } from '../utils/useDialog';
+import { findForeignInvoiceEntries, ForeignEntry } from '../utils/invoiceRepair';
 import { getLinkedPaidTotal } from '../utils/linkedPayments';
 import { useBackHandler } from '../utils/backNavigation';
 import { canDo, isFullAdmin, canFeature } from '../utils/permissions';
 import { logOp, opMoney, opChange } from '../utils/auditLog';
-import { formatCustomerMovementDesc, getConsumedPaymentIndices as getConsumedPaymentIndicesUtil, getItemizedRowsForRange as getItemizedRowsUtil, getInvoiceStatementBalances, statementBalanceFields } from '../utils/customerStatement';
+import { formatCustomerMovementDesc, getConsumedPaymentIndices as getConsumedPaymentIndicesUtil, getItemizedRowsForRange as getItemizedRowsUtil, getInvoiceStatementBalances, statementBalanceFields, invoiceBelongsTo } from '../utils/customerStatement';
+
+
+const REPAIR_PM: [string, string][] = [['CASH', 'خزنة (كاش)'], ['BANK_MISR', 'بنك مصر'], ['BANK_AHLY', 'البنك الأهلي'], ['VF_CASH_AYMAN', 'فودافون كاش أيمن'], ['VF_CASH_KYRILLOS', 'فودافون كاش كيرلس'], ['INSTA_AYMAN', 'انستا أيمن'], ['INSTA_KYRILLOS', 'انستا كيرلس']];
+const RepairInvoiceModal: React.FC<{ cust: any; entry: ForeignEntry; products: any[]; treasury: any[]; onClose: () => void; onSubmit: (input: any) => Promise<{ success: boolean; message: string }> }> = ({ cust, entry, products, treasury, onClose, onSubmit }) => {
+  const [rows, setRows] = useState<{ code: string; qty: string; price: string }[]>([{ code: '', qty: '', price: '' }, { code: '', qty: '', price: '' }]);
+  const tr = treasury.find((t: any) => (t.invoiceNumber === entry.invId) && Math.abs(Number(t.credit) - entry.paid) < 0.01 && String(t.description || '').includes(cust.name));
+  const [pm, setPm] = useState<string>(tr?.paymentMethod || 'CASH');
+  const nowT = new Date();
+  const [time, setTime] = useState(`${String(nowT.getHours()).padStart(2, '0')}:${String(nowT.getMinutes()).padStart(2, '0')}`);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const want = Math.abs(entry.amount);
+  const items = rows.filter(r => r.code && Number(r.qty) > 0).map(r => {
+    const p = products.find(x => x.code === r.code);
+    return { itemCode: r.code, itemName: p?.name || r.code, quantity: Number(r.qty), price: Number(r.price) || 0 };
+  });
+  const sum = Math.round(items.reduce((a, i) => a + i.quantity * i.price, 0) * 100) / 100;
+  const ok = items.length > 0 && Math.abs(sum - want) < 0.01 && !busy;
+  const upd = (i: number, k: 'code' | 'qty' | 'price', v: string) => setRows(prev => prev.map((r, j) => j === i ? { ...r, [k]: v } : r));
+  const go = async () => {
+    setBusy(true);
+    const r = await onSubmit({ items, paymentMethod: pm, date: entry.date, time, branchId: cust.branchId || 'MARG', area: cust.area || '' });
+    setBusy(false);
+    setMsg(r.message);
+    if (r.success) setTimeout(onClose, 1200);
+  };
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-3" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] overflow-auto p-4 space-y-3" onClick={e => e.stopPropagation()} dir="rtl">
+        <h3 className="font-black text-lg text-gray-800">استرجاع فاتورة {cust.name}</h3>
+        <div className="text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-2 leading-6">
+          الرقم <b className="font-mono">{entry.invId}</b> في كشف العميل بتاع فاتورة عميل تاني ({entry.owner.customerName}). هتتسجل فاتورة العميل ده برقم جديد وتتربط بحركاته.
+          <br />مفيش أي تغيير في الرصيد ولا المخزون ولا الخزنة. الإجمالي لازم يساوي <b>{want.toLocaleString()}</b>{entry.paid > 0 ? <> (مدفوع <b>{entry.paid.toLocaleString()}</b>)</> : ' (آجل)'}.
+        </div>
+        <div className="space-y-2">
+          {rows.map((r, i) => (
+            <div key={i} className="grid grid-cols-12 gap-1.5">
+              <select value={r.code} onChange={e => upd(i, 'code', e.target.value)} className="col-span-6 border rounded-lg px-2 py-1.5 text-sm">
+                <option value="">— الصنف —</option>
+                {products.filter((p: any) => !p.isDeleted).map((p: any) => <option key={p.code} value={p.code}>{p.name}</option>)}
+              </select>
+              <input inputMode="decimal" placeholder="الكمية" value={r.qty} onChange={e => upd(i, 'qty', e.target.value)} className="col-span-3 border rounded-lg px-2 py-1.5 text-sm text-center" />
+              <input inputMode="decimal" placeholder="السعر" value={r.price} onChange={e => upd(i, 'price', e.target.value)} className="col-span-3 border rounded-lg px-2 py-1.5 text-sm text-center" />
+            </div>
+          ))}
+          <button type="button" onClick={() => setRows(p => [...p, { code: '', qty: '', price: '' }])} className="text-xs text-brand-700 font-bold">+ صنف تاني</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          {entry.paid > 0 && (
+            <label className="space-y-1"><span className="text-xs font-bold text-gray-600">حساب الدفع</span>
+              <select value={pm} onChange={e => setPm(e.target.value)} className="w-full border rounded-lg px-2 py-1.5">{REPAIR_PM.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+            </label>)}
+          <label className="space-y-1"><span className="text-xs font-bold text-gray-600">وقت الفاتورة</span>
+            <input type="time" value={time} onChange={e => setTime(e.target.value)} className="w-full border rounded-lg px-2 py-1.5" />
+          </label>
+        </div>
+        <div className={`text-sm font-bold rounded-lg px-3 py-2 ${Math.abs(sum - want) < 0.01 && items.length ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>
+          مجموع الأصناف: {sum.toLocaleString()} / المطلوب: {want.toLocaleString()}
+        </div>
+        {msg && <div className="text-sm font-bold text-gray-800 bg-gray-100 rounded-lg px-3 py-2">{msg}</div>}
+        <div className="flex gap-2 justify-end">
+          <button onClick={onClose} className="px-4 py-2 rounded-lg bg-gray-100 text-sm font-bold">إغلاق</button>
+          <button onClick={go} disabled={!ok} className="px-4 py-2 rounded-lg bg-brand-700 text-white text-sm font-bold disabled:opacity-40">{busy ? 'جاري الحفظ...' : 'استرجاع الفاتورة'}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const Customers: React.FC = () => {
   const { 
     customers, rawCustomers, userScope, addCustomer, updateCustomer, deleteCustomer, customerBalanceOf, 
     clearLedger, 
     currentUser, invoices, printInvoice, printLedger, companyLogo,
-    deleteCustomerLedgerMovement, deleteInvoice, archiveCustomerStatement, undoArchiveCustomerStatement, addTreasuryTransaction
+    deleteCustomerLedgerMovement, deleteInvoice, archiveCustomerStatement, undoArchiveCustomerStatement, addTreasuryTransaction,
+    repairForeignInvoice, products: allProducts, treasury: allTreasury
   } = useERP();
+  const [repairEntry, setRepairEntry] = useState<ForeignEntry | null>(null);
   const { confirm: askConfirm, notify, dialog } = useDialog();
 
   const canDeleteCustomers = canDo(currentUser, 'customer.delete');
@@ -566,7 +637,7 @@ export const Customers: React.FC = () => {
   // preventing duplicate entries and double-counting in the ledger.
 
   // Helper to compute itemized ledger rows by expanding sales invoices into individual egg products with optional date filter
-  const getConsumedPaymentIndices = (history: Array<{ date: string; description: string; amount: number }>) => getConsumedPaymentIndicesUtil(history, invoices);
+  const getConsumedPaymentIndices = (history: Array<{ date: string; description: string; amount: number }>) => getConsumedPaymentIndicesUtil(history, invoices, selectedCustomer);
   const getItemizedRowsForRange = (startDate?: string, endDate?: string, cust: any = selectedCustomer) => getItemizedRowsUtil(cust, invoices, startDate, endDate);
 
   const itemizedRows = useMemo(() => {
@@ -587,8 +658,8 @@ export const Customers: React.FC = () => {
           const isInv = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
           const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
           const invId = invMatch ? invMatch[1] : null;
-          const invoice = invId ? invoices.find(inv => inv.id === invId && !inv.isDeleted) : null;
-          if (isInv && invId && !invoice) return;
+          const invoice = invId ? invoices.find(inv => inv.id === invId && !inv.isDeleted && invoiceBelongsTo(selectedCustomer, inv)) : null;
+          if (isInv && invId && !invoice && !invoices.some(inv => inv.id === invId && !inv.isDeleted)) return;
           if (isInv && invoice) {
             const paid = Math.max(0, Number(invoice.paidAmount || 0));
             prior -= (invoice.total - paid);
@@ -616,8 +687,8 @@ export const Customers: React.FC = () => {
       const isInv = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
       const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
       const invId = invMatch ? invMatch[1] : null;
-      const invoice = invId ? invoices.find(inv => inv.id === invId && !inv.isDeleted) : null;
-      if (isInv && invId && !invoice) return;
+      const invoice = invId ? invoices.find(inv => inv.id === invId && !inv.isDeleted && invoiceBelongsTo(selectedCustomer, inv)) : null;
+      if (isInv && invId && !invoice && !invoices.some(inv => inv.id === invId && !inv.isDeleted)) return;
       const invPaid = (isInv && invoice) ? Math.max(0, Number(invoice.paidAmount || 0)) : 0;
 
       const isPay = h.description.includes('سداد') || h.description.includes('دفعة') || h.description.includes('تحصيل');
@@ -682,7 +753,7 @@ export const Customers: React.FC = () => {
   const [auditCode, setAuditCode] = useState<string | null>(null);
   const r2 = (n: number) => { const v = Math.round(n * 100) / 100; return Object.is(v, -0) ? 0 : v; };
   const countOrphans = (c: any): number => {
-    const activeIds = new Set(invoices.filter(i => !i.isDeleted).map(i => String(i.id)));
+    const activeIds = new Set(invoices.filter(i => !i.isDeleted && invoiceBelongsTo(c, i)).map(i => String(i.id)));
     return (c.history || []).filter((h: any) => {
       const d = String(h.description || '');
       if (!d.includes('فاتورة بيع') || d.includes('دفعة') || d.includes('إلغاء') || d.includes('تعديل فاتورة')) return false;
@@ -1478,6 +1549,20 @@ export const Customers: React.FC = () => {
                 <button type="button" onClick={() => scrollStmt(true)} className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">⬇ آخر حركة</button>
               </div>
 
+              {isFullAdmin(currentUser) && selectedCustomer && (() => {
+                const fe = findForeignInvoiceEntries(selectedCustomer, invoices);
+                if (!fe.length) return null;
+                return (
+                  <div className="mx-2 mb-2 rounded-lg border-2 border-red-300 bg-red-50 p-2 text-xs text-red-800 space-y-1">
+                    {fe.map(e => (
+                      <div key={e.index} className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold">تعارض في رقم الفاتورة {e.invId}: الحركة دي في كشف العميل بس الفاتورة بتاعة {e.owner.customerName}.</span>
+                        <button onClick={() => setRepairEntry(e)} className="bg-red-700 text-white px-2.5 py-1 rounded-md font-bold">استرجاع فاتورة العميل</button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               {/* Statement Table Area - Scrollable with Pinned Header & Footer */}
               <div ref={stmtScrollRef} className="flex-1 min-h-0 overflow-auto">
                 {viewMode === 'ITEMS' ? (
@@ -2720,6 +2805,7 @@ export const Customers: React.FC = () => {
         </div>
       )}
       {dialog}
+      {repairEntry && selectedCustomer && <RepairInvoiceModal cust={selectedCustomer} entry={repairEntry} products={allProducts as any[]} treasury={allTreasury as any[]} onClose={() => setRepairEntry(null)} onSubmit={(input) => repairForeignInvoice(selectedCustomer.code, repairEntry.invId, input)} />}
       {/* Consolidated Statement Modal */}
       <ConsolidatedLedgerModal
         isOpen={isConsolidatedModalOpen}

@@ -25,7 +25,26 @@ export const formatCustomerMovementDesc = (desc: string): string => {
   return desc;
 };
 
-export const getConsumedPaymentIndices = (history: Array<{ date: string; description: string; amount: number }>, invoices: SalesInvoice[]) => {
+
+const _norm = (x: any) => String(x ?? '').trim().toLowerCase();
+/** هل الفاتورة دي بتاعة العميل ده؟ (لو كود الفاتورة واسم العميل الاتنين مختلفين عن العميل → فاتورة عميل تاني بنفس الرقم) */
+export const invoiceBelongsTo = (cust: any, inv: any): boolean => {
+  if (!inv) return false;
+  if (!cust) return true;
+  const ic = _norm(inv.customerCode);
+  if (!ic) return true;
+  if (ic === _norm(cust.code)) return true;
+  if (inv.customerName && cust.name && _norm(inv.customerName) === _norm(cust.name)) return true;
+  return false;
+};
+/** بيدور على فاتورة العميل بالرقم، ولو الرقم لفاتورة عميل تاني بيرجّع null (الحركة تتعرض بقيمتها من حساب العميل) */
+const findOwnInvoice = (cust: any, invoices: SalesInvoice[], id: string | null) => {
+  if (!id) return null;
+  const inv = invoices.find(i => i.id === id && !i.isDeleted);
+  return inv && invoiceBelongsTo(cust, inv) ? inv : null;
+};
+
+export const getConsumedPaymentIndices = (history: Array<{ date: string; description: string; amount: number }>, invoices: SalesInvoice[], cust?: any) => {
   const consumedIndices = new Set<number>();
   // تحصيلات صفحة التحصيل دفعات مستقلة، عمرها ما تتحسب كأنها دفعة الفاتورة نفسها (وإلا بتختفي من الكشف)
   // (تحصيل من صفحة التحصيل cust_pay_ ، أو تحويل من صفحة التحويلات trans_)
@@ -43,7 +62,7 @@ export const getConsumedPaymentIndices = (history: Array<{ date: string; descrip
     const invId = invMatch ? invMatch[1] : null;
     if (!invId) continue;
 
-    const invoice = invoices.find(inv => inv.id === invId && !inv.isDeleted);
+    const invoice = cust ? findOwnInvoice(cust, invoices, invId) : invoices.find(inv => inv.id === invId && !inv.isDeleted);
     if (!invoice) continue;
     const rawPaid = Number(invoice?.paidAmount || 0);
     const invoicePaid = Math.max(0, isNaN(rawPaid) ? 0 : rawPaid);
@@ -98,7 +117,7 @@ const amountPositive = (h: any) => Number(h?.amount) > 0;
 export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], startDate?: string, endDate?: string) => {
   if (!cust || !cust.history) return [];
 
-  const consumedPaymentIndices = getConsumedPaymentIndices(cust.history, invoices);
+  const consumedPaymentIndices = getConsumedPaymentIndices(cust.history, invoices, cust);
   let priorBalance = 0;
 
   // 1. Calculate prior balance if startDate is specified
@@ -111,9 +130,10 @@ export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], sta
         const isInvoiceSale = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
         const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
         const invId = invMatch ? invMatch[1] : null;
-        const invoice = invId ? invoices.find(inv => inv.id === invId && !inv.isDeleted) : null;
+        const invoice = invId ? findOwnInvoice(cust, invoices, invId) : null;
+        const foreignInv = !invoice && !!invId && invoices.some(inv => inv.id === invId && !inv.isDeleted);
 
-        if (isInvoiceSale && invId && !invoice) continue; // Skip deleted invoice
+        if (isInvoiceSale && invId && !invoice && !foreignInv) continue; // Skip deleted invoice
         if (isInvoiceSale && invoice && invoice.items && invoice.items.length > 0) {
           const invoiceTotal = invoice.items.reduce((sum, item) => sum + (item.quantity * item.price), 0) - Math.max(0, Number((invoice as any).discount || 0));
           const invoicePaid = Math.max(0, Number(invoice.paidAmount || 0));
@@ -185,9 +205,10 @@ export const getItemizedRowsForRange = (cust: any, invoices: SalesInvoice[], sta
     const isInvoiceSale = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
     const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
     const invId = invMatch ? invMatch[1] : null;
-    const invoice = invId ? invoices.find(inv => inv.id === invId && !inv.isDeleted) : null;
+    const invoice = invId ? findOwnInvoice(cust, invoices, invId) : null;
+    const foreignInv = !invoice && !!invId && invoices.some(inv => inv.id === invId && !inv.isDeleted);
 
-    if (isInvoiceSale && invId && !invoice) continue; // Skip deleted invoice
+    if (isInvoiceSale && invId && !invoice && !foreignInv) continue; // Skip deleted invoice
 
     if (isInvoiceSale && invoice && invoice.items && invoice.items.length > 0) {
       const rawPaid = Number(invoice.paidAmount || 0);
@@ -349,7 +370,7 @@ export const statementBalanceOf = (cust: any, invoices: SalesInvoice[]): number 
 
 /** عدد حركات "فاتورة بيع" في كشف العميل اللي فاتورتها مش موجودة (الكشف بيتجاهلها) */
 export const countOrphanSales = (cust: any, invoices: SalesInvoice[]): number => {
-  const activeIds = new Set(invoices.filter(i => !i.isDeleted).map(i => String(i.id)));
+  const activeIds = new Set(invoices.filter(i => !i.isDeleted && invoiceBelongsTo(cust, i)).map(i => String(i.id)));
   return (cust?.history || []).filter((h: any) => {
     const d = String(h.description || '');
     if (!d.includes('فاتورة بيع') || d.includes('دفعة') || d.includes('إلغاء') || d.includes('تعديل فاتورة')) return false;

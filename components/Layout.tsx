@@ -9,6 +9,7 @@ import { VoiceAssistant } from './VoiceAssistant';
 import { useBackHandler } from '../utils/backNavigation';
 import { useNetworkStatus, usePendingWrites, usePersistenceOk } from '../utils/useNetworkStatus';
 import { onOfflineSave } from '../utils/connectionStatus';
+import { APP_VERSION } from '../utils/appVersion';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -26,6 +27,31 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
   const [offlineSaveToast, setOfflineSaveToast] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [newVersion, setNewVersion] = useState('');
+  useEffect(() => {
+    let stop = false;
+    const check = async () => {
+      try {
+        const r = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (!stop && j && typeof j.version === 'string' && j.version && j.version !== APP_VERSION) setNewVersion(j.version);
+      } catch { /* أوفلاين أو مفيش ملف: نتجاهل */ }
+    };
+    check();
+    const t = setInterval(check, 5 * 60 * 1000);
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+  }, []);
+  const applyNewVersion = async () => {
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.();
+      if (regs) await Promise.all(regs.map(r => r.unregister()));
+      if ((window as any).caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+    } catch { /* ignore */ }
+    window.location.reload();
+  };
   const doResync = async () => {
     if (syncing) return;
     setSyncing(true); setSyncMsg(null);
@@ -106,6 +132,11 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
         <div className="fixed top-0 left-0 right-0 bg-red-700 text-white text-sm font-bold p-2 z-50 text-center print:hidden">
           ⚠️ هذا المتصفح لا يحفظ البيانات على الجهاز (غالباً وضع التصفح الخاص). لا تعتمد على العمل أوفلاين هنا، واستخدم نافذة عادية.
         </div>
+      )}
+      {newVersion && (
+        <button type="button" onClick={applyNewVersion} className="fixed bottom-3 left-1/2 -translate-x-1/2 bg-red-600 text-white text-xs md:text-sm font-black px-4 py-2 rounded-xl shadow-2xl z-[70] print:hidden">
+          فيه نسخة جديدة ({newVersion}) — اضغط هنا للتحديث
+        </button>
       )}
       {offlineSaveToast && (
         <div className="fixed top-14 md:top-3 left-1/2 -translate-x-1/2 bg-red-600 text-white text-xs md:text-sm font-bold px-3 py-2 md:px-4 md:py-3 rounded-xl shadow-2xl z-[60] max-w-[92vw] md:max-w-xl text-center print:hidden" onClick={() => setOfflineSaveToast(null)}>
@@ -287,6 +318,12 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
              <RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />
              <span>{syncing ? 'جاري التحديث...' : syncMsg || `تحديث البيانات (آخر تحديث ${lastSyncLabel})`}</span>
            </button>
+           {newVersion && (
+             <button type="button" onClick={applyNewVersion} className="w-full bg-red-600 hover:bg-red-700 text-white py-1.5 rounded-lg text-xs font-black animate-pulse">
+               فيه نسخة جديدة ({newVersion}) — اضغط للتحديث
+             </button>
+           )}
+           <div className="text-center text-[11px] font-mono text-brand-300" dir="ltr" title="رقم نسخة البرنامج على الجهاز ده">{APP_VERSION}</div>
            {/* Backup & Restore Button */}
            {canManageBackup && (
              <button 

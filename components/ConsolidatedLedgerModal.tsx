@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, Printer, Search, Calendar, Filter, Users, Truck, Layers, ArrowUpDown, ChevronDown, CheckCircle2, AlertCircle, MessageCircle } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
+import { invoiceBelongsTo } from '../utils/customerStatement';
 import { getSupplierStatementTransactions } from '../utils/supplierStatement';
 import { shareConsolidatedStatementPdfViaWhatsApp } from '../utils/whatsapp';
 
@@ -90,7 +91,7 @@ export const ConsolidatedLedgerModal: React.FC<ConsolidatedLedgerModalProps> = (
             const isInv = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
             const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
             const invId = invMatch ? invMatch[1] : null;
-            const invoice = invId ? invoices.find(inv => inv.id === invId) : null;
+            const invoice = invId ? invoices.find(inv => inv.id === invId && invoiceBelongsTo(cust, inv)) : null;
             if (isInv && invoice && invoice.items && invoice.items.length > 0) {
               const totalItems = invoice.items.reduce((s, it) => s + (it.quantity * it.price), 0) - Math.max(0, Number((invoice as any).discount || 0));
               prior -= totalItems;
@@ -110,7 +111,7 @@ export const ConsolidatedLedgerModal: React.FC<ConsolidatedLedgerModalProps> = (
         const isInv = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
         const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
         const invId = invMatch ? invMatch[1] : null;
-        const invoice = invId ? invoices.find(inv => inv.id === invId) : null;
+        const invoice = invId ? invoices.find(inv => inv.id === invId && invoiceBelongsTo(cust, inv)) : null;
 
         if (isInv && invoice && invoice.items && invoice.items.length > 0) {
           const totalItems = invoice.items.reduce((s, it) => s + (it.quantity * it.price), 0) - Math.max(0, Number((invoice as any).discount || 0));
@@ -297,7 +298,7 @@ export const ConsolidatedLedgerModal: React.FC<ConsolidatedLedgerModalProps> = (
           const isInv = h.description.includes('فاتورة بيع') && !h.description.includes('دفعة') && !h.description.includes('إلغاء');
           const invMatch = h.description.match(/#([A-Za-z0-9-]+)/);
           const invId = invMatch ? invMatch[1] : null;
-          const invoice = invId ? invoices.find(inv => inv.id === invId) : null;
+          const invoice = invId ? invoices.find(inv => inv.id === invId && invoiceBelongsTo(cust, inv)) : null;
 
           if (isInv && invoice && invoice.items && invoice.items.length > 0) {
             invoice.items.forEach(it => {

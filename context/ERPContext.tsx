@@ -20,10 +20,11 @@ import {
 } from 'firebase/firestore';
 import { setDoc, getDoc, updateDoc, deleteDoc } from '../utils/firestoreOffline';
 import { getPendingCount } from '../utils/connectionStatus';
-import { getDocFromServer as fsGetDocFromServer, documentId as fsDocumentId } from 'firebase/firestore';
+import { getDocFromServer as fsGetDocFromServer, documentId as fsDocumentId, runTransaction as fsRunTransaction } from 'firebase/firestore';
 import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, opBranch, opChange, opItemLines, opItemDiff } from '../utils/auditLog';
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
-import { canDo, getPermLabel, canFeature } from '../utils/permissions';
+import { planForeignRepair, RepairInput } from '../utils/invoiceRepair';
+import { canDo, getPermLabel, canFeature, isFullAdmin } from '../utils/permissions';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 import { statementBalanceOf, safeToAutoAlign, getInvoiceStatementBalances } from '../utils/customerStatement';
 import { getUserScope, inScope, customerInScope, UserScope } from '../utils/userScope';
@@ -47,6 +48,7 @@ interface ERPContextType {
   isOnline: boolean;
   resyncNow: () => Promise<{ pending: number; at: number }>;
   latestApi: React.MutableRefObject<any>;
+  repairForeignInvoice: (customerCode: string, oldInvoiceId: string, input: RepairInput) => Promise<{ success: boolean; message: string; newId?: string }>;
   lastSyncAt: number;
   permissionError: boolean;
   companyLogo: string | null;
@@ -6217,6 +6219,69 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     return id;
   };
+
+  // ===== استرجاع فاتورة اتكتب عليها فاتورة تانية بنفس الرقم (أدمن بس) =====
+  // بيسجّل الفاتورة الضايعة برقم جديد، ويربط حركة العميل وحركة الخزنة بالرقم الجديد.
+  // مبيغيّرش أي رصيد ولا مخزون ولا مبلغ في الخزنة (كلهم اتحسبوا وقت الفاتورة الأصلية).
+  const repairForeignInvoice = async (customerCode: string, oldInvoiceId: string, input: RepairInput): Promise<{ success: boolean; message: string; newId?: string }> => {
+    if (!isFullAdmin(currentUser)) return { success: false, message: 'الإجراء ده للأدمن بس.' };
+    const cust = customers.find(c => (c.code || '').trim().toLowerCase() === (customerCode || '').trim().toLowerCase());
+    if (!cust) return { success: false, message: 'العميل غير موجود.' };
+    // رقم جديد فاضي فعلاً (محلياً + السيرفر) ومحجوز بالقفل
+    const nums = invoices.filter(i => /^N\d+$/.test(String(i.id))).map(i => parseInt(String(i.id).slice(1), 10));
+    let num = (nums.length ? Math.max(...nums) : 0) + 1;
+    let newId = '';
+    for (let k = 0; k < 60 && !newId; k++, num++) {
+      const cand = `N${String(num).padStart(3, '0')}`;
+      if (invoices.some(i => String(i.id) === cand)) continue;
+      try {
+        if ((await fsGetDocFromServer(doc(db, 'invoices', cand))).exists()) continue;
+        const ok = await fsRunTransaction(db, async (tx) => {
+          const lref = doc(db, 'invoiceIdLocks', cand);
+          const sn = await tx.get(lref);
+          if (sn.exists()) return false;
+          tx.set(lref, { id: cand, at: Date.now(), by: String(currentUser?.username || ''), repair: true });
+          return true;
+        });
+        if (ok) newId = cand;
+      } catch (e: any) {
+        if (String(e?.code || '') === 'permission-denied') newId = cand; else return { success: false, message: 'مقدرتش أتأكد من السيرفر، اتأكد من النت وجرّب تاني.' };
+      }
+    }
+    if (!newId) return { success: false, message: 'ملقيتش رقم فاتورة فاضي.' };
+    const plan = planForeignRepair(cust, invoices, treasury, oldInvoiceId, newId, input);
+    if (plan.error || !plan.invoice || !plan.renameHistory) return { success: false, message: plan.error || 'تعذّر التجهيز.' };
+    const ps = (plan.invoice.paymentMethod ? opPm(plan.invoice.paymentMethod) : '');
+    logOp('update', `استرجاع فاتورة ${cust.name} (كانت بنفس رقم ${oldInvoiceId}) برقم ${newId}`, [
+      `العميل: ${cust.name} (${cust.code})`,
+      `الرقم القديم المتعارض: ${oldInvoiceId} ← الرقم الجديد: ${newId}`,
+      `الإجمالي: ${opMoney(plan.invoice.total)} - المدفوع: ${opMoney(plan.invoice.paidAmount)}${ps ? ' - ' + ps : ''}`,
+      plan.treasuryNew && !plan.treasuryOld ? `إعادة تسجيل حركة الخزنة: ${opMoney(plan.treasuryNew.credit)} (${opPm(plan.treasuryNew.paymentMethod)}) لأنها كانت ناقصة` : 'حركة الخزنة اتربطت بالرقم الجديد',
+      'مفيش تغيير في رصيد العميل أو المخزون',
+      ...opItemLines(plan.invoice.items)
+    ], newId);
+    setInvoices(prev => [plan.invoice, ...prev.filter(i => i.id !== newId)]);
+    setCustomers(prev => prev.map(c => c.code === cust.code ? { ...c, history: plan.renameHistory!(c.history || []) } : c));
+    if (plan.treasuryNew) {
+      setTreasury(prev => [plan.treasuryNew!, ...prev.filter(t => t.id !== plan.treasuryOld?.id && t.id !== plan.treasuryNew!.id)]);
+    }
+    if (isOnline) {
+      try {
+        await setDoc(doc(db, 'invoices', newId), cleanDoc(plan.invoice));
+        const cref = doc(db, 'customers', cust.code);
+        const snap = await getDoc(cref);
+        if (snap.exists()) {
+          const cd = snap.data() as Customer;
+          await updateDoc(cref, cleanDoc({ history: plan.renameHistory!(cd.history || []) }));
+        }
+        if (plan.treasuryNew) {
+          await setDoc(doc(db, 'treasury', plan.treasuryNew.id), cleanDoc(plan.treasuryNew));
+          if (plan.treasuryOld && plan.treasuryOld.id !== plan.treasuryNew.id) await deleteDoc(doc(db, 'treasury', plan.treasuryOld.id));
+        }
+      } catch (e) { handleFirebaseError(e); return { success: false, message: 'حصل خطأ أثناء الحفظ على السيرفر، راجع الفاتورة والكشف.' }; }
+    }
+    return { success: true, message: `اتسجلت الفاتورة برقم ${newId}.${plan.treasuryNote ? ' (' + plan.treasuryNote + ')' : ''}`, newId };
+  };
   const latestApiRef = useRef<any>({});
   const routeSaleInflight = useRef<Set<string>>(new Set());
   const sInvoice = dg(a => `inv|${a.id}`, 120000, async (a: any, ...r: any[]) => {
@@ -6229,7 +6294,35 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       routeSaleInflight.current.add(rsId);
     }
     try {
-    const finalId = discountBypassRef.current ? a.id : await resolveUniqueDocId('invoices', a.id, (x) => invoices.some(i => String(i.id) === x));
+    let finalId = discountBypassRef.current ? a.id : await resolveUniqueDocId('invoices', a.id, (x) => invoices.some(i => String(i.id) === x));
+    // قفل رقم الفاتورة على السيرفر (إنشاء فقط): لو جهازين حاولوا ياخدوا نفس الرقم في نفس الوقت، الأول بس ياخده والتاني ياخد اللي بعده
+    if (!discountBypassRef.current && isOnline) {
+      for (let k = 0; k < 40; k++) {
+        let got = true;
+        try {
+          const lref = doc(db, 'invoiceIdLocks', finalId);
+          got = await fsRunTransaction(db, async (tx) => {
+            const sn = await tx.get(lref);
+            if (sn.exists()) return false;
+            tx.set(lref, { id: finalId, at: Date.now(), by: String(currentUser?.username || '') });
+            return true;
+          });
+        } catch (e: any) {
+          const code = String(e?.code || '');
+          if (code === 'permission-denied') { got = true; /* القفل مش مسموح في قواعد القاعدة: نكمل بفحص السيرفر اللي فات */ }
+          else {
+            // النت ضعيف/مقطوع ومقدرناش نقفل الرقم: نضيف كود الجهاز (N777-KQ) فيبقى مستحيل يتصادم حتى لو الكتابة وصلت متأخرة
+            if (!/-[A-Za-z]{2}$/.test(finalId)) finalId = `${finalId}-${getDeviceTagCtx()}`;
+            got = true;
+          }
+        }
+        if (got) break;
+        const m = finalId.match(/^([A-Za-z]*)(\d+)(-[A-Za-z]{2})?$/);
+        if (!m) break;
+        const nxt = `${m[1]}${String(parseInt(m[2], 10) + 1).padStart(m[2].length, '0')}${m[3] || ''}`;
+        finalId = await resolveUniqueDocId('invoices', nxt, (x) => invoices.some(i => String(i.id) === x));
+      }
+    }
     await (addInvoice as any)({ ...a, id: finalId }, ...r);
     return finalId;
     } finally { if (rsId) setTimeout(() => routeSaleInflight.current.delete(rsId), 15000); }
@@ -6294,7 +6387,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
       routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, purgeRouteSale,
-      resyncNow, lastSyncAt, latestApi: latestApiRef,
+      resyncNow, lastSyncAt, latestApi: latestApiRef, repairForeignInvoice,
       seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,
       currentTreasuryBalance: userScope.restricted ? sumTr(scopedTreasury) : currentTreasuryBalance,
