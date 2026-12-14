@@ -6328,7 +6328,30 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } finally { if (rsId) setTimeout(() => routeSaleInflight.current.delete(rsId), 15000); }
   });
   const sPurchase = dg(a => `pur|${a.id}`, 120000, async (a: any, ...r: any[]) => {
-    const finalId = await resolveUniqueDocId('purchases', a.id, (x) => purchases.some(p => String(p.id) === x));
+    let finalId = await resolveUniqueDocId('purchases', a.id, (x) => purchases.some(p => String(p.id) === x));
+    // قفل رقم فاتورة الشراء على السيرفر (نفس فكرة فواتير البيع): أول جهاز يحجز الرقم، والتاني ياخد اللي بعده
+    if (isOnline) {
+      for (let k = 0; k < 40; k++) {
+        let got = true;
+        try {
+          const lref = doc(db, 'purchaseIdLocks', finalId);
+          got = await fsRunTransaction(db, async (tx) => {
+            const sn = await tx.get(lref);
+            if (sn.exists()) return false;
+            tx.set(lref, { id: finalId, at: Date.now(), by: String(currentUser?.username || '') });
+            return true;
+          });
+        } catch (e: any) {
+          if (String(e?.code || '') !== 'permission-denied' && !/-[A-Za-z]{2}$/.test(finalId)) finalId = `${finalId}-${getDeviceTagCtx()}`;
+          got = true;
+        }
+        if (got) break;
+        const m = finalId.match(/^([A-Za-z]*)(\d+)(-[A-Za-z]{2})?$/);
+        if (!m) break;
+        const nxt = `${m[1]}${String(parseInt(m[2], 10) + 1).padStart(m[2].length, '0')}${m[3] || ''}`;
+        finalId = await resolveUniqueDocId('purchases', nxt, (x) => purchases.some(p => String(p.id) === x));
+      }
+    }
     await (addPurchase as any)({ ...a, id: finalId }, ...r);
     return finalId;
   });

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
+import { logOp } from '../utils/auditLog';
 import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
@@ -184,6 +185,10 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
   const { products, saveRoute, currentUser, routeSales, saveRouteSale } = erp;
   const canEditPrices = canDo(currentUser, 'price.edit');
   const [applyDrafts, setApplyDrafts] = useState(true);
+  const [branch, setBranch] = useState<BranchId>(r.branchId);
+  const myRouteSales = (routeSales as RouteSale[]).filter(x => x.routeId === r.id);
+  const hasApproved = myRouteSales.some(x => x.status === 'APPROVED');
+  const branchLocked = hasApproved || !!erp.userScope?.restricted;
   const activeProducts = (products as any[]).filter(p => !p.isDeleted);
   const extra = r.loaded.filter(li => !activeProducts.some(p => p.code === li.itemCode));
   const [name, setName] = useState(r.distributorName);
@@ -203,7 +208,18 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
     if (below.length && !confirm(`الكمية الخارجة أقل من المسجل في الفواتير لـ: ${below.map(b => b.itemName).join('، ')}. تكمل برضو؟`)) return;
     const returned: Record<string, number> = {};
     Object.keys(r.returned || {}).forEach(k => { if (loaded.some(l => l.itemCode === k)) returned[k] = r.returned[k]; });
-    await saveRoute({ ...r, distributorName: nm, loaded, returned });
+    const branchChanged = branch !== r.branchId;
+    if (branchChanged) {
+      if (branchLocked) { alert('مينفعش تغيّر الفرع دلوقتي.'); return; }
+      const drafts = myRouteSales.filter(x => x.status === 'DRAFT');
+      const lbl = (b: string) => (b === 'NOZHA' ? 'النزهة' : 'المرج');
+      if (!confirm(`تنقل العهدة من فرع ${lbl(r.branchId)} لفرع ${lbl(branch)}؟${drafts.length ? `\n${drafts.length} فاتورة/تحصيل غير معتمد هيتنقلوا للفرع الجديد، والمخزون هيتخصم من الفرع الجديد وقت الاعتماد.` : ''}`)) return;
+    }
+    await saveRoute({ ...r, distributorName: nm, loaded, returned, branchId: branch });
+    if (branchChanged) {
+      for (const d of myRouteSales.filter(x => x.status === 'DRAFT')) await saveRouteSale({ ...d, branchId: branch });
+      logOp('update', `نقل عهدة الموزع ${nm} (${r.date}) من فرع ${r.branchId === 'NOZHA' ? 'النزهة' : 'المرج'} لفرع ${branch === 'NOZHA' ? 'النزهة' : 'المرج'}`, [`مسودات اتنقلت: ${myRouteSales.filter(x => x.status === 'DRAFT').length}`], r.id);
+    }
     // تطبيق الأسعار الجديدة على الفواتير غير المعتمدة (المعتمدة ما بتتغيرش)
     if (applyDrafts && canEditPrices) {
       const changed: Record<string, number> = {};
@@ -226,6 +242,15 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
       <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 space-y-3">
         <div className="flex items-center justify-between"><h3 className="font-bold text-lg text-brand-900">تعديل العهدة (البضاعة اللي خرجت)</h3><button onClick={onClose} className="p-1 rounded hover:bg-gray-100"><X size={18} /></button></div>
         <label className="text-xs font-bold text-gray-600 block">اسم الموزع<input value={name} onChange={e => setName(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" /></label>
+        <div>
+          <div className="text-xs font-bold text-gray-600 mb-1">فرع العهدة</div>
+          <div className="grid grid-cols-2 gap-2">
+            {(['MARG', 'NOZHA'] as BranchId[]).map(b => (
+              <button key={b} type="button" disabled={branchLocked} onClick={() => setBranch(b)} className={`py-2 rounded-lg border-2 text-sm font-bold disabled:opacity-60 ${branch === b ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-gray-200 text-gray-500 bg-white'}`}>{b === 'NOZHA' ? 'النزهة' : 'المرج'}</button>
+            ))}
+          </div>
+          {hasApproved && <p className="text-[11px] text-red-600 font-bold mt-1">مينفعش تغيّر الفرع لأن فيه فواتير أو تحصيلات معتمدة على العهدة دي (اتسجلت على الفرع الحالي).</p>}
+        </div>
         <div className="border rounded-xl overflow-hidden">
           <div className="grid grid-cols-[1fr_90px_90px_70px] bg-gray-50 text-[11px] font-bold text-gray-600 px-3 py-2"><span>الصنف</span><span className="text-center">الكمية الخارجة</span><span className="text-center">السعر</span><span className="text-center">اتسجل</span></div>
           {rows.map(x => (
