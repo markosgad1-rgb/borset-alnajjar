@@ -307,23 +307,25 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
 
         {/* Sidebar Footer (Responsive & Balanced) */}
         <div className="p-2.5 lg:p-3 border-t border-brand-700 bg-brand-800 space-y-2 lg:space-y-2.5 shrink-0">
-           {/* Refresh / resync */}
-           <button
-             type="button"
-             onClick={doResync}
-             disabled={syncing}
-             title="إعادة الاتصال بالسيرفر وتحديث البيانات من غير ما تخرج من البرنامج"
-             className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white px-3 py-2 rounded-xl text-xs lg:text-sm font-bold transition-colors"
-           >
-             <RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />
-             <span>{syncing ? 'جاري التحديث...' : syncMsg || `تحديث البيانات (آخر تحديث ${lastSyncLabel})`}</span>
-           </button>
+           {/* رقم النسخة + تحديث البيانات جنب بعض (مساحة أقل) */}
+           <div className="flex items-center gap-2">
+             <div className="shrink-0 px-2 text-base lg:text-lg font-black font-mono text-white tracking-wide" dir="ltr" title="رقم نسخة البرنامج على الجهاز ده">{APP_VERSION}</div>
+             <button
+               type="button"
+               onClick={doResync}
+               disabled={syncing}
+               title={`إعادة الاتصال بالسيرفر وتحديث البيانات من غير ما تخرج من البرنامج (آخر تحديث ${lastSyncLabel})`}
+               className="flex-1 min-w-0 flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white px-2 py-1.5 rounded-lg text-xs font-bold transition-colors"
+             >
+               <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+               <span className="truncate">{syncing ? 'جاري...' : syncMsg || `تحديث (${lastSyncLabel})`}</span>
+             </button>
+           </div>
            {newVersion && (
              <button type="button" onClick={applyNewVersion} className="w-full bg-red-600 hover:bg-red-700 text-white py-1.5 rounded-lg text-xs font-black animate-pulse">
                فيه نسخة جديدة ({newVersion}) — اضغط للتحديث
              </button>
            )}
-           <div className="text-center text-[11px] font-mono text-brand-300" dir="ltr" title="رقم نسخة البرنامج على الجهاز ده">{APP_VERSION}</div>
            {/* Backup & Restore Button */}
            {canManageBackup && (
              <button 
