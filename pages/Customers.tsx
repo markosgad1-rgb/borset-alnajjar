@@ -97,6 +97,7 @@ export const Customers: React.FC = () => {
     repairForeignInvoice, products: allProducts, treasury: allTreasury
   } = useERP();
   const [repairEntry, setRepairEntry] = useState<ForeignEntry | null>(null);
+  const [conflictScanOpen, setConflictScanOpen] = useState(false);
   const { confirm: askConfirm, notify, dialog } = useDialog();
 
   const canDeleteCustomers = canDo(currentUser, 'customer.delete');
@@ -1029,6 +1030,15 @@ export const Customers: React.FC = () => {
               title="مقارنة رصيد كل عميل في القائمة برقم كشف حسابه، وإظهار أي اختلاف"
             >
               <AlertTriangle size={15} /> مراجعة الأرصدة
+            </button>
+          )}
+          {isFullAdmin(currentUser) && (
+            <button
+              onClick={() => setConflictScanOpen(true)}
+              className="flex items-center gap-1.5 bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-red-800 transition-colors shadow-xs"
+              title="فحص كل العملاء: أي حركة فاتورة في كشف عميل والفاتورة نفسها بتاعة عميل تاني"
+            >
+              <AlertTriangle size={15} /> فحص تعارض الفواتير
             </button>
           )}
         </div>
@@ -2805,6 +2815,33 @@ export const Customers: React.FC = () => {
         </div>
       )}
       {dialog}
+      {conflictScanOpen && (() => {
+        const found = (rawCustomers || customers).filter((c: any) => !c.isDeleted).flatMap((c: any) => findForeignInvoiceEntries(c, invoices).map(e => ({ c, e })));
+        return (
+          <div className="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-3" onClick={() => setConflictScanOpen(false)}>
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88vh] overflow-auto p-4 space-y-3" onClick={e => e.stopPropagation()} dir="rtl">
+              <h3 className="font-black text-lg text-gray-800">فحص تعارض الفواتير</h3>
+              <p className="text-xs text-gray-500">بيدور في كشف كل العملاء على أي حركة "فاتورة بيع" رقمها لفاتورة بتاعة عميل تاني.</p>
+              {found.length === 0 ? (
+                <div className="bg-green-50 text-green-800 font-bold rounded-lg p-3 text-sm">مفيش أي تعارض. كل فاتورة في كشف كل عميل بتاعته.</div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="bg-red-50 text-red-700 font-bold rounded-lg p-2 text-sm">لقيت {found.length} حالة:</div>
+                  {found.map(({ c, e }: any) => (
+                    <div key={c.code + e.index} className="border rounded-lg p-2 text-sm flex flex-wrap items-center gap-2">
+                      <span className="font-bold">{c.name}</span><span className="font-mono text-xs text-gray-500">({c.code})</span>
+                      <span>الفاتورة <b className="font-mono">{e.invId}</b> بتاعة <b>{e.owner.customerName}</b></span>
+                      <span className="text-gray-500">قيمة الحركة {Math.abs(e.amount).toLocaleString()}</span>
+                      <button onClick={() => { setSelectedCustomerCode(c.code); setConflictScanOpen(false); }} className="mr-auto bg-brand-700 text-white px-2.5 py-1 rounded-md text-xs font-bold">افتح العميل</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="text-left"><button onClick={() => setConflictScanOpen(false)} className="px-4 py-2 rounded-lg bg-gray-100 text-sm font-bold">إغلاق</button></div>
+            </div>
+          </div>
+        );
+      })()}
       {repairEntry && selectedCustomer && <RepairInvoiceModal cust={selectedCustomer} entry={repairEntry} products={allProducts as any[]} treasury={allTreasury as any[]} onClose={() => setRepairEntry(null)} onSubmit={(input) => repairForeignInvoice(selectedCustomer.code, repairEntry.invId, input)} />}
       {/* Consolidated Statement Modal */}
       <ConsolidatedLedgerModal
