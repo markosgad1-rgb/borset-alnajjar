@@ -20,11 +20,12 @@ import {
 } from 'firebase/firestore';
 import { setDoc, getDoc, updateDoc, deleteDoc } from '../utils/firestoreOffline';
 import { getPendingCount } from '../utils/connectionStatus';
-import { getDocFromServer as fsGetDocFromServer, documentId as fsDocumentId, runTransaction as fsRunTransaction } from 'firebase/firestore';
+import { getDocsFromServer as fsGetDocsFromServer, getDocFromServer as fsGetDocFromServer, documentId as fsDocumentId, runTransaction as fsRunTransaction } from 'firebase/firestore';
 import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, opBranch, opChange, opItemLines, opItemDiff } from '../utils/auditLog';
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
 import { planForeignRepair, RepairInput } from '../utils/invoiceRepair';
 import { canDo, getPermLabel, canFeature, isFullAdmin } from '../utils/permissions';
+import { businessKey, currentBusinessDay } from '../utils/businessDay';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 import { statementBalanceOf, safeToAutoAlign, getInvoiceStatementBalances } from '../utils/customerStatement';
 import { getUserScope, inScope, customerInScope, UserScope } from '../utils/userScope';
@@ -307,6 +308,8 @@ const STORAGE_KEYS = {
 };
 
 // Helper to recursively remove all undefined properties so Firestore never throws unsupported field value error
+// تحصيل منفصل (كاش/انستا/فودافون) اتسجّل من صفحة التحصيل ومربوط برقم فاتورة: تعديل الفاتورة ميمسحوش
+const isColTx = (t: any) => !!t && (t.source === 'COLLECTION' || /^T_COL_/.test(String(t.id || '')));
 const getTreasurySnap = async (q: any) => getDocs(q);
 
 export const cleanDoc = <T = any>(obj: T): T => {
@@ -3219,6 +3222,17 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     const oldPaid = Number(oldInvoice.paidAmount || 0);
     const newPaid = Number(newInvoiceData.paidAmount || 0);
+    {
+      // الدفعة بتفضل في يومها: لو الفاتورة عدّى عليها يوم عمل، تعديل الدفع (مبلغ/طريقة/فرع) بيتم بتحصيل مش من تعديل الفاتورة
+      const ownTx = treasury.filter(t => t.invoiceNumber === oldInvoice.id && !isColTx(t));
+      const payDay = ownTx.length ? businessKey(ownTx[0]) : businessKey(oldInvoice);
+      const payChanged = Math.abs(oldPaid - newPaid) > 0.005
+        || (newPaid > 0 && (oldInvoice.paymentMethod || 'CASH') !== (newInvoiceData.paymentMethod || 'CASH'))
+        || (newPaid > 0 && (oldInvoice.branchId || 'MARG') !== (newInvoiceData.branchId || 'MARG'));
+      if (payChanged && payDay && payDay !== currentBusinessDay()) {
+        throw new Error('الفاتورة دي عدّى عليها يوم عمل، فمينفعش تعدّل الدفع (المبلغ أو الطريقة أو الفرع) من هنا عشان الدفعة تفضل في يومها والخزنة متتلخبطش. سجّل الفرق من صفحة «التحصيل»، وتقدر تعدّل الكميات عادي والدفعة هتفضل زي ما هي.');
+      }
+    }
     const oldRemaining = oldInvoice.total - oldPaid;
     const newRemaining = newInvoiceData.total - newPaid;
     // If old remaining debt was 1000 and new remaining debt is 800, customer balance increases by +200.
@@ -3296,8 +3310,22 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const oldBranch: BranchId = oldInvoice.branchId || 'MARG';
     const newBranch: BranchId = newInvoiceData.branchId || 'MARG';
 
+    // لو المبلغ المدفوع وطريقته والفرع ما اتغيروش: حركة الخزنة تفضل مكانها بوقتها ورقمها من غير أي مسح أو إعادة تسجيل (تعديل الكميات بس)
+    const payUnchanged = newPaid > 0 && Math.abs(oldPaid - newPaid) < 0.005
+      && (oldInvoice.paymentMethod || 'CASH') === (newInvoiceData.paymentMethod || 'CASH') && oldBranch === newBranch;
+    const keepDesc = newPaid >= newInvoiceData.total
+      ? `تحصيل كلي فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة]`
+      : `تحصيل دفعة من فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة - متبقي: ${newRemaining.toLocaleString()}]`;
+    const ownTxLocal = treasury.filter(t => t.invoiceNumber === oldInvoice.id && !isColTx(t));
+    const keepLocal = payUnchanged && ownTxLocal.length >= 1;
+    const keepId = keepLocal ? [...ownTxLocal].sort((x, y) => String(x.id).localeCompare(String(y.id)))[0].id : '';
+
     setTreasury(prev => {
-      const withoutOld = prev.filter(t => t.invoiceNumber !== oldInvoice.id);
+      if (keepLocal) {
+        return prev.filter(t => t.invoiceNumber !== oldInvoice.id || isColTx(t) || t.id === keepId)
+          .map(t => (t.id === keepId ? { ...t, description: keepDesc } : t));
+      }
+      const withoutOld = prev.filter(t => t.invoiceNumber !== oldInvoice.id || isColTx(t));
       if (newPaid > 0) {
         const tId = `T_INV_${oldInvoice.id}_${Date.now()}`;
         const desc = newPaid >= newInvoiceData.total
@@ -3395,17 +3423,31 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
 
         // Handle Treasury Update/Reconciliation
-        const qTreasury = query(collection(db, 'treasury'));
-        const snap = await getTreasurySnap(qTreasury);
-        const oldTxDocs = snap.docs.filter(d => (d.data() as TreasuryTransaction).invoiceNumber === oldInvoice.id);
+        // نقرأ من السيرفر مباشرة (مش من الكاش) عشان نلاقي كل حركات الفاتورة حتى لو اتسجلت من جهاز تاني قبل شوية
+        const invTxQuery = query(collection(db, 'treasury'), where('invoiceNumber', '==', oldInvoice.id));
+        let oldTxDocs: any[];
+        try { oldTxDocs = (await fsGetDocsFromServer(invTxQuery)).docs.filter(d => !isColTx({ id: d.id, ...(d.data() as any) })); }
+        catch {
+          const qTreasury = query(collection(db, 'treasury'));
+          const snap = await getTreasurySnap(qTreasury);
+          oldTxDocs = snap.docs.filter(d => (d.data() as TreasuryTransaction).invoiceNumber === oldInvoice.id && !isColTx({ id: d.id, ...(d.data() as any) }));
+        }
         
+        // الدفعة ما اتغيرتش: نسيب أقدم حركة مكانها (نحدّث البيان بس) ونمسح أي تكرار، ومن غير ما نسجّل حاجة جديدة
+        let keptOnServer = false;
+        if (payUnchanged && oldTxDocs.length >= 1) {
+          const sorted = [...oldTxDocs].sort((x: any, y: any) => String(x.id).localeCompare(String(y.id)));
+          try { await updateDoc(sorted[0].ref, { description: keepDesc }); keptOnServer = true; } catch { keptOnServer = false; }
+          if (keptOnServer) { for (const extra of sorted.slice(1)) await deleteDoc(extra.ref); }
+        }
+
         // Delete old treasury docs for this invoice
-        for (const tDoc of oldTxDocs) {
+        if (!keptOnServer) for (const tDoc of oldTxDocs) {
           await deleteDoc(tDoc.ref);
         }
 
         // If new invoice has payment, add new treasury doc
-        if (newPaid > 0) {
+        if (newPaid > 0 && !keptOnServer) {
           const tId = `T_INV_${oldInvoice.id}_${Date.now()}`;
           const desc = newPaid >= newInvoiceData.total
             ? `تحصيل كلي فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة]`
@@ -3423,6 +3465,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             description: desc
           };
           await setDoc(doc(db, 'treasury', tId), cleanDoc(newTx));
+          // فحص تاني بعد الكتابة: لو جهاز تاني كتب حركة لنفس الفاتورة في نفس اللحظة نمسح الزيادة ونسيب الحركة دي بس
+          try {
+            const again = await fsGetDocsFromServer(invTxQuery);
+            for (const d of again.docs) {
+              if (d.id !== tId && !isColTx({ id: d.id, ...(d.data() as any) })) await deleteDoc(d.ref);
+            }
+          } catch { /* لو السيرفر مش متاح نكمل — زرار فحص الحركات المكررة في الخزنة بيصلّحها */ }
         }
 
         // Adjust Inventory
