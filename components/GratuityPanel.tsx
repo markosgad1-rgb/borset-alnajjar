@@ -13,8 +13,14 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const sum = useMemo(() => gratuitySummary(invoices, treasury, gratuityStart || {}), [invoices, treasury, gratuityStart]);
   const total = { collected: sum.MARG.collected + sum.NOZHA.collected, paid: sum.MARG.paid + sum.NOZHA.paid, remaining: sum.MARG.remaining + sum.NOZHA.remaining };
 
-  const [month, setMonth] = useState(currentBusinessDay().slice(0, 7));
-  const daily = useMemo(() => gratuityDaily(invoices, month), [invoices, month]);
+  const today = currentBusinessDay();
+  const [from, setFrom] = useState(today.slice(0, 7) + '-01');
+  const [to, setTo] = useState(today);
+  const daily = useMemo(() => gratuityDaily(invoices, from, to), [invoices, from, to]);
+  const shiftDay = (k: string, n: number) => { const [y, m, d] = k.split('-').map(Number); const dt = new Date(y, m - 1, d + n); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`; };
+  const monthStart = (k: string, back = 0) => { const [y, m] = k.split('-').map(Number); const dt = new Date(y, m - 1 - back, 1); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-01`; };
+  const monthEnd = (k: string, back = 0) => { const [y, m] = k.split('-').map(Number); const dt = new Date(y, m - back, 0); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`; };
+  const preset = (a: string, b: string) => { setFrom(a); setTo(b); };
 
   const [payBranch, setPayBranch] = useState<GBranch>('MARG');
   const [payAmt, setPayAmt] = useState('');
@@ -103,20 +109,28 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           </div>
 
           <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <div className="text-sm font-bold">التفصيل اليومي</div>
-              <input type="month" value={month} onChange={e => setMonth(e.target.value)} className="border rounded-lg px-2 py-1 text-sm mr-auto" />
+            <div className="text-sm font-bold mb-2">التفصيل اليومي (فلتر بفترة)</div>
+            <div className="flex flex-wrap items-center gap-2 mb-2 text-xs">
+              <label className="flex items-center gap-1">من <input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} className="border rounded-lg px-2 py-1 text-sm" /></label>
+              <label className="flex items-center gap-1">إلى <input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} className="border rounded-lg px-2 py-1 text-sm" /></label>
+            </div>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              <button type="button" onClick={() => preset(today, today)} className="text-xs font-bold px-2.5 py-1 rounded-full border bg-white">النهارده</button>
+              <button type="button" onClick={() => preset(shiftDay(today, -6), today)} className="text-xs font-bold px-2.5 py-1 rounded-full border bg-white">آخر 7 أيام</button>
+              <button type="button" onClick={() => preset(monthStart(today), today)} className="text-xs font-bold px-2.5 py-1 rounded-full border bg-white">الشهر الحالي</button>
+              <button type="button" onClick={() => preset(monthStart(today, 1), monthEnd(today, 1))} className="text-xs font-bold px-2.5 py-1 rounded-full border bg-white">الشهر اللي فات</button>
+              <button type="button" onClick={() => preset('', '')} className="text-xs font-bold px-2.5 py-1 rounded-full border bg-white">الكل</button>
             </div>
             <div className="overflow-x-auto border rounded-xl">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 text-xs"><tr><th className="p-2 text-right">اليوم</th><th className="p-2">المرج</th><th className="p-2">النزهة</th><th className="p-2">الإجمالي</th></tr></thead>
                 <tbody>
-                  {daily.rows.length === 0 && <tr><td colSpan={4} className="p-4 text-center text-gray-400">مفيش إكرامية في الشهر ده</td></tr>}
+                  {daily.rows.length === 0 && <tr><td colSpan={4} className="p-4 text-center text-gray-400">مفيش إكرامية في الفترة دي</td></tr>}
                   {daily.rows.map(r => (
                     <tr key={r.day} className="border-t text-center"><td className="p-2 text-right font-mono">{r.day}</td><td className="p-2 font-mono">{fmt(r.MARG)}</td><td className="p-2 font-mono">{fmt(r.NOZHA)}</td><td className="p-2 font-mono font-bold">{fmt(r.total)}</td></tr>
                   ))}
                 </tbody>
-                {daily.rows.length > 0 && <tfoot className="bg-amber-50 font-black text-center"><tr><td className="p-2 text-right">إجمالي الشهر</td><td className="p-2 font-mono">{fmt(daily.totals.MARG)}</td><td className="p-2 font-mono">{fmt(daily.totals.NOZHA)}</td><td className="p-2 font-mono">{fmt(daily.totals.total)}</td></tr></tfoot>}
+                {daily.rows.length > 0 && <tfoot className="bg-amber-50 font-black text-center"><tr><td className="p-2 text-right">إجمالي الفترة</td><td className="p-2 font-mono">{fmt(daily.totals.MARG)}</td><td className="p-2 font-mono">{fmt(daily.totals.NOZHA)}</td><td className="p-2 font-mono">{fmt(daily.totals.total)}</td></tr></tfoot>}
               </table>
             </div>
           </div>

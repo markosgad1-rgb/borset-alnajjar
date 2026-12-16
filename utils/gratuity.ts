@@ -38,12 +38,12 @@ export function gratuitySummary(invoices: any[], treasury: any[], start: GStart)
 
 export interface DayRow { day: string; MARG: number; NOZHA: number; total: number }
 
-/** تفصيل يومي (بيوم العمل 8ص→8ص) لشهر معيّن YYYY-MM — مستقل عن المسح */
-export function gratuityDaily(invoices: any[], month: string): { rows: DayRow[]; totals: Record<GBranch | 'total', number> } {
+/** تفصيل يومي (بيوم العمل 8ص→8ص) لفترة من/إلى (YYYY-MM-DD، شاملة الطرفين) — مستقل عن المسح */
+export function gratuityDaily(invoices: any[], from: string, to: string): { rows: DayRow[]; totals: Record<GBranch | 'total', number> } {
   const m = new Map<string, DayRow>();
   for (const inv of invoices) {
     const g = invGratuity(inv); if (!g) continue;
-    const day = businessKey(inv); if (!day || day.slice(0, 7) !== month) continue;
+    const day = businessKey(inv); if (!day || (from && day < from) || (to && day > to)) continue;
     const row = m.get(day) || { day, MARG: 0, NOZHA: 0, total: 0 };
     row[gBranchOf(inv)] += g; row.total += g; m.set(day, row);
   }
