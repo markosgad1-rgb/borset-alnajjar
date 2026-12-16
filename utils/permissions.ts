@@ -85,6 +85,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('treasury.editEntry', 'تعديل تحصيل / تحويل (المبلغ، الحساب، التاريخ، الملاحظات)', () => false),
     ac('treasury.manage', 'تحويل نقدية بين الإدارات / رصيد افتتاحي', p => !!p.canManageTreasury),
     ac('treasury.clear', 'تصفير الخزنة', p => !!p.canDeleteLedgers),
+    ac('treasury.gratuity', 'إكرامية العمال (بند 116): رؤية الرصيد والتفاصيل وصرفها ومسح الرصيد', () => false),
     ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),
   ]},
   { title: 'المساعد الذكي', items: [

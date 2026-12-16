@@ -21,6 +21,8 @@ import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas 
 import { useBackHandler } from '../utils/backNavigation';
 import { canDo } from '../utils/permissions';
 import { TreasuryAccountsPanel } from '../components/TreasuryAccountsPanel';
+import { GratuityPanel } from '../components/GratuityPanel';
+import { gratuitySummary } from '../utils/gratuity';
 
 export const Treasury: React.FC = () => {
   const { 
@@ -40,13 +42,16 @@ export const Treasury: React.FC = () => {
     adjustTreasuryClose,
     companyLogo,
     invoices,
-    addTreasuryTransaction
+    addTreasuryTransaction,
+    gratuityStart
   } = useERP();
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>('ALL');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | PaymentMethod>('ALL');
   const [showAccountsPanel, setShowAccountsPanel] = useState(false);
+  const [showGrat, setShowGrat] = useState(false);
+  const canGrat = canDo(currentUser, 'treasury.gratuity');
   const [searchText, setSearchText] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -401,6 +406,8 @@ export const Treasury: React.FC = () => {
     return 'text-emerald-700 bg-emerald-50';
   };
 
+  const gratSum = useMemo(() => canGrat ? gratuitySummary(invoices, treasury, gratuityStart || {}) : { MARG: { collected: 0, paid: 0, remaining: 0 }, NOZHA: { collected: 0, paid: 0, remaining: 0 } }, [canGrat, invoices, treasury, gratuityStart]);
+
   return (
     <div className="space-y-6">
       
@@ -480,8 +487,9 @@ export const Treasury: React.FC = () => {
         </div>
       </div>
 
+      {showGrat && canGrat && <GratuityPanel onClose={() => setShowGrat(false)} />}
       {/* Primary Branch Treasury Balances */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className={`grid grid-cols-1 md:grid-cols-3 ${canGrat ? 'lg:grid-cols-4' : ''} gap-4`}>
         {/* Marg Treasury Card */}
         <div 
           onClick={() => setSelectedBranchFilter('MARG')}
@@ -556,6 +564,18 @@ export const Treasury: React.FC = () => {
             </h3>
           </div>
         </div>
+        {canGrat && (
+          <div onClick={() => setShowGrat(true)} className="p-5 rounded-xl border bg-amber-50 border-amber-300 hover:bg-amber-100/70 transition-all cursor-pointer">
+            <div className="flex justify-between items-start mb-2">
+              <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5"><Banknote size={16} className="text-amber-600" /> إكرامية العمال</span>
+              <span className="text-[11px] font-mono bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full font-bold">116</span>
+            </div>
+            <div className="mt-3">
+              <span className="text-xs text-gray-500 block mb-1">الرصيد المستحق (الفرعين):</span>
+              <h3 className="text-2xl font-black font-mono text-amber-800" dir="ltr">{(gratSum.MARG.remaining + gratSum.NOZHA.remaining).toLocaleString()} <span className="text-xs text-gray-500 font-sans">ج.م</span></h3>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Account Sub-Balances */}

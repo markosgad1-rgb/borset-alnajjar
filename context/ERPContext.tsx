@@ -53,6 +53,8 @@ interface ERPContextType {
   lastSyncAt: number;
   permissionError: boolean;
   companyLogo: string | null;
+  gratuityStart: { MARG?: number; NOZHA?: number };
+  resetGratuity: (scope: 'ALL' | 'MARG' | 'NOZHA') => Promise<void>;
   
   // Auth
   login: (username: string, password: string) => Promise<{ ok: boolean; message?: string }>;
@@ -485,6 +487,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (syncedRef.current.s && syncedRef.current.p && syncedRef.current.t) setHealReady(true);
   };
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
+  const [gratuityStart, setGratuityStart] = useState<{ MARG?: number; NOZHA?: number }>({});
 
   // Calculate Balances dynamically
   const currentTreasuryBalance = treasury.reduce((acc, t) => acc + (t.credit - t.debit), 0);
@@ -533,6 +536,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
            if (docSnap.exists()) {
              const data = docSnap.data();
              if (data.logo) setCompanyLogo(data.logo);
+             if (data.gratuityStart && typeof data.gratuityStart === 'object') setGratuityStart(data.gratuityStart);
            }
         }, handleSnapshotError));
 
@@ -4641,6 +4645,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
      }
   };
 
+  // مسح رصيد إكرامية العمال: بيبدأ العدّ من دلوقتي. مفيش فواتير ولا حركات خزنة بتتمسح (الصرف المسجّل قبل كده يفضل في الخزنة)
+  const resetGratuity = async (scope: 'ALL' | 'MARG' | 'NOZHA') => {
+    const nowMs = Date.now();
+    const next = { ...gratuityStart, ...(scope === 'ALL' ? { MARG: nowMs, NOZHA: nowMs } : { [scope]: nowMs }) };
+    logOp('update', `مسح رصيد إكرامية العمال (${scope === 'ALL' ? 'الفرعين' : scope === 'MARG' ? 'المرج' : 'النزهة'})`, [`بداية العدّ الجديدة: ${new Date(nowMs).toLocaleString('en-GB')}`]);
+    setGratuityStart(next);
+    if (isOnline) { try { await setDoc(doc(db, 'settings', 'general'), { gratuityStart: next }, { merge: true }); } catch (e) { handleFirebaseError(e); } }
+  };
+
   const addOpeningBalance = async (data: { branchId?: BranchId; amount: number; date: string; paymentMethod: PaymentMethod; notes?: string }) => {
      logOp('create', `إضافة رصيد افتتاحي للخزنة ${opMoney(data.amount)}`, [
        `المبلغ: ${opMoney(data.amount)}`, `الحساب: ${opPm(data.paymentMethod)}`, `الفرع: ${opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
@@ -6451,7 +6464,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     <ERPContext.Provider value={{
       customerBalanceOf,
       rawCustomers: customers, rawInvoices: invoices, rawPurchases: purchases, userScope,
-      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo,
+      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity,
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice,
