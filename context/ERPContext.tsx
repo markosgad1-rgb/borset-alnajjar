@@ -54,7 +54,7 @@ interface ERPContextType {
   permissionError: boolean;
   companyLogo: string | null;
   gratuityStart: { MARG?: number; NOZHA?: number };
-  resetGratuity: (scope: 'ALL' | 'MARG' | 'NOZHA') => Promise<void>;
+  resetGratuity: (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => Promise<void>;
   
   // Auth
   login: (username: string, password: string) => Promise<{ ok: boolean; message?: string }>;
@@ -4646,8 +4646,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // مسح رصيد إكرامية العمال: بيبدأ العدّ من دلوقتي. مفيش فواتير ولا حركات خزنة بتتمسح (الصرف المسجّل قبل كده يفضل في الخزنة)
-  const resetGratuity = async (scope: 'ALL' | 'MARG' | 'NOZHA') => {
-    const nowMs = Date.now();
+  const resetGratuity = async (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => {
+    const nowMs = fromMs && fromMs > 1.4e12 ? fromMs : Date.now();
     const next = { ...gratuityStart, ...(scope === 'ALL' ? { MARG: nowMs, NOZHA: nowMs } : { [scope]: nowMs }) };
     logOp('update', `مسح رصيد إكرامية العمال (${scope === 'ALL' ? 'الفرعين' : scope === 'MARG' ? 'المرج' : 'النزهة'})`, [`بداية العدّ الجديدة: ${new Date(nowMs).toLocaleString('en-GB')}`]);
     setGratuityStart(next);

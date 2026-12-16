@@ -21,6 +21,8 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [payNote, setPayNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [resetScope, setResetScope] = useState<'ALL' | GBranch>('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const noReset = !gratuityStart || (!gratuityStart.MARG && !gratuityStart.NOZHA);
 
   const payouts = useMemo(() => (treasury as any[]).filter(t => t.source === 'GRATUITY')
     .sort((a, b) => entryMs(b) - entryMs(a)).slice(0, 30), [treasury]);
@@ -45,8 +47,11 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   const doReset = async () => {
     const label = resetScope === 'ALL' ? 'الفرعين' : BR[resetScope];
-    if (!window.confirm(`مسح رصيد الإكرامية (${label}) والبدء من الصفر؟\nمفيش فواتير ولا حركات خزنة هتتمسح، والعدّ الجديد بيبدأ من دلوقتي.`)) return;
-    await resetGratuity(resetScope);
+    let fromMs: number | undefined;
+    if (fromDate) { const [y, m, d] = fromDate.split('-').map(Number); fromMs = new Date(y, m - 1, d, 8, 0, 0).getTime(); }
+    if (!window.confirm(`ابدأ عدّ رصيد الإكرامية (${label}) ${fromDate ? `من يوم ${fromDate} الساعة 8 ص` : 'من دلوقتي'}؟\nمفيش فواتير ولا حركات خزنة هتتمسح.`)) return;
+    await resetGratuity(resetScope, fromMs);
+    setFromDate('');
   };
 
   const Card = ({ b }: { b: GBranch }) => (
@@ -77,6 +82,7 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <div className="text-[11px] text-gray-300 mt-1">اتجمع {fmt(total.collected)} − اتصرف {fmt(total.paid)}</div>
               </div>
             </div>
+            {noReset && <div className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-2">لسه ما عملتش «مسح» ولا حددت بداية، فالرصيد ده بيجمع إكرامية كل الفواتير من أول ما التطبيق اشتغل. حدّد من أسفل اليوم اللي عايز تبدأ العدّ منه (مثلًا أول الشهر).</div>}
             <div className="text-[11px] text-gray-500 mt-2">الرصيد بيتحسب من الفواتير مباشرة، وإقفال الخزنة مبيأثرش عليه. بيتصفّر بس لما تدوس «مسح الرصيد».</div>
           </div>
 
@@ -132,11 +138,12 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           )}
 
           <div className="rounded-xl border border-red-200 bg-red-50/60 p-3 flex flex-wrap items-center gap-2">
-            <div className="text-sm font-bold">مسح الرصيد (بداية عدّ جديدة)</div>
+            <div className="text-sm font-bold">بداية عدّ جديدة / مسح الرصيد</div>
+            <label className="text-xs text-gray-600 flex items-center gap-1">ابدأ من يوم <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="border rounded-lg px-2 py-1 text-sm bg-white" /> <span className="text-gray-400">(فاضي = من دلوقتي)</span></label>
             <select value={resetScope} onChange={e => setResetScope(e.target.value as any)} className="border rounded-lg px-2 py-1.5 text-sm bg-white mr-auto">
               <option value="ALL">الفرعين</option><option value="MARG">المرج</option><option value="NOZHA">النزهة</option>
             </select>
-            <button type="button" onClick={doReset} className="flex items-center gap-1.5 text-sm font-bold px-3 py-2 rounded-lg bg-red-600 text-white"><Trash2 size={14} />مسح الرصيد</button>
+            <button type="button" onClick={doReset} className="flex items-center gap-1.5 text-sm font-bold px-3 py-2 rounded-lg bg-red-600 text-white"><Trash2 size={14} />ابدأ العدّ</button>
           </div>
         </div>
       </div>
