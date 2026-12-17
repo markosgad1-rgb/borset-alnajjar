@@ -122,6 +122,7 @@ interface ERPContextType {
     notes?: string;
     branchId?: BranchId;
     crossBranch?: boolean;
+    sub?: boolean;
   }) => Promise<void>;
   addTreasuryTransaction: (data: Omit<TreasuryTransaction, 'id' | 'balance'> & { id?: string }) => Promise<TreasuryTransaction>;
   addTransfer: (data: {
@@ -273,7 +274,7 @@ interface ERPContextType {
   clearTreasury: () => Promise<boolean>;
   findDuplicateTreasury: () => { key: string; keep: TreasuryTransaction; extras: TreasuryTransaction[] }[];
   removeTreasuryTransactions: (ids: string[]) => Promise<number>;
-  closeTreasuryDay: (data: { scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => Promise<{ closed: number; opened: number; groupId: string }>;
+  closeTreasuryDay: (data: { sub?: boolean; scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => Promise<{ closed: number; opened: number; groupId: string }>;
   undoTreasuryClose: (groupId: string) => Promise<number>;
   adjustTreasuryClose: (id: string, newAmount: number) => Promise<boolean>;
   exportBackupData: () => SystemBackup;
@@ -4095,6 +4096,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     branchId?: BranchId;
     crossBranch?: boolean;
     routeSaleId?: string;
+    sub?: boolean;
   }) => {
     const { customerCode, invoiceId, amount, date, paymentMethod, notes } = data;
     // تحصيل من عميل مسجّل في فرع تاني: الخزنة على فرع التحصيل، والرصيد على كشف العميل الأصلي
@@ -4131,7 +4133,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const cleanCode = (customerCode || '').trim();
     const customer = customers.find(c => c.code.toLowerCase() === cleanCode.toLowerCase());
     const displayName = customer?.name || data.customerName || cleanCode;
-    const branchId: BranchId = colBranchOverride || customer?.branchId || 'MARG';
+    // مستخدم عليه «الخزنة الفرعية بالإجبار»: تحصيله كله ينزل في خزنة المرج الفرعية، مهما كان فرع العميل
+    const forceSub = canDo(currentUser, 'treasury.subOnly') || (!!data.sub && canDo(currentUser, 'treasury.subChoose'));
+    const branchId: BranchId = forceSub ? 'MARG' : (colBranchOverride || customer?.branchId || 'MARG');
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]
     let description = `تحصيل من عميل: ${displayName} (${cleanCode})`;
@@ -4171,6 +4175,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await addTreasuryTransaction({
       id: tId,
       branchId,
+      ...(forceSub ? { subId: 'WS' } : {}),
       type: 'INCOME',
       amount: amount,
       credit: amount,
@@ -5007,28 +5012,29 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // إقفال اليوم: بيسجّل حركة "إقفال" لكل حساب رصيده مش صفر (بالعكس) فالرصيد يبقى صفر، من غير ما يمسح أي سجل.
   // وبعدها (اختياري) حركة "رصيد افتتاحي" لبداية اليوم. الحركتين معلّمين source DAY_CLOSE / DAY_OPEN عشان مايدخلوش في إجمالي الوارد/الصادر.
-  const closeTreasuryDay = async (data: { scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => {
+  const closeTreasuryDay = async (data: { sub?: boolean; scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => {
     const r2 = (n: number) => Math.round(n * 100) / 100;
     const now = Date.now();
     const groupId = `CLOSE_${now}`;
     const day = data.date || new Date().toISOString().split('T')[0];
     const timeStr = new Date().toTimeString().split(' ')[0];
     const fullDate = day.includes(':') ? day : `${day} ${timeStr}`;
-    const branches: BranchId[] = data.scopeBranch === 'ALL' ? ['MARG', 'NOZHA'] : [data.scopeBranch];
+    const isSub = !!data.sub;
+    const branches: BranchId[] = isSub ? ['MARG'] : (data.scopeBranch === 'ALL' ? ['MARG', 'NOZHA'] : [data.scopeBranch]);
     const docs: TreasuryTransaction[] = [];
     let seq = 0;
     for (const b of branches) {
       for (const pm of data.accounts) {
         const bal = r2(treasury
-          .filter(t => (t.branchId || 'MARG') === b && (t.paymentMethod || 'CASH') === pm)
+          .filter(t => (t.branchId || 'MARG') === b && (t.paymentMethod || 'CASH') === pm && !!(t as any).subId === isSub)
           .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0));
         if (bal === 0) continue;
         seq++;
         docs.push({
-          id: `CLS${now}_${b}_${pm}`, branchId: b, date: fullDate,
+          id: `CLS${now}_${b}_${pm}${isSub ? '_S' : ''}`, branchId: b, date: fullDate, ...(isSub ? { subId: 'WS' } : {}),
           credit: bal < 0 ? -bal : 0, debit: bal > 0 ? bal : 0, balance: 0,
           paymentMethod: pm, source: 'DAY_CLOSE', groupId, amount: Math.abs(bal),
-          description: `إقفال اليوم - تصفير رصيد ${opPm(pm)}${data.notes ? ` - ${data.notes}` : ''}`,
+          description: `إقفال ${isSub ? 'الخزنة الفرعية' : 'اليوم'} - تصفير رصيد ${opPm(pm)}${data.notes ? ` - ${data.notes}` : ''}`,
           createdAt: new Date(now).toISOString(), timestamp: now + seq
         } as TreasuryTransaction);
       }
@@ -5040,7 +5046,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (amt <= 0) continue;
       seq++; opened++;
       docs.push({
-        id: `OPN${now}_${data.openingBranch}_${pm}`, branchId: data.openingBranch, date: fullDate,
+        id: `OPN${now}_${data.openingBranch}_${pm}${isSub ? '_S' : ''}`, branchId: isSub ? 'MARG' : data.openingBranch, date: fullDate, ...(isSub ? { subId: 'WS' } : {}),
         credit: amt, debit: 0, balance: 0, paymentMethod: pm, source: 'DAY_OPEN', groupId, amount: amt,
         description: `رصيد افتتاحي - بداية يوم${data.notes ? ` - ${data.notes}` : ''}`,
         createdAt: new Date(now).toISOString(), timestamp: now + 1000 + seq

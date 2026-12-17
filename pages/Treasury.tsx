@@ -22,6 +22,7 @@ import { useBackHandler } from '../utils/backNavigation';
 import { canDo } from '../utils/permissions';
 import { TreasuryAccountsPanel } from '../components/TreasuryAccountsPanel';
 import { GratuityPanel } from '../components/GratuityPanel';
+import { SubTreasuryPanel } from '../components/SubTreasuryPanel';
 import { gratuitySummary } from '../utils/gratuity';
 
 export const Treasury: React.FC = () => {
@@ -51,6 +52,13 @@ export const Treasury: React.FC = () => {
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | PaymentMethod>('ALL');
   const [showAccountsPanel, setShowAccountsPanel] = useState(false);
   const [showGrat, setShowGrat] = useState(false);
+  // الخزنة الفرعية (جوه خزنة المرج): حركات عليها subId. بتفضل محسوبة في إجمالي المرج، وبتتعرض/تتقفل لوحدها
+  const [scopeFilter, setScopeFilter] = useState<'ALL' | 'MAIN' | 'SUB'>('ALL');
+  const subTxs = useMemo(() => (treasury as any[]).filter(t => !!t.subId), [treasury]);
+  const subBal = useMemo(() => Math.round(subTxs.reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0) * 100) / 100, [subTxs]);
+  const showSub = subTxs.length > 0 || canDo(currentUser, 'treasury.subOnly');
+  const [closeSub, setCloseSub] = useState(false);
+  const [showSubPanel, setShowSubPanel] = useState(false);
   const canGrat = canDo(currentUser, 'treasury.gratuity');
   const [searchText, setSearchText] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -136,7 +144,7 @@ export const Treasury: React.FC = () => {
     closeAccounts.forEach(a => { const v = parseNumberFromCommas(closeOpenings[a] || ''); if (v > 0) openings[a] = v; });
     setCloseBusy(true);
     try {
-      const r = await closeTreasuryDay({ scopeBranch: closeBranch, accounts: closeAccounts, openings, openingBranch: closeBranch === 'ALL' ? closeOpenBranch : closeBranch, date: closeDate, notes: closeNotes.trim() || undefined });
+      const r = await closeTreasuryDay({ sub: closeSub, scopeBranch: closeSub ? 'MARG' : closeBranch, accounts: closeAccounts, openings, openingBranch: closeSub ? 'MARG' : (closeBranch === 'ALL' ? closeOpenBranch : closeBranch), date: closeDate, notes: closeNotes.trim() || undefined });
       if (r && r.groupId && (r.closed + r.opened) > 0) {
         alert(`تم الإقفال: ${r.closed} حساب اتصفّر${r.opened ? `، و${r.opened} رصيد افتتاحي اتسجل` : ''}. السجلات والكشوفات زي ما هي.`);
         setShowCloseModal(false); setCloseOpenings({}); setCloseNotes('');
@@ -191,12 +199,12 @@ export const Treasury: React.FC = () => {
   };
   // أرصدة الحسابات حسب الفرع المختار (عرض فقط). على "كل الخزائن" بنستخدم نفس الأرصدة الأصلية بدون أي تغيير.
   const viewBalances = useMemo(() => {
-    if (selectedBranchFilter === 'ALL') return balances;
+    if (selectedBranchFilter === 'ALL' && subTxs.length === 0) return balances;
     const sum = (pm: string) => (treasury as any[])
-      .filter(t => (t.branchId || 'MARG') === selectedBranchFilter && ((t.paymentMethod || 'CASH') === pm))
+      .filter(t => (selectedBranchFilter === 'ALL' || (t.branchId || 'MARG') === selectedBranchFilter) && !t.subId && ((t.paymentMethod || 'CASH') === pm))
       .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
     return { cash: sum('CASH'), bankMisr: sum('BANK_MISR'), bankAhly: sum('BANK_AHLY'), vfCashAyman: sum('VF_CASH_AYMAN'), vfCashKyrillos: sum('VF_CASH_KYRILLOS'), instaAyman: sum('INSTA_AYMAN'), instaKyrillos: sum('INSTA_KYRILLOS') };
-  }, [treasury, balances, selectedBranchFilter]);
+  }, [treasury, balances, selectedBranchFilter, subTxs]);
   const isIncomeTx = (t: any) => (t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE'));
 
   // Filter transactions by selected branch and payment method
@@ -205,6 +213,7 @@ export const Treasury: React.FC = () => {
       .filter(t => {
         const itemBranch = t.branchId || 'MARG';
         const branchMatch = selectedBranchFilter === 'ALL' || itemBranch === selectedBranchFilter;
+        if (t.subId) return false; // حركات الخزنة الفرعية بتظهر في تابتها بس
         const normalizedMethod = t.paymentMethod || 'CASH';
         const methodMatch = selectedFilter === 'ALL' || normalizedMethod === selectedFilter;
         if (!(branchMatch && methodMatch)) return false;
@@ -269,7 +278,7 @@ export const Treasury: React.FC = () => {
     const cuts: Record<string, { ms: number; groupId: any }> = {};
     treasury.forEach((t: any) => {
       if (t.source !== 'DAY_CLOSE') return;
-      const k = `${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}`;
+      const k = `${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId ? 'S' : 'M'}`;
       const ms = creationMs(t);
       if (!cuts[k] || ms > cuts[k].ms) cuts[k] = { ms, groupId: t.groupId };
     });
@@ -281,7 +290,7 @@ export const Treasury: React.FC = () => {
   const sortedTransactions = useMemo(() => {
     if (!sinceCloseActive) return allSortedTransactions;
     return allSortedTransactions.filter((t: any) => {
-      const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}`];
+      const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId ? 'S' : 'M'}`];
       if (!cut) return true;
       if (t.source === 'DAY_CLOSE') return false; // حركة الإقفال نفسها بتتخفي من العرض الافتراضي (بتظهر في «عرض كل السجل») عشان السجل يبدأ فاضي بعد الإقفال
       if (t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
@@ -487,101 +496,79 @@ export const Treasury: React.FC = () => {
         </div>
       </div>
 
+      {showSubPanel && <SubTreasuryPanel onClose={() => setShowSubPanel(false)} onCloseDay={canDo(currentUser, 'treasury.close') ? () => { setShowSubPanel(false); setCloseSub(true); setCloseBranch('MARG'); setShowCloseModal(true); } : undefined} />}
       {showGrat && canGrat && <GratuityPanel onClose={() => setShowGrat(false)} />}
       {/* Primary Branch Treasury Balances */}
-      <div className={`grid grid-cols-1 md:grid-cols-3 ${canGrat ? 'lg:grid-cols-4' : ''} gap-4`}>
-        {/* Marg Treasury Card */}
-        <div 
-          onClick={() => setSelectedBranchFilter('MARG')}
-          className={`p-5 rounded-xl border transition-all cursor-pointer ${
-            selectedBranchFilter === 'MARG'
-              ? 'bg-blue-50/90 border-blue-400 ring-2 ring-blue-300 shadow-sm'
-              : 'bg-white border-gray-200 hover:border-blue-200 hover:bg-blue-50/30'
-          }`}
-        >
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
-              <Building size={16} className="text-blue-600" /> خزينة إدارة المرج
-            </span>
-            <span className="text-[11px] font-mono bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">
-              MARG
-            </span>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${(canGrat ? 1 : 0) + (showSub ? 1 : 0) === 2 ? 'xl:grid-cols-5' : (canGrat || showSub) ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-3`}>
+        {/* خزينة المرج (إجمالي الرئيسية + الفرعية) */}
+        <div onClick={() => setSelectedBranchFilter('MARG')}
+          className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col ${selectedBranchFilter === 'MARG' ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-300 shadow-sm' : 'bg-white border-gray-200 hover:border-blue-200 hover:bg-blue-50/30'}`}>
+          <div className="flex justify-between items-center">
+            <span className="text-sm font-black text-blue-900 flex items-center gap-1.5"><Building size={16} className="text-blue-600" /> خزينة المرج</span>
+            <span className="text-[10px] font-mono bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">MARG</span>
           </div>
-          <div className="mt-3">
-            <span className="text-xs text-gray-500 block mb-1">الرصيد الفعلي للخزينة:</span>
-            <h3 className={`text-2xl font-black font-mono ${currentTreasuryBalanceMarg < 0 ? 'text-red-600' : 'text-blue-800'}`} dir="ltr">
-              {currentTreasuryBalanceMarg.toLocaleString()} <span className="text-xs text-gray-500 font-sans">ج.م</span>
-            </h3>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${currentTreasuryBalanceMarg < 0 ? 'text-red-600' : 'text-blue-800'}`} dir="ltr">{currentTreasuryBalanceMarg.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">
+            {showSub ? (
+              <div className="flex flex-wrap gap-x-4 gap-y-0.5">
+                <span>الرئيسية <span className="font-mono text-sm text-blue-800">{(Math.round((currentTreasuryBalanceMarg - subBal) * 100) / 100).toLocaleString()}</span></span>
+                <span>الفرعية <span className="font-mono text-sm text-teal-700">{subBal.toLocaleString()}</span></span>
+              </div>
+            ) : 'الرصيد الفعلي للخزينة'}
           </div>
         </div>
 
-        {/* Nozha Treasury Card */}
-        <div 
-          onClick={() => setSelectedBranchFilter('NOZHA')}
-          className={`p-5 rounded-xl border transition-all cursor-pointer ${
-            selectedBranchFilter === 'NOZHA'
-              ? 'bg-purple-50/90 border-purple-400 ring-2 ring-purple-300 shadow-sm'
-              : 'bg-white border-gray-200 hover:border-purple-200 hover:bg-purple-50/30'
-          }`}
-        >
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-xs font-bold text-purple-900 flex items-center gap-1.5">
-              <Building size={16} className="text-purple-600" /> خزينة إدارة النزهة
-            </span>
-            <span className="text-[11px] font-mono bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full font-bold">
-              NOZHA
-            </span>
+        {/* خزينة النزهة */}
+        <div onClick={() => setSelectedBranchFilter('NOZHA')}
+          className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col ${selectedBranchFilter === 'NOZHA' ? 'bg-purple-50 border-purple-400 ring-2 ring-purple-300 shadow-sm' : 'bg-white border-gray-200 hover:border-purple-200 hover:bg-purple-50/30'}`}>
+          <div className="flex justify-between items-center">
+            <span className="text-sm font-black text-purple-900 flex items-center gap-1.5"><Building size={16} className="text-purple-600" /> خزينة النزهة</span>
+            <span className="text-[10px] font-mono bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full font-bold">NOZHA</span>
           </div>
-          <div className="mt-3">
-            <span className="text-xs text-gray-500 block mb-1">الرصيد الفعلي للخزينة:</span>
-            <h3 className={`text-2xl font-black font-mono ${currentTreasuryBalanceNozha < 0 ? 'text-red-600' : 'text-purple-800'}`} dir="ltr">
-              {currentTreasuryBalanceNozha.toLocaleString()} <span className="text-xs text-gray-500 font-sans">ج.م</span>
-            </h3>
-          </div>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${currentTreasuryBalanceNozha < 0 ? 'text-red-600' : 'text-purple-800'}`} dir="ltr">{currentTreasuryBalanceNozha.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">الرصيد الفعلي للخزينة</div>
         </div>
 
-        {/* Total Liquidity */}
-        <div 
-          onClick={() => setSelectedBranchFilter('ALL')}
-          className={`p-5 rounded-xl border transition-all cursor-pointer ${
-            selectedBranchFilter === 'ALL'
-              ? 'bg-gray-900 text-white ring-2 ring-gray-400 shadow-md'
-              : 'bg-gray-900 text-white hover:bg-gray-800'
-          }`}
-        >
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-xs font-bold text-gray-200 flex items-center gap-1.5">
-              <Wallet size={16} className="text-emerald-400" /> إجمالي السيولة النقدية (الفرعين)
-            </span>
-            <span className="text-[11px] font-mono bg-white/20 text-white px-2 py-0.5 rounded-full font-bold">
-              إجمالي
-            </span>
-          </div>
-          <div className="mt-3">
-            <span className="text-xs text-gray-400 block mb-1">مجموع السيولة المتاحة:</span>
-            <h3 className={`text-2xl font-black font-mono ${currentTreasuryBalance < 0 ? 'text-red-400' : 'text-emerald-400'}`} dir="ltr">
-              {currentTreasuryBalance.toLocaleString()} <span className="text-xs text-gray-400 font-sans">ج.م</span>
-            </h3>
-          </div>
-        </div>
-        {canGrat && (
-          <div onClick={() => setShowGrat(true)} className="p-5 rounded-xl border bg-amber-50 border-amber-300 hover:bg-amber-100/70 transition-all cursor-pointer">
-            <div className="flex justify-between items-start mb-2">
-              <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5"><Banknote size={16} className="text-amber-600" /> إكرامية العمال</span>
-              <span className="text-[11px] font-mono bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full font-bold">116</span>
+        {/* الخزنة الفرعية */}
+        {showSub && (
+          <div onClick={() => setShowSubPanel(true)} className="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-white border-teal-200 hover:bg-teal-50/40">
+            <div className="flex justify-between items-center">
+              <span className="text-sm font-black text-teal-900 flex items-center gap-1.5"><Building size={16} className="text-teal-600" /> الخزنة الفرعية</span>
+              <span className="text-[10px] font-mono bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full font-bold">SUB</span>
             </div>
-            <div className="mt-3">
-              <span className="text-xs text-gray-500 block mb-1">الرصيد المستحق (الفرعين):</span>
-              <h3 className="text-2xl font-black font-mono text-amber-800" dir="ltr">{(gratSum.MARG.remaining + gratSum.NOZHA.remaining).toLocaleString()} <span className="text-xs text-gray-500 font-sans">ج.م</span></h3>
-            </div>
+            <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${subBal < 0 ? 'text-red-600' : 'text-teal-800'}`} dir="ltr">{subBal.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+            <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">محاسب الجملة · دوس لفتح التفاصيل</div>
           </div>
         )}
+
+        {/* إكرامية العمال */}
+        {canGrat && (
+          <div onClick={() => setShowGrat(true)} className="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-amber-50 border-amber-300 hover:bg-amber-100/70">
+            <div className="flex justify-between items-center">
+              <span className="text-sm font-black text-amber-900 flex items-center gap-1.5"><Banknote size={16} className="text-amber-600" /> إكرامية العمال</span>
+              <span className="text-[10px] font-mono bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full font-bold">116</span>
+            </div>
+            <div className="mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums text-amber-800" dir="ltr">{(gratSum.MARG.remaining + gratSum.NOZHA.remaining).toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+            <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">المستحق للعمال (الفرعين)</div>
+          </div>
+        )}
+
+        {/* إجمالي السيولة: أقصى الشمال */}
+        <div onClick={() => setSelectedBranchFilter('ALL')}
+          className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-gray-900 text-white hover:bg-gray-800 ${selectedBranchFilter === 'ALL' ? 'ring-2 ring-gray-400 shadow-md' : ''}`}>
+          <div className="flex justify-between items-center">
+            <span className="text-sm font-black text-gray-100 flex items-center gap-1.5"><Wallet size={16} className="text-emerald-400" /> إجمالي السيولة</span>
+            <span className="text-[10px] font-bold bg-white/20 text-white px-2 py-0.5 rounded-full">إجمالي</span>
+          </div>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${currentTreasuryBalance < 0 ? 'text-red-400' : 'text-emerald-400'}`} dir="ltr">{currentTreasuryBalance.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className="mt-auto pt-3 text-xs font-bold text-gray-400 min-h-[2.25rem]">مجموع الفرعين{showSub ? ' (شامل الخزنة الفرعية)' : ''}</div>
+        </div>
       </div>
 
       {/* Account Sub-Balances */}
       <div className="flex flex-wrap items-center justify-between gap-2 -mb-1">
         <div className="text-xs font-bold text-gray-600">
-          أرصدة الحسابات: <span className={selectedBranchFilter === 'MARG' ? 'text-blue-700' : selectedBranchFilter === 'NOZHA' ? 'text-purple-700' : 'text-gray-800'}>{selectedBranchFilter === 'ALL' ? 'إجمالي الفرعين' : selectedBranchFilter === 'MARG' ? 'خزينة المرج فقط' : 'خزينة النزهة فقط'}</span>
+          أرصدة الحسابات: <span className={selectedBranchFilter === 'MARG' ? 'text-blue-700' : selectedBranchFilter === 'NOZHA' ? 'text-purple-700' : 'text-gray-800'}>{selectedBranchFilter === 'ALL' ? 'إجمالي الفرعين' : selectedBranchFilter === 'MARG' ? 'خزينة المرج فقط' : 'خزينة النزهة فقط'}</span>{showSub && <span className="text-gray-400 font-normal"> (من غير الخزنة الفرعية)</span>}
         </div>
         <button type="button" onClick={() => setShowAccountsPanel(true)} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100">
           <Wallet size={14} /> أرصدة الحسابات بالفروع والتفاصيل
@@ -951,6 +938,15 @@ export const Treasury: React.FC = () => {
               <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5 leading-relaxed">
                 الإقفال بيسجّل حركة تصفّر رصيد الحساب من غير ما يمسح أي سجل. العملاء والموردين والفواتير والكشوفات والتحصيلات والتحويلات كلها زي ما هي. وتقدر تتراجع عنه.
               </p>
+              {showSub && (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">الخزنة</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setCloseSub(false)} className={`p-2 rounded-lg text-xs font-bold border ${!closeSub ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-gray-700 border-gray-200'}`}>الخزنة الرئيسية</button>
+                    <button type="button" onClick={() => { setCloseSub(true); setCloseBranch('MARG'); }} className={`p-2 rounded-lg text-xs font-bold border ${closeSub ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-200'}`}>الخزنة الفرعية (المرج)</button>
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">إيه اللي يتصفّر؟</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -975,7 +971,7 @@ export const Treasury: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-700 mb-1">الرصيد الحالي ورصيد بداية اليوم (اختياري - سيبه فاضي يبدأ من صفر)</label>
                 <div className="space-y-1.5">
                   {PM_LIST.filter(x => closeAccounts.includes(x.id)).map(x => {
-                    const cur = treasury.filter((t: any) => (closeBranch === 'ALL' || (t.branchId || 'MARG') === closeBranch) && (t.paymentMethod || 'CASH') === x.id).reduce((a: number, t: any) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
+                    const cur = treasury.filter((t: any) => (closeBranch === 'ALL' || (t.branchId || 'MARG') === closeBranch) && !!t.subId === closeSub && (t.paymentMethod || 'CASH') === x.id).reduce((a: number, t: any) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
                     return (
                       <div key={x.id} className="flex items-center gap-2 text-xs">
                         <span className="w-28 font-bold text-gray-700">{x.label}</span>

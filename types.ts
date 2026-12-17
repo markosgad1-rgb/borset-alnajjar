@@ -280,6 +280,7 @@ export type PaymentMethod = 'CASH' | 'BANK_MISR' | 'BANK_AHLY' | 'VF_CASH_AYMAN'
 export interface TreasuryTransaction {
   id: string;
   routeSaleId?: string; // تحصيل جه من عهدة موزع (لمنع التكرار)
+  subId?: string; // الخزنة الفرعية (جوه خزنة المرج): 'WS' = تحصيل محاسب الجملة. الحركة بتفضل في خزنة المرج وبتتعرض منفصلة
   branchId?: BranchId; // Branch ('MARG' | 'NOZHA', defaults to 'MARG')
   invoiceNumber?: string;
   date: string;

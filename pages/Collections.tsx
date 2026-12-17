@@ -12,6 +12,10 @@ export const Collections: React.FC = () => {
   const { customers, rawCustomers, invoices, addCollection, treasury, customerBalanceOf, userScope, editTreasuryEntry, currentUser: __meC } = useERP();
   const __meX = __meC; const __canX = __canDoEdit;
   const [crossBranch, setCrossBranch] = useState(false);
+  // اختيار الخزنة (رئيسية / فرعية) لمن عنده الصلاحية. اللي عليه «بالإجبار» بيتسجّل في الفرعية تلقائي
+  const canChooseSub = __canDoEdit(__meC, 'treasury.subChoose');
+  const forcedSub = __canDoEdit(__meC, 'treasury.subOnly');
+  const [toSub, setToSub] = useState(false);
   const { notify, dialog } = useDialog();
   const canEditEntry = __canDoEdit(__meC, 'treasury.editEntry');
   const [editingEntry, setEditingEntry] = useState<any>(null);
@@ -277,10 +281,12 @@ export const Collections: React.FC = () => {
         date: formData.date,
         paymentMethod: formData.paymentMethod,
         notes: formData.notes?.trim() || undefined,
-        ...(crossBranch ? { crossBranch: true, branchId: selectedBranch } : {})
+        ...(crossBranch ? { crossBranch: true, branchId: selectedBranch } : {}),
+        ...(canChooseSub && toSub && !forcedSub ? { sub: true } : {})
       });
 
       // Immediate Form Reset
+      setToSub(false); // الاختيار بيرجع للرئيسية بعد كل تحصيل عشان ميتنسيش
       setFormData({
         invoiceId: '',
         customerCode: '',
@@ -531,6 +537,20 @@ export const Collections: React.FC = () => {
                     </span>
                   </p>
                 </div>
+              </div>
+            )}
+
+            {(canChooseSub || forcedSub) && (
+              <div className="pt-4 border-t">
+                <label className="block text-sm font-bold text-gray-700 mb-2">الخزنة اللي هيتسجّل فيها التحصيل</label>
+                {forcedSub ? (
+                  <div className="text-sm font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-3">التحصيل بتاعك بينزل في الخزنة الفرعية (المرج) تلقائيًا.</div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <button type="button" onClick={() => setToSub(false)} className={`p-3 rounded-lg border text-sm font-bold ${!toSub ? 'bg-blue-50 border-blue-500 text-blue-800 ring-1 ring-blue-500' : 'bg-white border-gray-200 text-gray-700'}`}>الخزنة الرئيسية</button>
+                    <button type="button" onClick={() => setToSub(true)} className={`p-3 rounded-lg border text-sm font-bold ${toSub ? 'bg-teal-50 border-teal-600 text-teal-800 ring-1 ring-teal-600' : 'bg-white border-gray-200 text-gray-700'}`}>الخزنة الفرعية (المرج)</button>
+                  </div>
+                )}
               </div>
             )}
 

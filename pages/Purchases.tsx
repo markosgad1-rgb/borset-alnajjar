@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
 import { Plus, Search, Trash2, Check, X, ShoppingCart, PlusCircle, Save, Eye, Edit, FileText, Printer, Truck, MessageCircle, Building, AlertTriangle, Clock, Calculator, Wallet, Building2, Smartphone } from 'lucide-react';
+import { invoiceTotalQty } from '../utils/invoiceQty';
 import { InvoiceItem, Purchase, BranchId, BRANCHES, PaymentMethod } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useDialog } from '../utils/useDialog';
@@ -721,6 +722,16 @@ export const Purchases: React.FC = () => {
 
         {/* Cart Table */}
         <div className="border rounded-lg overflow-hidden mb-6">
+          <div className="p-3 bg-brand-50 border-b border-brand-100 font-bold text-brand-800 flex justify-between items-center text-sm">
+            <span className="flex items-center gap-2"><ShoppingCart size={18}/> الأصناف</span>
+            <span className="flex items-center gap-2">
+              <span className="flex items-center gap-2 bg-white border-2 border-gray-800 rounded-lg px-3 py-1" title="إجمالي كمية الأطباق في الفاتورة">
+                <span className="text-[11px] font-bold text-gray-700">إجمالي الأطباق</span>
+                <span className="text-xl font-black font-mono text-gray-900 leading-none">{String(invoiceTotalQty(cartItems))}</span>
+              </span>
+              <span className="bg-white px-2 py-0.5 rounded-full text-xs border">{cartItems.length}</span>
+            </span>
+          </div>
           <table className="w-full text-right text-sm">
             <thead className="bg-gray-100 text-gray-700 font-bold">
               <tr>
@@ -966,6 +977,10 @@ export const Purchases: React.FC = () => {
         {/* Footer & Save */}
         <div className="flex flex-col sm:flex-row justify-between items-center gap-3 bg-gray-50 p-4 rounded-lg border border-gray-200">
            <div className="text-base md:text-lg font-bold text-gray-700 flex flex-wrap items-center gap-3">
+             <div className="flex items-center gap-2 bg-white text-gray-900 border-2 border-gray-300 rounded-xl px-3 py-1">
+               <span className="font-bold text-sm">إجمالي الأطباق</span>
+               <span className="font-black font-mono text-2xl leading-none">{String(invoiceTotalQty(cartItems))}</span>
+             </div>
              <div className="flex items-center gap-2">
                <span>إجمالي الفاتورة:</span>
                {isPricePending ? (
