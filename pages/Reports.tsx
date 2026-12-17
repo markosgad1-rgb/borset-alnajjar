@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useERP } from '../context/ERPContext';
+import { invoiceTotalQty } from '../utils/invoiceQty';
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel, buildInvoiceTsMap, withInvoiceTs } from '../utils/businessDay';
 import { 
   BarChart3, 
@@ -148,6 +149,7 @@ export const Reports: React.FC = () => {
     const totalSalesPaid = filteredInvoices.reduce((sum, inv) => sum + (inv.paidAmount || 0), 0);
     const totalSalesRemaining = filteredInvoices.reduce((sum, inv) => sum + (inv.remainingAmount !== undefined ? inv.remainingAmount : (inv.total - (inv.paidAmount || 0))), 0);
     const invoicesCount = filteredInvoices.length;
+    const totalPlates = Math.round(filteredInvoices.reduce((sum, inv) => sum + invoiceTotalQty(inv.items), 0) * 100) / 100;
 
     // 2. Total Purchases
     const totalPurchasesAmount = filteredPurchases.reduce((sum, p) => sum + p.total, 0);
@@ -173,7 +175,7 @@ export const Reports: React.FC = () => {
     });
 
     return {
-      totalSalesAmount,
+      totalPlates, totalSalesAmount,
       totalSalesPaid,
       totalSalesRemaining,
       invoicesCount,
@@ -642,7 +644,7 @@ export const Reports: React.FC = () => {
       </div>
 
       {/* 3. KPI Summary Cards (Dynamic & Real-time) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:grid-cols-4 print:gap-2 print:mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 print:grid-cols-5 print:gap-2 print:mb-4">
         {/* Total Sales KPI */}
         <div className="bg-gradient-to-br from-blue-600 to-blue-700 text-white p-5 rounded-2xl shadow-sm flex flex-col justify-between print:bg-none print:bg-white print:text-gray-900 print:border print:border-gray-300 print:p-2.5 print:rounded-lg print:shadow-none">
           <div className="flex justify-between items-start">
@@ -659,6 +661,24 @@ export const Reports: React.FC = () => {
           <div className="mt-3 pt-2.5 border-t border-white/20 flex justify-between text-xs text-blue-100 print:border-gray-200 print:text-gray-600 print:mt-1.5 print:pt-1.5 print:text-[10px]">
             <span>عدد الفواتير: <strong className="text-white font-mono print:text-gray-900">{kpis.invoicesCount}</strong></span>
             <span>المحصل: <strong className="text-white font-mono print:text-gray-900">{kpis.totalSalesPaid.toLocaleString()}</strong></span>
+          </div>
+        </div>
+
+        {/* Total Plates KPI */}
+        <div className="bg-gradient-to-br from-teal-600 to-teal-700 text-white p-5 rounded-2xl shadow-sm flex flex-col justify-between print:bg-none print:bg-white print:text-gray-900 print:border print:border-gray-300 print:p-3 print:rounded-lg">
+          <div className="flex justify-between items-start">
+            <div>
+              <p className="text-teal-100 text-xs font-bold mb-1 print:text-gray-600">إجمالي الأطباق المباعة</p>
+              <h3 className="text-2xl font-black font-mono print:text-base print:text-teal-900" dir="ltr">
+                {kpis.totalPlates.toLocaleString()} <span className="text-xs font-normal">طبق</span>
+              </h3>
+            </div>
+            <div className="p-2.5 bg-white/20 rounded-xl print:hidden">
+              <Package size={22} className="text-white" />
+            </div>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-white/20 flex justify-between text-xs text-teal-100 print:border-gray-200 print:text-gray-600 print:mt-1.5 print:pt-1.5 print:text-[10px]">
+            <span>كل الأصناف (من غير الإكرامية 116)</span>
           </div>
         </div>
 
