@@ -1,5 +1,5 @@
 import { EditEntryModal } from '../components/EditEntryModal';
-import { canDo as __canDoEdit } from '../utils/permissions';
+import { canDo as __canDoEdit, isFullAdmin as __isAdminC } from '../utils/permissions';
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
@@ -14,7 +14,7 @@ export const Collections: React.FC = () => {
   const [crossBranch, setCrossBranch] = useState(false);
   // اختيار الخزنة (رئيسية / فرعية) لمن عنده الصلاحية. اللي عليه «بالإجبار» بيتسجّل في الفرعية تلقائي
   const canChooseSub = __canDoEdit(__meC, 'treasury.subChoose');
-  const forcedSub = __canDoEdit(__meC, 'treasury.subOnly');
+  const forcedSub = !__isAdminC(__meC) && __canDoEdit(__meC, 'treasury.subOnly');
   const [toSub, setToSub] = useState(false);
   const { notify, dialog } = useDialog();
   const canEditEntry = __canDoEdit(__meC, 'treasury.editEntry');

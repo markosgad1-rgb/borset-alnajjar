@@ -4134,7 +4134,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const customer = customers.find(c => c.code.toLowerCase() === cleanCode.toLowerCase());
     const displayName = customer?.name || data.customerName || cleanCode;
     // مستخدم عليه «الخزنة الفرعية بالإجبار»: تحصيله كله ينزل في خزنة المرج الفرعية، مهما كان فرع العميل
-    const forceSub = canDo(currentUser, 'treasury.subOnly') || (!!data.sub && canDo(currentUser, 'treasury.subChoose'));
+    // الأدمن مبيتجبرش على الفرعية (الصلاحية دي للمستخدمين العاديين بس)، وعنده اختيار الخزنة فقط
+    const forceSub = (!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly')) || (!!data.sub && canDo(currentUser, 'treasury.subChoose'));
     const branchId: BranchId = forceSub ? 'MARG' : (colBranchOverride || customer?.branchId || 'MARG');
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]
