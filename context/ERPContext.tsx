@@ -3233,7 +3233,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const payDay = ownTx.length ? businessKey(ownTx[0]) : businessKey(oldInvoice);
       const payChanged = Math.abs(oldPaid - newPaid) > 0.005
         || (newPaid > 0 && (oldInvoice.paymentMethod || 'CASH') !== (newInvoiceData.paymentMethod || 'CASH'))
-        || (newPaid > 0 && (oldInvoice.branchId || 'MARG') !== (newInvoiceData.branchId || 'MARG'));
+        || (newPaid > 0 && (oldInvoice.branchId || 'MARG') !== (newInvoiceData.branchId || 'MARG'))
+        || (newPaid > 0 && !!ownTx.length && !!(ownTx[0] as any).subId !== !!(newInvoiceData as any).paySub);
       if (payChanged && payDay && payDay !== currentBusinessDay()) {
         throw new Error('الفاتورة دي عدّى عليها يوم عمل، فمينفعش تعدّل الدفع (المبلغ أو الطريقة أو الفرع) من هنا عشان الدفعة تفضل في يومها والخزنة متتلخبطش. سجّل الفرق من صفحة «التحصيل»، وتقدر تعدّل الكميات عادي والدفعة هتفضل زي ما هي.');
       }
@@ -3317,7 +3318,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // لو المبلغ المدفوع وطريقته والفرع ما اتغيروش: حركة الخزنة تفضل مكانها بوقتها ورقمها من غير أي مسح أو إعادة تسجيل (تعديل الكميات بس)
     const payUnchanged = newPaid > 0 && Math.abs(oldPaid - newPaid) < 0.005
-      && (oldInvoice.paymentMethod || 'CASH') === (newInvoiceData.paymentMethod || 'CASH') && oldBranch === newBranch;
+      && (oldInvoice.paymentMethod || 'CASH') === (newInvoiceData.paymentMethod || 'CASH') && oldBranch === newBranch
+      && (() => { const o = treasury.find(t => t.invoiceNumber === oldInvoice.id && !isColTx(t)); return !o || !!(o as any).subId === !!(newInvoiceData as any).paySub; })();
     const keepDesc = newPaid >= newInvoiceData.total
       ? `تحصيل كلي فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة]`
       : `تحصيل دفعة من فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة - متبقي: ${newRemaining.toLocaleString()}]`;
@@ -3343,6 +3345,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           timestamp: Date.now(),
           branchId: newBranch,
           invoiceNumber: oldInvoice.id,
+          ...((newInvoiceData as any).paySub ? { subId: 'WS', branchId: 'MARG' } : {}),
           date: newInvoiceData.date,
           credit: newPaid,
           debit: 0,
@@ -3462,6 +3465,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             id: tId,
             branchId: newBranch,
             invoiceNumber: oldInvoice.id,
+            ...((newInvoiceData as any).paySub ? { subId: 'WS', branchId: 'MARG' } : {}),
             date: newInvoiceData.date,
             credit: newPaid,
             debit: 0,

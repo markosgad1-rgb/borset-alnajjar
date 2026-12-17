@@ -239,6 +239,7 @@ export interface SalesInvoice {
   /** خصم الفاتورة (اختياري). total = مجموع الأصناف - discount (يعني total هو الصافي) */
   discount?: number;
   discountPct?: number; // لو الخصم اتحدد بنسبة (للعرض فقط)
+  paySub?: boolean; // دفعة الفاتورة اتسجّلت في الخزنة الفرعية (المرج)
   branchId: BranchId; // Sales branch ('MARG' | 'NOZHA')
   area?: string; // Geographical area
   date: string;

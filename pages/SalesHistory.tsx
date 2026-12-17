@@ -87,6 +87,8 @@ export const SalesHistory: React.FC = () => {
   const editDisc = Math.min(editSub, Math.max(0, Math.round((editDiscMode === 'PCT' ? editSub * Math.min(editDiscRaw, 100) / 100 : editDiscRaw) * 100) / 100));
   const editNet = Math.round((editSub - editDisc) * 100) / 100;
   const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [editToSub, setEditToSub] = useState(false);
+  const canChooseSubEdit = canDo(currentUser, 'treasury.subChoose');
   
   // New Item for Edit Modal
   const [newItem, setNewItem] = useState<{ code: string, quantity: number | '', price: number | '' }>({
@@ -290,6 +292,7 @@ export const SalesHistory: React.FC = () => {
       else { setEditDiscMode('AMT'); setEditDiscInput(String(invoice.discount)); }
     } else { setEditDiscOn(false); setEditDiscMode('AMT'); setEditDiscInput(''); }
     setEditPaymentMethod(invoice.paymentMethod || 'CASH');
+    setEditToSub(!!(__treasury as any[]).find(t => t.invoiceNumber === invoice.id && t.source !== 'COLLECTION' && !/^T_COL_/.test(String(t.id || '')) && t.subId));
     setIsEditing(true);
   };
 
@@ -354,6 +357,7 @@ export const SalesHistory: React.FC = () => {
       paidAmount: finalPaid,
       remainingAmount: finalRemaining,
       paymentMethod: finalPaid > 0 ? editPaymentMethod : undefined,
+      paySub: finalPaid > 0 ? (canChooseSubEdit ? editToSub : !!(oldInvoice as any).paySub) : undefined,
       currentBalance: oldInvoice.previousBalance - newTotal + finalPaid
     };
 
@@ -999,6 +1003,15 @@ export const SalesHistory: React.FC = () => {
                        <option value="INSTA_KYRILLOS">انستا كيرلس</option>
                      </select>
                    </div>
+                   {canChooseSubEdit && (
+                     <div>
+                       <label className="text-xs font-bold text-gray-700 block mb-1">الخزنة اللي تنزل فيها الدفعة:</label>
+                       <select value={editToSub ? 'SUB' : 'MAIN'} onChange={e => setEditToSub(e.target.value === 'SUB')} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white">
+                         <option value="MAIN">الخزنة الرئيسية</option>
+                         <option value="SUB">الخزنة الفرعية (المرج)</option>
+                       </select>
+                     </div>
+                   )}
                  </div>
                  {(() => {
                    // رصيد العميل الفعلي في كشف حسابه بعد حفظ التعديل = الرصيد الحالي + (أثر الفاتورة الجديد - أثرها القديم)
