@@ -87,6 +87,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('treasury.manage', 'تحويل نقدية بين الإدارات / رصيد افتتاحي', p => !!p.canManageTreasury),
     ac('treasury.clear', 'تصفير الخزنة', p => !!p.canDeleteLedgers),
     ac('treasury.gratuity', 'إكرامية العمال (بند 116): رؤية الرصيد والتفاصيل وصرفها ومسح الرصيد', () => false),
+    ac('treasury.subView', 'رؤية الخزنة الفرعية (الكارت ورصيدها وحركاتها) في صفحة الخزنة', () => false),
     ac('treasury.subChoose', 'اختيار الخزنة (رئيسية / فرعية) عند التحصيل في صفحة التحصيل', () => false),
     ac('treasury.subOnly', 'كل تحصيلات المستخدم تنزل في الخزنة الفرعية (خزنة المرج) بالإجبار', () => false),
     ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),

@@ -56,7 +56,10 @@ export const Treasury: React.FC = () => {
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'MAIN' | 'SUB'>('ALL');
   const subTxs = useMemo(() => (treasury as any[]).filter(t => !!t.subId), [treasury]);
   const subBal = useMemo(() => Math.round(subTxs.reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0) * 100) / 100, [subTxs]);
-  const showSub = subTxs.length > 0 || canDo(currentUser, 'treasury.subOnly');
+  // الخزنة الفرعية بتظهر لمن عنده صلاحية «رؤية الخزنة الفرعية» أو «اختيار الخزنة» أو الإجبار. غيرهم بيشوفوا الرئيسية بس (من غير فلوس الفرعية)
+  const showSub = canDo(currentUser, 'treasury.subView') || canDo(currentUser, 'treasury.subChoose') || canDo(currentUser, 'treasury.subOnly');
+  const margShown = showSub ? currentTreasuryBalanceMarg : Math.round((currentTreasuryBalanceMarg - subBal) * 100) / 100;
+  const totalShown = showSub ? currentTreasuryBalance : Math.round((currentTreasuryBalance - subBal) * 100) / 100;
   const [closeSub, setCloseSub] = useState(false);
   const [showSubPanel, setShowSubPanel] = useState(false);
   const canGrat = canDo(currentUser, 'treasury.gratuity');
@@ -507,7 +510,7 @@ export const Treasury: React.FC = () => {
             <span className="text-sm font-black text-blue-900 flex items-center gap-1.5"><Building size={16} className="text-blue-600" /> خزينة المرج</span>
             <span className="text-[10px] font-mono bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">MARG</span>
           </div>
-          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${currentTreasuryBalanceMarg < 0 ? 'text-red-600' : 'text-blue-800'}`} dir="ltr">{currentTreasuryBalanceMarg.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${margShown < 0 ? 'text-red-600' : 'text-blue-800'}`} dir="ltr">{margShown.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
           <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">
             {showSub ? (
               <div className="flex flex-wrap gap-x-4 gap-y-0.5">
@@ -560,7 +563,7 @@ export const Treasury: React.FC = () => {
             <span className="text-sm font-black text-gray-100 flex items-center gap-1.5"><Wallet size={16} className="text-emerald-400" /> إجمالي السيولة</span>
             <span className="text-[10px] font-bold bg-white/20 text-white px-2 py-0.5 rounded-full">إجمالي</span>
           </div>
-          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${currentTreasuryBalance < 0 ? 'text-red-400' : 'text-emerald-400'}`} dir="ltr">{currentTreasuryBalance.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${totalShown < 0 ? 'text-red-400' : 'text-emerald-400'}`} dir="ltr">{totalShown.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
           <div className="mt-auto pt-3 text-xs font-bold text-gray-400 min-h-[2.25rem]">مجموع الفرعين{showSub ? ' (شامل الخزنة الفرعية)' : ''}</div>
         </div>
       </div>
