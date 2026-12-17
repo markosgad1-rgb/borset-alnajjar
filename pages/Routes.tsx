@@ -4,7 +4,7 @@ import { logOp } from '../utils/auditLog';
 import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
-import { canDo } from '../utils/permissions';
+import { canDo, isFullAdmin } from '../utils/permissions';
 import type { RouteSettlementOptions } from '../utils/printTemplates';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { printRouteSettlement, shareRouteSettlementViaWhatsApp, downloadRouteSettlementPdf, getRouteSettlementFileName } from '../utils/whatsapp';
@@ -304,6 +304,11 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const canDeleteRoute = canDo(currentUser, 'route.delete');
     // العهدة اللي اتسلّمت مقفولة: مفيش بيع ولا تعديل ولا حذف ولا أرقام مرتجع/كاش لحد ما الأدمن يعيد فتحها
     const locked = r.status === 'SETTLED';
+    // عهدة مستخدم تاني: بتتشاف بس. الكتابة والتعديل في العهدة بتاعتك (أو بصلاحية «التسجيل على عُهد التانيين») بس
+    const isMine = (r.ownerUsername || r.createdBy || '') === String(currentUser?.username || '') && String(currentUser?.username || '') !== '';
+    const canWrite = isFullAdmin(currentUser) || canDo(currentUser, 'route.writeAll') || isMine;
+    const ro = locked || !canWrite;
+    const roMsg = !canWrite ? 'دي عهدة مستخدم تاني، تقدر تشوفها بس. التسجيل والتعديل في العهدة بتاعتك بس.' : 'العهدة دي متسلّمة ومقفولة. الأدمن لازم يعيد فتحها الأول.';
     const canReopen = canDo(currentUser, 'route.reopen');
     const canEditPrices = canDo(currentUser, 'price.edit');
     // ref على مستوى الـProvider: بيفضل محدّث حتى لو سبت الصفحة والاعتماد شغال
@@ -488,7 +493,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const resetRow = () => { setCustText(''); setCust(null); setQtys({}); setPrices({}); setShowPrices(false); setPaidStr(null); setMethod('CASH'); setEditingId(null); setErr(''); setTimeout(() => custRef.current?.focus(), 30); };
 
     const saveRow = async () => {
-      if (locked) { setErr('العهدة دي متسلّمة ومقفولة. الأدمن لازم يعيد فتحها الأول.'); return; }
+      if (ro) { setErr(roMsg); return; }
       let c = cust;
       if (!c) { const res = resolveCustomer(custText); if (res && res !== 'MANY') c = res; }
       if (!c) { setErr('اختار العميل الأول.'); custRef.current?.focus(); return; }
@@ -512,7 +517,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     };
 
     const startEdit = (s: RouteSale) => {
-      if (locked) { alert('العهدة دي متسلّمة ومقفولة. الأدمن لازم يعيد فتحها الأول.'); return; }
+      if (ro) { alert(roMsg); return; }
       if (s.status !== 'DRAFT') return;
       setEditingId(s.id); setCust({ code: s.customerCode, name: s.customerName }); setCustText(`${s.customerName} — ${s.customerCode}`);
       const q: Record<string, string> = {}; const p: Record<string, string> = {};
@@ -522,7 +527,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     };
 
     const removeRow = async (s: RouteSale) => {
-      if (locked) { alert('العهدة دي متسلّمة ومقفولة. الأدمن لازم يعيد فتحها الأول.'); return; }
+      if (ro) { alert(roMsg); return; }
       if (s.status !== 'DRAFT') return;
       if (!confirm(`حذف فاتورة ${s.customerName}؟`)) return;
       await deleteRouteSale(s.id);
@@ -717,9 +722,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>
           <div className="flex flex-wrap gap-2 text-xs text-gray-600"><span className="bg-gray-100 rounded-full px-3 py-1">{r.date}</span><span className="bg-gray-100 rounded-full px-3 py-1">{BR_LABEL[r.branchId]}</span></div>
           <div className="grid grid-cols-2 sm:flex gap-2">
-            {canDo(currentUser, 'route.editLoad') && !locked && <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>}
-            {(!locked || canReopen) && <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>}
-            {(sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} disabled={deleting} className="disabled:opacity-60 col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
+            {canDo(currentUser, 'route.editLoad') && !ro && <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>}
+            {canWrite && (!locked || canReopen) && <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>}
+            {canWrite && (sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} disabled={deleting} className="disabled:opacity-60 col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
           </div>
         </div>
 
@@ -759,8 +764,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         </div>
 
         {/* الإدخال السريع */}
-        {locked && <div className="rounded-xl border-2 border-emerald-300 bg-emerald-50 text-emerald-900 font-bold text-sm p-3">🔒 العهدة دي متسلّمة ومقفولة: مفيش بيع ولا تعديل ولا حذف.{canReopen ? ' اضغط «إعادة فتح» فوق لو محتاج تعدّل.' : ' لو محتاج تعدّل، اطلب من الأدمن يعيد فتحها.'}</div>}
-        {!locked && <div className={`rounded-xl border p-3 ${editingId ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200'}`}>
+        {!canWrite && <div className="rounded-xl border-2 border-sky-300 bg-sky-50 text-sky-900 font-bold text-sm p-3">👁 عهدة {r.ownerName || r.createdByName || 'مستخدم تاني'}: عرض فقط. مينفعش تسجّل أو تعدّل فيها.</div>}
+        {canWrite && locked && <div className="rounded-xl border-2 border-emerald-300 bg-emerald-50 text-emerald-900 font-bold text-sm p-3">🔒 العهدة دي متسلّمة ومقفولة: مفيش بيع ولا تعديل ولا حذف.{canReopen ? ' اضغط «إعادة فتح» فوق لو محتاج تعدّل.' : ' لو محتاج تعدّل، اطلب من الأدمن يعيد فتحها.'}</div>}
+        {!ro && <div className={`rounded-xl border p-3 ${editingId ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200'}`}>
           <div className="flex flex-wrap items-center gap-2 font-bold text-sm mb-2"><Users size={16} />{editingId ? 'تعديل فاتورة' : mode === 'SALE' ? 'تسجيل فاتورة جديدة' : 'تسجيل تحصيل (من غير بضاعة)'}
             <span className="inline-flex rounded-lg overflow-hidden border border-gray-300 bg-white mr-2">
               <button type="button" onClick={() => { setMode('SALE'); setErr(''); }} className={`px-4 py-2 text-sm font-bold ${mode === 'SALE' ? 'bg-emerald-600 text-white' : 'text-gray-600'}`}>فاتورة بضاعة</button>
@@ -865,7 +871,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-brand-50">
             <ClipboardList size={16} />
             <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — غير معتمدة {drafts.length} · معتمدة {sales.length - drafts.length}</span>
-            {canApprove && drafts.length > 0 && (
+            {canApprove && canWrite && drafts.length > 0 && (
               <button onClick={() => approve(drafts)} disabled={approving} className="mr-auto flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold"><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل الفواتير (${drafts.length})`}</button>
             )}
             {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
@@ -895,11 +901,11 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                         <button onClick={() => shareDraft(s, 'img')} disabled={!!shareBusy} className="p-1.5 text-green-700 hover:bg-green-50 rounded disabled:opacity-40" title="إرسال فاتورة للعميل كصورة (واتساب)"><MessageCircle size={14} /></button>
                       </>}
                       {s.status === 'DRAFT' && <>
-                        {!locked && <button onClick={() => startEdit(s)} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded" title="تعديل"><Pencil size={14} /></button>}
-                        {!locked && <button onClick={() => removeRow(s)} className="p-1.5 text-red-600 hover:bg-red-50 rounded" title="حذف"><Trash2 size={14} /></button>}
-                        {canApprove && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد الفاتورة"><CheckCircle2 size={14} /></button>}
+                        {!ro && <button onClick={() => startEdit(s)} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded" title="تعديل"><Pencil size={14} /></button>}
+                        {!ro && <button onClick={() => removeRow(s)} className="p-1.5 text-red-600 hover:bg-red-50 rounded" title="حذف"><Trash2 size={14} /></button>}
+                        {canApprove && canWrite && <button onClick={() => approve([s])} disabled={approving} className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded" title="اعتماد الفاتورة"><CheckCircle2 size={14} /></button>}
                       </>}
-                      {s.status === 'APPROVED' && canDeleteRoute && <>
+                      {s.status === 'APPROVED' && canDeleteRoute && canWrite && <>
                         <button onClick={() => undoApproved(s, 'edit')} disabled={!!apBusy} className="p-1.5 text-brand-700 hover:bg-gray-100 rounded disabled:opacity-40" title="تعديل (يلغي الاعتماد ويرجعها للتعديل)"><Pencil size={14} /></button>
                         <button onClick={() => undoApproved(s, 'delete')} disabled={!!apBusy} className="p-1.5 text-red-600 hover:bg-red-50 rounded disabled:opacity-40" title="حذف نهائي"><Trash2 size={14} /></button>
                       </>}
@@ -929,7 +935,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                   <tr key={x.itemCode} className="border-t">
                     <td className="p-2 text-right font-semibold">{x.itemName}</td>
                     <td>{x.qty}</td>
-                    <td><input inputMode="decimal" defaultValue={x.returned || ''} key={`${x.itemCode}-${x.returned}`} placeholder="0" onBlur={e => { const v = num(e.target.value); if (v !== x.returned) patchRoute({ returned: { ...(r.returned || {}), [x.itemCode]: v } }); }} readOnly={locked} className={`w-20 border rounded-lg px-2 py-1 text-center ${locked ? 'bg-gray-100 text-gray-500' : ''}`} /></td>
+                    <td><input inputMode="decimal" defaultValue={x.returned || ''} key={`${x.itemCode}-${x.returned}`} placeholder="0" onBlur={e => { const v = num(e.target.value); if (v !== x.returned) patchRoute({ returned: { ...(r.returned || {}), [x.itemCode]: v } }); }} readOnly={ro} className={`w-20 border rounded-lg px-2 py-1 text-center ${ro ? 'bg-gray-100 text-gray-500' : ''}`} /></td>
                     <td className="font-bold">{x.expected}</td>
                     <td>{x.entered}</td>
                     <td><span className={`inline-block min-w-[3rem] rounded-lg border px-2 py-1 font-black ${diffCls(x.left)}`}>{x.left === 0 ? '✓' : x.left > 0 ? `باقي ${x.left}` : `زيادة ${-x.left}`}</span></td>
@@ -947,9 +953,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             <div className="rounded-lg bg-gray-50 border p-2"><div className="text-[11px] text-gray-500">قيمة المباع المفروض</div><div className="font-black">{money(expectedValue)}</div></div>
             <div className="rounded-lg bg-gray-50 border p-2"><div className="text-[11px] text-gray-500">قيمة اللي اتسجل</div><div className="font-black">{money(enteredValue)}</div><div className={`text-[11px] font-bold ${Math.abs(expectedValue - enteredValue) < 0.01 ? 'text-emerald-700' : 'text-amber-700'}`}>فرق {money(r2(expectedValue - enteredValue))}</div></div>
             <label className="rounded-lg bg-white border p-2"><div className="text-[11px] text-gray-500">الفلوس اللي سلّمها الموزع</div>
-              <input inputMode="decimal" defaultValue={r.receivedCash || ''} key={`rc-${r.receivedCash}`} placeholder="0" onBlur={e => { const v = num(e.target.value); if (v !== (r.receivedCash || 0)) patchRoute({ receivedCash: v }); }} readOnly={locked} className={`w-full border rounded px-2 py-1 font-black ${locked ? 'bg-gray-100 text-gray-500' : ''}`} /></label>
+              <input inputMode="decimal" defaultValue={r.receivedCash || ''} key={`rc-${r.receivedCash}`} placeholder="0" onBlur={e => { const v = num(e.target.value); if (v !== (r.receivedCash || 0)) patchRoute({ receivedCash: v }); }} readOnly={ro} className={`w-full border rounded px-2 py-1 font-black ${ro ? 'bg-gray-100 text-gray-500' : ''}`} /></label>
             <label className="rounded-lg bg-white border p-2"><div className="text-[11px] text-gray-500">منها تحصيل ديون قديمة (سُجلت في التحصيل)</div>
-              <input inputMode="decimal" defaultValue={r.otherCollections || ''} key={`oc-${r.otherCollections}`} placeholder="0" onBlur={e => { const v = num(e.target.value); if (v !== (r.otherCollections || 0)) patchRoute({ otherCollections: v }); }} readOnly={locked} className={`w-full border rounded px-2 py-1 font-black ${locked ? 'bg-gray-100 text-gray-500' : ''}`} /></label>
+              <input inputMode="decimal" defaultValue={r.otherCollections || ''} key={`oc-${r.otherCollections}`} placeholder="0" onBlur={e => { const v = num(e.target.value); if (v !== (r.otherCollections || 0)) patchRoute({ otherCollections: v }); }} readOnly={ro} className={`w-full border rounded px-2 py-1 font-black ${ro ? 'bg-gray-100 text-gray-500' : ''}`} /></label>
             <div className={`rounded-lg border p-2 ${diffCls(cashDiff)}`}><div className="text-[11px] opacity-80">فرق الكاش (مسلّم − كاش مسجّل {money(enteredPaid)}){enteredNonCash > 0 ? ` · تحويلات ${money(enteredNonCash)}` : ''}</div><div className="font-black text-base">{Math.abs(cashDiff) < 0.01 ? 'مطابق ✓' : cashDiff > 0 ? `زيادة ${money(cashDiff)}` : `عجز ${money(-cashDiff)}`}</div></div>
           </div>
         </div>
@@ -958,7 +964,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         </div>
 
         {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
-        {showEditLoad && !locked && canDo(currentUser, 'route.editLoad') && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
+        {showEditLoad && !ro && canDo(currentUser, 'route.editLoad') && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );
   };
