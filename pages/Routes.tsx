@@ -592,7 +592,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
       if (todo.length === 0) return;
       const sum = r2(todo.reduce((a, s) => a + s.total, 0));
       if (!allMatched && !confirm('لسه فيه فرق في الأطباق أو الكاش. تعتمد برضو؟')) return;
-      if (!confirm(`اعتماد ${todo.length} عملية (فواتير وتحصيلات) بإجمالي فواتير ${money(sum)}؟\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
+      const saleRows = todo.filter(s => s.kind !== 'COLLECTION');
+      const colRows = todo.filter(s => s.kind === 'COLLECTION');
+      const colSum = r2(colRows.reduce((a, s) => a + Number(s.paidAmount || 0), 0));
+      const extraPaid = r2(saleRows.reduce((a, s) => a + Math.max(0, Number(s.paidAmount || 0) - Number(s.total || 0)), 0));
+      const cashAll = r2(todo.reduce((a, s) => a + Number(s.paidAmount || 0), 0));
+      if (!confirm(`اعتماد ${todo.length} عملية (${saleRows.length} فاتورة + ${colRows.length} تحصيل)\n\nقيمة الفواتير (المباع): ${money(sum)}\n+ تحصيلات من غير بضاعة: ${money(colSum)}\n+ سداد زيادة على الفواتير (ديون قديمة): ${money(extraPaid)}\n= الكاش المسجّل: ${money(cashAll)}\n\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
       setApproving(true); approveRunning = true;
       let ok = 0; const fails: string[] = []; let stalled = '';
       for (let i = 0; i < todo.length; i++) {
