@@ -123,6 +123,7 @@ interface ERPContextType {
     branchId?: BranchId;
     crossBranch?: boolean;
     sub?: boolean;
+    subForce?: boolean;
   }) => Promise<void>;
   addTreasuryTransaction: (data: Omit<TreasuryTransaction, 'id' | 'balance'> & { id?: string }) => Promise<TreasuryTransaction>;
   addTransfer: (data: {
@@ -4101,6 +4102,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     crossBranch?: boolean;
     routeSaleId?: string;
     sub?: boolean;
+    subForce?: boolean; // تحصيل عهدة موزع المرج: بينزل في الخزنة الفرعية بغض النظر عن صلاحيات المعتمِد
   }) => {
     const { customerCode, invoiceId, amount, date, paymentMethod, notes } = data;
     // تحصيل من عميل مسجّل في فرع تاني: الخزنة على فرع التحصيل، والرصيد على كشف العميل الأصلي
@@ -4139,7 +4141,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const displayName = customer?.name || data.customerName || cleanCode;
     // مستخدم عليه «الخزنة الفرعية بالإجبار»: تحصيله كله ينزل في خزنة المرج الفرعية، مهما كان فرع العميل
     // الأدمن مبيتجبرش على الفرعية (الصلاحية دي للمستخدمين العاديين بس)، وعنده اختيار الخزنة فقط
-    const forceSub = (!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly')) || (!!data.sub && canDo(currentUser, 'treasury.subChoose'));
+    const forceSub = (!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly')) || (!!data.sub && canDo(currentUser, 'treasury.subChoose')) || !!data.subForce;
     const branchId: BranchId = forceSub ? 'MARG' : (colBranchOverride || customer?.branchId || 'MARG');
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]

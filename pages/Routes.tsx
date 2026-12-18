@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
 import { logOp } from '../utils/auditLog';
+import { isWholesale } from '../utils/customerType';
 import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
@@ -318,7 +319,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const drafts = sales.filter(x => x.status === 'DRAFT');
     const customerList: any[] = useMemo(() => (customers as any[]).filter(c => !c.isDeleted), [customers]);
     // عملاء فرع العهدة بس (للاختيار والبحث)؛ الحسابات والأرصدة بتفضل على القائمة الكاملة
-    const pickList: any[] = useMemo(() => customerList.filter(c => (c.branchId || 'MARG') === r.branchId), [customerList, r.branchId]);
+    // عهد المرج: البحث بيظهر عملاء القطاعي بس (عملاء الجملة مبيظهروش)
+    const pickList: any[] = useMemo(() => customerList.filter(c => (c.branchId || 'MARG') === r.branchId && !(r.branchId === 'MARG' && isWholesale(c))), [customerList, r.branchId]);
 
     // ---- أرقام التسليم ----
     // الرصيد المتوقع بعد كل مسودة (بالترتيب الزمني، على رصيد الكشف الفعلي)
@@ -612,7 +614,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             await L.addCollection({
               customerCode: cur.customerCode, customerName: cur.customerName, amount: Math.max(0, Number(cur.paidAmount || 0)),
               date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`, routeSaleId: cur.id,
-              ...(((cu.branchId || 'MARG') !== r.branchId) ? { crossBranch: true, branchId: r.branchId } : {})
+              ...(((cu.branchId || 'MARG') !== r.branchId) ? { crossBranch: true, branchId: r.branchId } : {}),
+              // عهد المرج: التحصيل بعد الاعتماد ينزل في الخزنة الفرعية للمرج مش الرئيسية
+              ...(r.branchId === 'MARG' ? { subForce: true } : {})
             });
             let moved = false;
             for (let k = 0; k < 80; k++) { const c2 = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); if (c2 && Number(c2.balance || 0) !== before) { moved = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
@@ -980,6 +984,7 @@ export const Routes: React.FC = () => {
   const [rangeTo, setRangeTo] = useState<string>(todayBD);
   const shiftDay = (d: string, n: number) => { const t = new Date(`${d}T12:00:00`); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
   const [distFilter, setDistFilter] = useState('');
+  const [branchFilter, setBranchFilter] = useState<'' | 'MARG' | 'NOZHA'>('');
   const [routeId, setRouteId] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
 
@@ -994,8 +999,8 @@ export const Routes: React.FC = () => {
   const distNames: string[] = useMemo(() => Array.from(new Set(visibleRoutes.map(r => r.distributorName).filter(Boolean))), [visibleRoutes]);
 
   const listRoutes: DistRoute[] = useMemo(
-    () => visibleRoutes.filter(r => (viewMode === 'ALL' || (viewMode === 'DAY' ? r.date === day : (r.date >= rangeFrom && r.date <= rangeTo))) && (!distFilter || r.distributorName === distFilter)).sort((a, b) => (b.date.localeCompare(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))),
-    [visibleRoutes, day, viewMode, rangeFrom, rangeTo, distFilter]
+    () => visibleRoutes.filter(r => (viewMode === 'ALL' || (viewMode === 'DAY' ? r.date === day : (r.date >= rangeFrom && r.date <= rangeTo))) && (!distFilter || r.distributorName === distFilter) && (!branchFilter || r.branchId === branchFilter)).sort((a, b) => (b.date.localeCompare(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))),
+    [visibleRoutes, day, viewMode, rangeFrom, rangeTo, distFilter, branchFilter]
   );
 
   // ===================== قائمة العهد =====================
@@ -1056,6 +1061,11 @@ export const Routes: React.FC = () => {
               <button key={k} type="button" onClick={() => setViewMode(k)} className={`px-4 py-2 text-sm font-bold ${viewMode === k ? 'bg-brand-600 text-white' : 'bg-white text-gray-600'}`}>{l}</button>
             ))}
           </div>
+          <select value={branchFilter} onChange={e => setBranchFilter(e.target.value as any)} className="border rounded-lg px-2 py-2 text-sm bg-white font-bold">
+            <option value="">كل الفروع</option>
+            <option value="MARG">عهد المرج</option>
+            <option value="NOZHA">عهد النزهة</option>
+          </select>
           <select value={distFilter} onChange={e => setDistFilter(e.target.value)} className="border rounded-lg px-2 py-2 text-sm bg-white">
             <option value="">كل الموزعين</option>
             {distNames.map(n => <option key={n} value={n}>{n}</option>)}
