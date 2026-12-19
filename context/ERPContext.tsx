@@ -1,6 +1,6 @@
 
 import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useMemo } from 'react';
-import { Product, Customer, CustomerHistory, Supplier, Employee, Purchase, SalesInvoice, TreasuryTransaction, InvoiceItem, User, PaymentMethod, SystemBackup, BranchId, LedgerTrashItem, DistRoute, RouteSale } from '../types';
+import { Product, Customer, CustomerHistory, Supplier, Employee, Purchase, SalesInvoice, TreasuryTransaction, InvoiceItem, User, PaymentMethod, SystemBackup, BranchId, LedgerTrashItem, DistRoute, RouteSale, setHiddenAreaKeys } from '../types';
 import { app, db, isFirebaseConfigured, firebaseConfig } from '../firebaseConfig';
 import * as XLSX from 'xlsx';
 import { getLinkedPaidTotal } from '../utils/linkedPayments';
@@ -55,6 +55,9 @@ interface ERPContextType {
   companyLogo: string | null;
   gratuityStart: { MARG?: number; NOZHA?: number };
   resetGratuity: (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => Promise<void>;
+  hiddenAreas: string[];
+  deleteArea: (branchId: BranchId, area: string, moveTo?: string) => Promise<void>;
+  restoreArea: (branchId: BranchId, area: string) => Promise<void>;
   
   // Auth
   login: (username: string, password: string) => Promise<{ ok: boolean; message?: string }>;
@@ -490,6 +493,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
   const [gratuityStart, setGratuityStart] = useState<{ MARG?: number; NOZHA?: number }>({});
+  const [hiddenAreas, setHiddenAreasState] = useState<string[]>([]);
 
   // Calculate Balances dynamically
   const currentTreasuryBalance = treasury.reduce((acc, t) => acc + (t.credit - t.debit), 0);
@@ -539,6 +543,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
              const data = docSnap.data();
              if (data.logo) setCompanyLogo(data.logo);
              if (data.gratuityStart && typeof data.gratuityStart === 'object') setGratuityStart(data.gratuityStart);
+             if (Array.isArray(data.hiddenAreas)) { setHiddenAreaKeys(data.hiddenAreas); setHiddenAreasState(data.hiddenAreas); }
            }
         }, handleSnapshotError));
 
@@ -4657,6 +4662,36 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
      }
   };
 
+  // حذف منطقة (للمدير بس): لو عليها عملاء لازم تنقلهم لمنطقة تانية (بنغيّر حقل المنطقة بس، الأرصدة والحسابات ما بتتلمسش)
+  const writeHiddenAreas = async (next: string[]) => {
+    setHiddenAreaKeys(next); setHiddenAreasState(next);
+    try { await setDoc(doc(db, 'settings', 'general'), { hiddenAreas: next }, { merge: true }); } catch (e) { handleFirebaseError(e); }
+  };
+  const deleteArea = async (branchId: BranchId, area: string, moveTo?: string) => {
+    if (!isFullAdmin(currentUser)) throw new Error('حذف المناطق للمدير العام بس.');
+    if (!isOnline) throw new Error('لازم تكون أونلاين عشان تحذف منطقة.');
+    const a = String(area || '').trim(); if (!a) return;
+    const mine = (customers as any[]).filter(c => (c.branchId || 'MARG') === branchId && String(c.area || '').trim() === a);
+    const target = String(moveTo || '').trim();
+    if (mine.length && (!target || target === a)) throw new Error('اختار منطقة تانية تنقل لها العملاء.');
+    for (const c of mine) {
+      await runAsSystem(() => updateDoc(doc(db, 'customers', String(c.code)), { area: target }));
+    }
+    if (mine.length) {
+      const codes = new Set(mine.map(c => String(c.code)));
+      setCustomers(prev => prev.map(c => codes.has(String(c.code)) ? { ...c, area: target } : c));
+    }
+    const key = `${branchId}|${a}`;
+    const next = hiddenAreas.includes(key) ? hiddenAreas : [...hiddenAreas, key];
+    await writeHiddenAreas(next);
+    logOp('delete', `حذف منطقة "${a}" (${branchId === 'NOZHA' ? 'النزهة' : 'المرج'})`, mine.length ? [`اتنقل ${mine.length} عميل لمنطقة "${target}"`] : ['من غير عملاء']);
+  };
+  const restoreArea = async (branchId: BranchId, area: string) => {
+    if (!isFullAdmin(currentUser)) return;
+    const key = `${branchId}|${String(area).trim()}`;
+    await writeHiddenAreas(hiddenAreas.filter(k => k !== key));
+  };
+
   // مسح رصيد إكرامية العمال: بيبدأ العدّ من دلوقتي. مفيش فواتير ولا حركات خزنة بتتمسح (الصرف المسجّل قبل كده يفضل في الخزنة)
   const resetGratuity = async (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => {
     const nowMs = fromMs && fromMs > 1.4e12 ? fromMs : Date.now();
@@ -6477,7 +6512,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     <ERPContext.Provider value={{
       customerBalanceOf,
       rawCustomers: customers, rawInvoices: invoices, rawPurchases: purchases, userScope,
-      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity,
+      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity, hiddenAreas, deleteArea, restoreArea,
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice,

@@ -35,14 +35,18 @@ export const BRANCH_AREAS: Record<BranchId, string[]> = {
 // Returns default areas combined with any custom user-entered areas for that branch
 export const getBranchAreas = (branchId: BranchId, customersList: { branchId?: BranchId; area?: string }[] = []): string[] => {
   const defaultList = BRANCH_AREAS[branchId] || [];
-  const set = new Set<string>(defaultList);
+  const used = new Set<string>();
   customersList.forEach(c => {
-    if ((c.branchId || 'MARG') === branchId && c.area && c.area.trim()) {
-      set.add(c.area.trim());
-    }
+    if ((c.branchId || 'MARG') === branchId && c.area && c.area.trim()) used.add(c.area.trim());
   });
+  const set = new Set<string>(defaultList.filter(a => !hiddenAreaKeys.has(`${branchId}|${a}`) || used.has(a)));
+  used.forEach(a => set.add(a));
   return Array.from(set);
 };
+
+// مناطق المدير مخبّيها (بتتحدّث من الإعدادات). المنطقة المخفية بترجع تظهر لو فيه عميل لسه عليها.
+export const hiddenAreaKeys = new Set<string>();
+export const setHiddenAreaKeys = (keys: string[]) => { hiddenAreaKeys.clear(); (keys || []).forEach(k => hiddenAreaKeys.add(String(k))); };
 
 export enum TransactionType {
   INCOME = 'INCOME',

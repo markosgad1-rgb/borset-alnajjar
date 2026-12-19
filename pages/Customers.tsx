@@ -88,6 +88,54 @@ const RepairInvoiceModal: React.FC<{ cust: any; entry: ForeignEntry; products: a
   );
 };
 
+// إدارة المناطق (للمدير العام بس): حذف منطقة، ولو عليها عملاء بتنقلهم لمنطقة تانية (حقل المنطقة بس)
+const AreaManagerModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const erp: any = useERP();
+  const { customers, hiddenAreas, deleteArea, restoreArea } = erp;
+  const [target, setTarget] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const brs: { id: BranchId; label: string }[] = [{ id: 'MARG', label: 'المرج' }, { id: 'NOZHA', label: 'النزهة' }];
+  const cnt = (b: BranchId, a: string) => (customers as any[]).filter(c => !c.isDeleted && (c.branchId || 'MARG') === b && String(c.area || '').trim() === a).length;
+  const doDelete = async (b: BranchId, a: string, others: string[]) => {
+    const n = cnt(b, a); const k = `${b}|${a}`; const to = target[k] || '';
+    if (n > 0 && !to) { setMsg('اختار المنطقة اللي هتنقل لها العملاء الأول.'); return; }
+    const ok = window.confirm(n > 0 ? `حذف منطقة "${a}" ونقل ${n} عميل لمنطقة "${to}"؟\n(بيتغيّر حقل المنطقة بس، الأرصدة والفواتير ما بتتلمسش)` : `حذف منطقة "${a}"؟`);
+    if (!ok) return;
+    setBusy(k); setMsg('');
+    try { await deleteArea(b, a, n > 0 ? to : undefined); setMsg(`تم حذف "${a}"${n > 0 ? ` ونقل ${n} عميل` : ''}.`); } catch (e: any) { setMsg(String(e?.message || e)); }
+    setBusy('');
+  };
+  return (
+    <div className="fixed inset-0 bg-black/50 z-[80] flex items-center justify-center p-3" dir="rtl">
+      <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 space-y-4">
+        <div className="flex items-center justify-between"><h3 className="font-bold text-lg">إدارة المناطق</h3><button onClick={onClose} className="p-1 rounded hover:bg-gray-100"><X size={18} /></button></div>
+        {msg && <div className="text-xs font-bold bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">{msg}</div>}
+        {brs.map(b => {
+          const list = getBranchAreas(b.id, customers as any[]);
+          const hidden = (hiddenAreas as string[]).filter(k => k.startsWith(b.id + '|')).map(k => k.slice(b.id.length + 1)).filter(a => !list.includes(a));
+          return (
+            <div key={b.id}>
+              <div className="font-bold text-sm text-brand-900 mb-1">{b.label}</div>
+              <div className="border rounded-xl divide-y">
+                {list.map(a => { const n = cnt(b.id, a); const k = `${b.id}|${a}`; const others = list.filter(x => x !== a); return (
+                  <div key={a} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <span className="font-bold text-sm flex-1 min-w-[120px]">{a}</span>
+                    <span className="text-[11px] text-gray-500">{n} عميل</span>
+                    {n > 0 && <select value={target[k] || ''} onChange={e => setTarget({ ...target, [k]: e.target.value })} className="border rounded-lg px-2 py-1 text-xs bg-white"><option value="">انقل العملاء إلى...</option>{others.map(x => <option key={x} value={x}>{x}</option>)}</select>}
+                    <button disabled={busy === k} onClick={() => doDelete(b.id, a, others)} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-bold disabled:opacity-50 flex items-center gap-1"><Trash2 size={12} />حذف</button>
+                  </div>); })}
+                {list.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">مفيش مناطق</div>}
+              </div>
+              {hidden.length > 0 && <div className="mt-1 flex flex-wrap gap-1 items-center text-[11px] text-gray-500">محذوفة: {hidden.map(a => <button key={a} onClick={() => restoreArea(b.id, a)} className="px-2 py-0.5 rounded border bg-gray-50 hover:bg-gray-100">استرجاع «{a}»</button>)}</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 export const Customers: React.FC = () => {
   const { 
     customers, rawCustomers, userScope, addCustomer, updateCustomer, deleteCustomer, customerBalanceOf, 
@@ -114,6 +162,7 @@ export const Customers: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'ALL');
   const [selectedAreaFilter, setSelectedAreaFilter] = useState<string>('ALL');
+  const [showAreaMgr, setShowAreaMgr] = useState(false);
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>('ALL');
 
   // Consolidated Ledger Modal state
@@ -976,6 +1025,11 @@ export const Customers: React.FC = () => {
               </select>
             </div>
           )}
+
+          {isFullAdmin(currentUser) && (
+            <button type="button" onClick={() => setShowAreaMgr(true)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 text-xs font-bold text-gray-700 hover:bg-gray-100"><MapPin size={12} />إدارة المناطق</button>
+          )}
+          {showAreaMgr && <AreaManagerModal onClose={() => setShowAreaMgr(false)} />}
 
           {/* فلتر نوع العميل: جملة / قطاعي */}
           <div className="flex items-center gap-0.5 bg-gray-50 p-0.5 rounded-lg border border-gray-200">
