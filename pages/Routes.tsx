@@ -385,6 +385,27 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         ...(other > 0 ? [{ label: 'تحصيل ديون قديمة (مسجل في التحصيل)', value: other }] : []),
         ...(received > 0 ? [{ label: 'فرق الكاش (مسلّم − مسجّل)', value: cashDiff, tone: Math.abs(cashDiff) < 0.01 ? 'good' as const : 'bad' as const, text: Math.abs(cashDiff) < 0.01 ? 'مطابق' : cashDiff > 0 ? `زيادة ${money(cashDiff)}` : `عجز ${money(-cashDiff)}` }] : []),
       ];
+      // جدول العملاء (حسب الميدان): سطر لكل عميل بالكميات والحساب القديم والمدفوع والباقي
+      const FIELD_COLS = [{ key: '115', name: 'أبيض' }, { key: '125', name: 'أحمر' }, { key: '137', name: 'بلدي' }, { key: '110', name: 'أبيض وسط' }];
+      const fmap = new Map<string, { customer: string; qty: Record<string, number>; total: number; paid: number; cash: number; other: number; labels: Set<string>; draftNet: number }>();
+      rowsS.forEach(x => {
+        let g = fmap.get(x.customerCode);
+        if (!g) { g = { customer: x.customerName, qty: {}, total: 0, paid: 0, cash: 0, other: 0, labels: new Set<string>(), draftNet: 0 }; fmap.set(x.customerCode, g); }
+        const isCol = x.kind === 'COLLECTION';
+        if (!isCol) { x.items.forEach(it => { g!.qty[it.itemCode] = (g!.qty[it.itemCode] || 0) + Number(it.quantity || 0); }); g.total = r2(g.total + Number(x.total || 0)); }
+        const pd = Number(x.paidAmount || 0); g.paid = r2(g.paid + pd);
+        if ((x.paymentMethod || 'CASH') === 'CASH') g.cash = r2(g.cash + pd); else if (pd > 0) { g.other = r2(g.other + pd); g.labels.add(PM_SHORT[x.paymentMethod as string] || String(x.paymentMethod)); }
+        if (x.status === 'DRAFT') g.draftNet = r2(g.draftNet + pd - (isCol ? 0 : Number(x.total || 0)));
+      });
+      const field = {
+        cols: FIELD_COLS,
+        rows: Array.from(fmap.entries()).map(([code, g]) => {
+          const cu = customerList.find(c => c.code === code);
+          const after = r2((cu ? Number(customerBalanceOf(cu)) : 0) + g.draftNet);
+          const before = r2(after + g.total - g.paid);
+          return { customer: g.customer, qty: g.qty, before, cash: g.cash, other: g.other, otherLabel: Array.from(g.labels).join('، '), after };
+        })
+      };
       return {
         distributor: r.distributorName, branchLabel: BR_LABEL[r.branchId] || r.branchId, dateLabel: r.date,
         statusLabel: r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة',
@@ -403,7 +424,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           };
         }),
         totals: { total: totalSum, paid: paidSum, owe: oweSum, count: rowsS.length },
-        note: 'الأرقام للفواتير غير المعتمدة تقديرية لحد ما يتم الاعتماد.'
+        note: 'الأرقام للفواتير غير المعتمدة تقديرية لحد ما يتم الاعتماد.',
+        field
       };
     };
     const doPrintS = () => { try { printRouteSettlement(buildSettlement(), companyLogo); } catch (e) { console.error(e); alert('حصل خطأ في الطباعة'); } };

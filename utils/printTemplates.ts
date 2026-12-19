@@ -1346,6 +1346,11 @@ export interface RouteSettlementOptions {
   rows: Array<{ time: string; customer: string; items: string; total: number; paid: number; method: string; owe: number; status: string; after?: string }>;
   totals: { total: number; paid: number; owe: number; count: number };
   note?: string;
+  field?: RouteFieldTable;
+}
+export interface RouteFieldTable {
+  cols: Array<{ key: string; name: string }>;
+  rows: Array<{ customer: string; qty: Record<string, number>; before: number; cash: number; other: number; otherLabel?: string; after: number }>;
 }
 
 export function splitRoutePages(rows: Array<{ items?: string; customer?: string }>, headUnits: number): Array<{ from: number; to: number }> {
@@ -1365,6 +1370,23 @@ export function splitRoutePages(rows: Array<{ items?: string; customer?: string 
   const lastCap = pages.length === 1 ? FIRST : OTHER;
   if (lastUsed + RESERVE > lastCap && last.to > last.from) pages.push({ from: last.to, to: last.to });
   return pages;
+}
+
+
+const rfBal = (bal: number) => { const owed = -Math.round(bal || 0); if (owed > 0) return `<span class="cd-out">${owed.toLocaleString('en-US')}</span>`; if (owed < 0) return `<span class="cd-in">له ${(-owed).toLocaleString('en-US')}</span>`; return '<span class="cd-small">-</span>'; };
+export function getRouteFieldTableHtml(f: RouteFieldTable): string {
+  const hasOther = f.rows.some(r => r.other > 0);
+  const colTot = (k: string) => f.rows.reduce((a, r) => a + (r.qty[k] || 0), 0);
+  const sum = (fn: (r: RouteFieldTable['rows'][0]) => number) => f.rows.reduce((a, r) => a + fn(r), 0);
+  const q = (n: number) => n ? `<b class="cd-mono">${n}</b>` : '';
+  const m = (n: number) => n ? cdN(n) : '';
+  return `
+    <div class="rf-title">جدول العملاء (حسب الميدان)</div>
+    <table class="cd-t rf-t">
+      <thead><tr><th class="rf-cust">العميل</th>${f.cols.map(c => `<th class="rf-q">${cdEsc(c.name)}</th>`).join('')}<th>حساب قديم</th><th>مدفوع</th>${hasOther ? '<th>فودافون / تحويل</th>' : ''}<th>الباقي</th></tr></thead>
+      <tbody>${f.rows.map((r, i) => `<tr><td class="cd-r cd-b"><span class="rf-n">${i + 1}</span>${cdEsc(r.customer)}</td>${f.cols.map(c => `<td class="cd-c rf-qc">${q(r.qty[c.key] || 0)}</td>`).join('')}<td class="cd-c cd-mono">${rfBal(r.before)}</td><td class="cd-c cd-mono cd-in">${m(r.cash)}</td>${hasOther ? `<td class="cd-c cd-mono cd-in">${r.other ? cdN(r.other) + (r.otherLabel ? `<div class="cd-small">${cdEsc(r.otherLabel)}</div>` : '') : ''}</td>` : ''}<td class="cd-c cd-mono">${rfBal(r.after)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr class="rf-foot"><td class="cd-r">الإجمالي (${f.rows.length} عميل)</td>${f.cols.map(c => `<td class="cd-c cd-mono">${colTot(c.key) || ''}</td>`).join('')}<td class="cd-c cd-mono">${cdN(Math.max(0, -sum(r => r.before)))}</td><td class="cd-c cd-mono cd-in">${cdN(sum(r => r.cash))}</td>${hasOther ? `<td class="cd-c cd-mono cd-in">${cdN(sum(r => r.other))}</td>` : ''}<td class="cd-c cd-mono cd-out">${cdN(Math.max(0, -sum(r => r.after)))}</td></tr></tfoot>
+    </table>`;
 }
 
 export function getRouteSettlementHtml(
@@ -1429,6 +1451,13 @@ export function getRouteSettlementHtml(
         .cd table.cd-t th { padding: 2px 4px 8px !important; }
         .cd .cd-total > div { padding: 3px 12px 9px !important; }
         .cd .cd-sum-row { padding: 2px 0 6px !important; }` : ''}
+        .cd .rf-title { font-size: 15px; font-weight: 900; margin: 10px 0 2px; }
+        .cd table.rf-t th { font-size: 13px; }
+        .cd table.rf-t th.rf-q { width: 84px; } .cd table.rf-t th.rf-cust { width: 190px; }
+        .cd table.rf-t td { font-size: 16px; padding: 6px 6px !important; } .cd table.rf-t tbody tr:nth-child(even) { background: #f8fafc; }
+        .cd table.rf-t td.rf-qc b { font-size: 18px; }
+        .cd .rf-n { display: inline-block; width: 22px; color: #64748b; font-size: 11px; }
+        .cd table.rf-t tfoot td { background: #fef9c3; border-top: 2px solid #000; font-weight: 900; font-size: 16px; }
         .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
       </style>
       <div class="header">
@@ -1442,6 +1471,7 @@ export function getRouteSettlementHtml(
         <div class="info-item"><span class="info-label">التاريخ</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.dateLabel)}</span></div>
         <div class="info-item"><span class="info-label">الحالة</span><span class="info-value">${cdEsc(o.statusLabel)}</span></div>
       </div>
+      ${isFirst && o.field && o.field.rows.length ? getRouteFieldTableHtml(o.field) : ''}
       ${platesHtml}
       <table class="cd-t">
         <thead><tr><th>م</th><th>الوقت</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الآجل</th><th>الحالة</th></tr></thead>
