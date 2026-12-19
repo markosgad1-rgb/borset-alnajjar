@@ -57,6 +57,7 @@ interface ERPContextType {
   resetGratuity: (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => Promise<void>;
   hiddenAreas: string[];
   deleteArea: (branchId: BranchId, area: string, moveTo?: string) => Promise<void>;
+  moveTreasuryEntryBranch: (id: string, branchId: BranchId) => Promise<{ success: boolean; message?: string }>;
   restoreArea: (branchId: BranchId, area: string) => Promise<void>;
   
   // Auth
@@ -4110,6 +4111,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     routeSaleId?: string;
     sub?: boolean;
     subForce?: boolean; // تحصيل عهدة موزع المرج: بينزل في الخزنة الفرعية بغض النظر عن صلاحيات المعتمِد
+    forceMain?: boolean; // اعتماد عهدة: بينزل في الخزنة الرئيسية حتى لو المعتمِد عليه «فرعية بالإجبار»
   }) => {
     const { customerCode, invoiceId, amount, date, paymentMethod, notes } = data;
     // تحصيل من عميل مسجّل في فرع تاني: الخزنة على فرع التحصيل، والرصيد على كشف العميل الأصلي
@@ -4148,7 +4150,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const displayName = customer?.name || data.customerName || cleanCode;
     // مستخدم عليه «الخزنة الفرعية بالإجبار»: تحصيله كله ينزل في خزنة المرج الفرعية، مهما كان فرع العميل
     // الأدمن مبيتجبرش على الفرعية (الصلاحية دي للمستخدمين العاديين بس)، وعنده اختيار الخزنة فقط
-    const forceSub = (!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly')) || (!!data.sub && canDo(currentUser, 'treasury.subChoose')) || !!data.subForce;
+    const forceSub = !!data.subForce || (!data.forceMain && ((!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly')) || (!!data.sub && canDo(currentUser, 'treasury.subChoose'))));
     const branchId: BranchId = forceSub ? 'MARG' : (colBranchOverride || customer?.branchId || 'MARG');
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]
@@ -4687,6 +4689,19 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const next = hiddenAreas.includes(key) ? hiddenAreas : [...hiddenAreas, key];
     await writeHiddenAreas(next);
     logOp('delete', `حذف منطقة "${a}" (${branchId === 'NOZHA' ? 'النزهة' : 'المرج'})`, mine.length ? [`اتنقل ${mine.length} عميل لمنطقة "${target}"`] : ['من غير عملاء']);
+  };
+  // نقل حركة خزنة اتسجّلت في خزنة غلط (فرعية/فرع تاني) للخزنة الصح. بيغيّر الفرع بس ويشيل الفرعية؛ المبلغ وحساب العميل ما بيتغيروش
+  const moveTreasuryEntryBranch = async (id: string, branchId: BranchId): Promise<{ success: boolean; message?: string }> => {
+    if (!isFullAdmin(currentUser)) return { success: false, message: 'النقل للمدير العام بس.' };
+    if (!isOnline) return { success: false, message: 'لازم تكون أونلاين.' };
+    const t: any = (treasury as any[]).find(x => String(x.id) === String(id));
+    if (!t) return { success: false, message: 'الحركة مش موجودة.' };
+    try {
+      await runAsSystem(() => updateDoc(doc(db, 'treasury', String(id)), { branchId, subId: '' } as any));
+      setTreasury(prev => prev.map((x: any) => String(x.id) === String(id) ? (() => { const n = { ...x, branchId, subId: '' }; return n; })() : x));
+      logOp('update', `نقل حركة خزنة ${opMoney(Number(t.credit || t.debit || t.amount || 0))} من ${opBranch(t.branchId || 'MARG')}${t.subId ? ' (فرعية)' : ''} إلى ${opBranch(branchId)}`, [`البيان: ${t.description || ''}`]);
+      return { success: true };
+    } catch (e: any) { return { success: false, message: String(e?.message || e) }; }
   };
   const restoreArea = async (branchId: BranchId, area: string) => {
     if (!isFullAdmin(currentUser)) return;
@@ -6514,7 +6529,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     <ERPContext.Provider value={{
       customerBalanceOf,
       rawCustomers: customers, rawInvoices: invoices, rawPurchases: purchases, userScope,
-      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity, hiddenAreas, deleteArea, restoreArea,
+      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity, hiddenAreas, deleteArea, restoreArea, moveTreasuryEntryBranch,
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice,

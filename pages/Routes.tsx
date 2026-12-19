@@ -668,7 +668,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`, routeSaleId: cur.id,
               ...(((cu.branchId || 'MARG') !== r.branchId) ? { crossBranch: true, branchId: r.branchId } : {}),
               // عهد المرج: التحصيل بعد الاعتماد ينزل في الخزنة الفرعية للمرج مش الرئيسية
-              ...((r.branchId === 'MARG' && payToEff === 'SUB') ? { subForce: true } : {})
+              ...((r.branchId === 'MARG' && payToEff === 'SUB') ? { subForce: true } : { forceMain: true })
             });
             let moved = false;
             for (let k = 0; k < 80; k++) { const c2 = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); if (c2 && Number(c2.balance || 0) !== before) { moved = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }

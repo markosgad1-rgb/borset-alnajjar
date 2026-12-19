@@ -38,6 +38,7 @@ export const Treasury: React.FC = () => {
     addOpeningBalance,
     findDuplicateTreasury,
     removeTreasuryTransactions,
+    moveTreasuryEntryBranch,
     closeTreasuryDay,
     undoTreasuryClose,
     adjustTreasuryClose,
@@ -128,6 +129,12 @@ export const Treasury: React.FC = () => {
       return { h, pid, ms, found: byId || fuzzy, how: byId ? 'id' : fuzzy ? 'amount' : '', cust: c };
     });
   }, [showMissing, chkCode, allCustomersForCheck, treasury]);
+  const moveOne = async (r: any, to: 'MARG' | 'NOZHA') => {
+    const f = r.found; if (!f) return;
+    if (!window.confirm(`نقل ${Number(r.h.amount).toLocaleString()} ج.م (${r.cust.name}) من ${f.branchId === 'NOZHA' ? 'النزهة' : 'المرج'}${f.subId ? ' (فرعية)' : ''} إلى خزنة ${to === 'NOZHA' ? 'النزهة' : 'المرج'}؟ (رصيد العميل مش هيتغيّر)`)) return;
+    const res = await moveTreasuryEntryBranch(String(f.id), to as any);
+    alert(res.success ? 'تم النقل.' : (res.message || 'حصل خطأ'));
+  };
   const fixOne = async (r: any) => {
     const x = r;
     if (!window.confirm(`تسجيل ${Number(x.h.amount).toLocaleString()} ج.م من حساب ${x.cust.name} في الخزنة؟ (رصيد العميل مش هيتغيّر)`)) return;
@@ -847,7 +854,10 @@ export const Treasury: React.FC = () => {
                             <span className="font-bold text-green-700">{Number(r.h.amount).toLocaleString()} ج.م</span>
                             <span className="text-gray-500 text-[11px] max-w-[260px] truncate">{String(r.h.description || '')}</span>
                             {r.found ? (
+                              <span className="flex flex-wrap items-center gap-2">
                               <span className="text-green-700 font-bold">✓ في الخزنة: {r.found.branchId === 'NOZHA' ? 'النزهة' : 'المرج'}{r.found.subId ? ' (فرعية)' : ''} · {getMethodLabel(r.found.paymentMethod || 'CASH')} · {String(r.found.date || '').slice(0, 16)}{r.how === 'amount' ? ' (بالمبلغ)' : ''}</span>
+                              {(r.found.subId || (r.found.branchId || 'MARG') !== (r.cust.branchId || 'MARG')) && <button onClick={() => moveOne(r, (r.cust.branchId || 'MARG') as any)} className="px-2 py-0.5 rounded bg-amber-500 text-white font-bold">انقلها لخزنة {(r.cust.branchId || 'MARG') === 'NOZHA' ? 'النزهة' : 'المرج'}</button>}
+                              </span>
                             ) : (
                               <span className="flex flex-wrap items-center gap-1">
                                 <span className="text-red-600 font-bold">✗ مش في الخزنة</span>
