@@ -32,12 +32,14 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
     const canEditPrices = canDo(currentUser, 'price.edit');
     const seeAllRoutes = canDo(currentUser, 'route.viewAll');
     const [owner, setOwner] = useState('');
+    const [area, setArea] = useState('');
     const activeProducts = (products as any[]).filter(p => !p.isDeleted);
     const [name, setName] = useState(() => (!canDo(currentUser, 'route.viewAll') ? String(currentUser?.fullName || '') : ''));
     const [branch, setBranch] = useState<BranchId>(userScope?.restricted ? userScope.branch : 'MARG');
     const [qty, setQty] = useState<Record<string, string>>({});
     const [price, setPrice] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
+    const areaOpts = useMemo(() => getBranchAreas(branch, (erp.customers as any[]) || []), [branch, erp.customers]);
     const save = async () => {
       if (busy) return;
       const nm = name.trim();
@@ -49,7 +51,7 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
       setBusy(true);
       const id = `R${Date.now()}`;
       const r: DistRoute = {
-        id, date: day, branchId: branch, distributorName: nm, loaded, returned: {}, status: 'OPEN',
+        id, date: day, branchId: branch, distributorName: nm, ...(area ? { area } : {}), loaded, returned: {}, status: 'OPEN',
         ...(seeAllRoutes ? (owner ? { ownerUsername: owner, ownerName: String(((users as any[]) || []).find(u => u.username === owner)?.fullName || owner) } : {}) : { ownerUsername: String(currentUser?.username || ''), ownerName: String(currentUser?.fullName || currentUser?.username || '') }),
         createdAt: new Date().toISOString(), createdBy: String(currentUser?.username || ''), createdByName: String(currentUser?.fullName || currentUser?.username || '')
       };
@@ -69,8 +71,14 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
               <datalist id="dist-names">{distNames.map(n => <option key={n} value={n} />)}</datalist>
             </label>
             <label className="text-xs font-bold text-gray-600">الفرع
-              <select value={branch} disabled={!!userScope?.restricted} onChange={e => setBranch(e.target.value as BranchId)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
+              <select value={branch} disabled={!!userScope?.restricted} onChange={e => { setBranch(e.target.value as BranchId); setArea(''); }} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
                 <option value="MARG">المرج</option><option value="NOZHA">النزهة</option>
+              </select>
+            </label>
+            <label className="text-xs font-bold text-gray-600 sm:col-span-2">المنطقة (الموزع مش هيشوف ولا يسجّل غير عملاء المنطقة دي)
+              <select value={area} onChange={e => setArea(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
+                <option value="">— كل مناطق الفرع —</option>
+                {areaOpts.map(a => <option key={a} value={a}>{a}</option>)}
               </select>
             </label>
           </div>
@@ -104,12 +112,13 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
 
 // ===================== شاشة الموزع =====================
 type NewCustData = { code: string; name: string; phone: string; branchId: BranchId; area: string; balance: number; reason: string; customerType: 'WHOLESALE' | 'RETAIL' };
-const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; initialCode: string; allCustomers: any[]; restricted: boolean; onClose: () => void; onSave: (d: NewCustData) => Promise<void> }> = ({ branchId, initialName, initialCode, allCustomers, restricted, onClose, onSave }) => {
+const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; initialCode: string; allCustomers: any[]; restricted: boolean; lockArea?: string; onClose: () => void; onSave: (d: NewCustData) => Promise<void> }> = ({ branchId, initialName, initialCode, allCustomers, restricted: restrictedProp, lockArea, onClose, onSave }) => {
+  const restricted = restrictedProp || !!lockArea;
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState(initialName);
   const [phone, setPhone] = useState('');
   const [br, setBr] = useState<BranchId>(branchId);
-  const [area, setArea] = useState(() => getBranchAreas(branchId, allCustomers)[0] || (branchId === 'NOZHA' ? 'النزهة الجديدة' : 'المرج القديمة'));
+  const [area, setArea] = useState(() => lockArea || getBranchAreas(branchId, allCustomers)[0] || (branchId === 'NOZHA' ? 'النزهة الجديدة' : 'المرج القديمة'));
   const [balStr, setBalStr] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -157,9 +166,9 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
           </div>
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">المنطقة الجغرافية <span className="text-red-500">*</span></label>
-            <input list="route-modal-areas" value={area} onChange={e => setArea(e.target.value)} className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-bold bg-white" placeholder="اختر من القائمة أو اكتب منطقة جديدة..." />
+            <input list="route-modal-areas" value={area} readOnly={!!lockArea} onChange={e => { if (!lockArea) setArea(e.target.value); }} className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-bold bg-white" placeholder="اختر من القائمة أو اكتب منطقة جديدة..." />
             <datalist id="route-modal-areas">{areas.map(a => <option key={a} value={a} />)}</datalist>
-            <div className="mt-2 flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1 bg-gray-50 rounded-lg border border-gray-200">
+            <div hidden={!!lockArea} className="mt-2 flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1 bg-gray-50 rounded-lg border border-gray-200">
               {areas.map(a => (
                 <button key={a} type="button" onClick={() => setArea(a)} className={`text-[11px] px-2 py-1 rounded-md font-medium flex items-center gap-1 ${area === a ? 'bg-brand-600 text-white font-bold' : 'bg-white text-gray-700 border border-gray-200'}`}>{area === a && <Check size={11} />}<span>{a}</span></button>
               ))}
@@ -198,6 +207,7 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
   const canEditPrices = canDo(currentUser, 'price.edit');
   const canAssignOwner = canDo(currentUser, 'route.viewAll');
   const [owner, setOwner] = useState(r.ownerUsername || '');
+  const [area, setArea] = useState(r.area || '');
   const [applyDrafts, setApplyDrafts] = useState(true);
   const [branch, setBranch] = useState<BranchId>(r.branchId);
   const myRouteSales = (routeSales as RouteSale[]).filter(x => x.routeId === r.id);
@@ -230,7 +240,7 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
       if (!confirm(`تنقل العهدة من فرع ${lbl(r.branchId)} لفرع ${lbl(branch)}؟${drafts.length ? `\n${drafts.length} فاتورة/تحصيل غير معتمد هيتنقلوا للفرع الجديد، والمخزون هيتخصم من الفرع الجديد وقت الاعتماد.` : ''}`)) return;
     }
     const ownerPatch = canAssignOwner ? (owner ? { ownerUsername: owner, ownerName: String(((users as any[]) || []).find(u => u.username === owner)?.fullName || owner) } : { ownerUsername: '', ownerName: '' }) : {};
-    await saveRoute({ ...r, distributorName: nm, loaded, returned, branchId: branch, ...ownerPatch });
+    await saveRoute({ ...r, distributorName: nm, loaded, returned, branchId: branch, area: branch === r.branchId ? area : '', ...ownerPatch });
     if (branchChanged) {
       for (const d of myRouteSales.filter(x => x.status === 'DRAFT')) await saveRouteSale({ ...d, branchId: branch });
       logOp('update', `نقل عهدة الموزع ${nm} (${r.date}) من فرع ${r.branchId === 'NOZHA' ? 'النزهة' : 'المرج'} لفرع ${branch === 'NOZHA' ? 'النزهة' : 'المرج'}`, [`مسودات اتنقلت: ${myRouteSales.filter(x => x.status === 'DRAFT').length}`], r.id);
@@ -273,6 +283,12 @@ const EditLoad: React.FC<{ r: DistRoute; used: Record<string, number>; onClose: 
             ))}
           </div>
           {hasApproved && <p className="text-[11px] text-red-600 font-bold mt-1">مينفعش تغيّر الفرع لأن فيه فواتير أو تحصيلات معتمدة على العهدة دي (اتسجلت على الفرع الحالي).</p>}
+          <label className="block text-xs font-bold text-gray-700">المنطقة (الموزع مش هيشوف ولا يسجّل غير عملاء المنطقة دي)
+            <select value={branch === r.branchId ? area : ''} disabled={branch !== r.branchId} onChange={e => setArea(e.target.value)} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white">
+              <option value="">— كل مناطق الفرع —</option>
+              {getBranchAreas(r.branchId, (erp.customers as any[]) || []).map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </label>
         </div>
         <div className="border rounded-xl overflow-hidden">
           <div className="grid grid-cols-[1fr_90px_90px_70px] bg-gray-50 text-[11px] font-bold text-gray-600 px-3 py-2"><span>الصنف</span><span className="text-center">الكمية الخارجة</span><span className="text-center">السعر</span><span className="text-center">اتسجل</span></div>
@@ -320,7 +336,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const customerList: any[] = useMemo(() => (customers as any[]).filter(c => !c.isDeleted), [customers]);
     // عملاء فرع العهدة بس (للاختيار والبحث)؛ الحسابات والأرصدة بتفضل على القائمة الكاملة
     // عهد المرج: البحث بيظهر عملاء القطاعي بس (عملاء الجملة مبيظهروش)
-    const pickList: any[] = useMemo(() => customerList.filter(c => (c.branchId || 'MARG') === r.branchId && !(r.branchId === 'MARG' && isWholesale(c))), [customerList, r.branchId]);
+    const pickList: any[] = useMemo(() => customerList.filter(c => (c.branchId || 'MARG') === r.branchId && !(r.branchId === 'MARG' && isWholesale(c)) && (!r.area || String(c.area || '').trim() === String(r.area).trim())), [customerList, r.branchId, r.area]);
 
     // ---- أرقام التسليم ----
     // الرصيد المتوقع بعد كل مسودة (بالترتيب الزمني، على رصيد الكشف الفعلي)
@@ -594,10 +610,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
       if (!allMatched && !confirm('لسه فيه فرق في الأطباق أو الكاش. تعتمد برضو؟')) return;
       const saleRows = todo.filter(s => s.kind !== 'COLLECTION');
       const colRows = todo.filter(s => s.kind === 'COLLECTION');
+      const isCash = (s: RouteSale) => (s.paymentMethod || 'CASH') === 'CASH';
+      const cashIn = r2(todo.reduce((a, s) => a + (isCash(s) ? Number(s.paidAmount || 0) : 0), 0));
+      const nonCashIn = r2(todo.reduce((a, s) => a + (isCash(s) ? 0 : Number(s.paidAmount || 0)), 0));
+      const creditOn = r2(saleRows.reduce((a, s) => a + Math.max(0, Number(s.total || 0) - Number(s.paidAmount || 0)), 0));
       const colSum = r2(colRows.reduce((a, s) => a + Number(s.paidAmount || 0), 0));
-      const extraPaid = r2(saleRows.reduce((a, s) => a + Math.max(0, Number(s.paidAmount || 0) - Number(s.total || 0)), 0));
-      const cashAll = r2(todo.reduce((a, s) => a + Number(s.paidAmount || 0), 0));
-      if (!confirm(`اعتماد ${todo.length} عملية (${saleRows.length} فاتورة + ${colRows.length} تحصيل)\n\nقيمة الفواتير (المباع): ${money(sum)}\n+ تحصيلات من غير بضاعة: ${money(colSum)}\n+ سداد زيادة على الفواتير (ديون قديمة): ${money(extraPaid)}\n= الكاش المسجّل: ${money(cashAll)}\n\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
+      if (!confirm(`اعتماد ${todo.length} عملية (${saleRows.length} فاتورة + ${colRows.length} تحصيل)\n\nقيمة الفواتير (المباع): ${money(sum)}\nمنها آجل على العملاء: ${money(creditOn)}\nتحصيلات من غير بضاعة: ${money(colSum)}\n\nالكاش اللي هيدخل الخزنة: ${money(cashIn)}${nonCashIn > 0 ? `\nمحوّل (فودافون/إنستا..): ${money(nonCashIn)}` : ''}\n\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
       setApproving(true); approveRunning = true;
       let ok = 0; const fails: string[] = []; let stalled = '';
       for (let i = 0; i < todo.length; i++) {
@@ -729,7 +747,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             <h2 className="font-black text-brand-900 text-xl truncate">{r.distributorName}</h2>
             <span className={`mr-auto text-xs rounded-full px-3 py-1 font-bold whitespace-nowrap ${r.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة'}</span>
           </div>
-          <div className="flex flex-wrap gap-2 text-xs text-gray-600"><span className="bg-gray-100 rounded-full px-3 py-1">{r.date}</span><span className="bg-gray-100 rounded-full px-3 py-1">{BR_LABEL[r.branchId]}</span></div>
+          <div className="flex flex-wrap gap-2 text-xs text-gray-600"><span className="bg-gray-100 rounded-full px-3 py-1">{r.date}</span><span className="bg-gray-100 rounded-full px-3 py-1">{BR_LABEL[r.branchId]}</span>{r.area && <span className="bg-amber-100 text-amber-800 font-bold rounded-full px-3 py-1">منطقة: {r.area}</span>}</div>
           <div className="grid grid-cols-2 sm:flex gap-2">
             {canDo(currentUser, 'route.editLoad') && !ro && <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>}
             {canWrite && (!locked || canReopen) && <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>}
@@ -972,7 +990,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>}
         </div>
 
-        {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
+        {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} lockArea={r.area || undefined} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
         {showEditLoad && !ro && canDo(currentUser, 'route.editLoad') && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );
@@ -1106,7 +1124,7 @@ export const Routes: React.FC = () => {
           const left = r.loaded.reduce((a, li) => a + (li.qty - Number(r.returned?.[li.itemCode] || 0) - sales.reduce((b, s) => b + s.items.filter(i => i.itemCode === li.itemCode).reduce((c, i) => c + Number(i.quantity || 0), 0), 0)), 0);
           return (
             <button key={r.id} onClick={() => setRouteId(r.id)} className="text-right bg-white rounded-xl border border-brand-100 hover:border-brand-400 hover:shadow p-3 space-y-1">
-              <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>{r.ownerName && seeAll && <span className="text-[11px] bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5">👤 {r.ownerName}</span>}<span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
+              <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>{r.area && <span className="text-[11px] bg-amber-100 text-amber-800 font-bold rounded px-2 py-0.5">{r.area}</span>}{r.ownerName && seeAll && <span className="text-[11px] bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5">👤 {r.ownerName}</span>}<span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
               <div className="text-xs text-gray-600">{r.loaded.map(li => `${li.qty} ${li.itemName}`).join(' · ')}</div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-bold pt-1">
                 <span className="rounded px-2 py-0.5 bg-gray-100">{sales.length} فاتورة</span>

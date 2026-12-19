@@ -395,6 +395,8 @@ export interface DistRoute {
   date: string;
   branchId: BranchId;
   distributorName: string;
+  /** منطقة العهدة (اختياري): لو متحددة الموزع مايشوف ويسجل غير عملاء المنطقة دي */
+  area?: string;
   /** المستخدم المسؤول عن العهدة (لو المستخدم مقفول عليه "رؤية كل العُهد" مبيشوف غير عُهده) */
   ownerUsername?: string;
   ownerName?: string;
