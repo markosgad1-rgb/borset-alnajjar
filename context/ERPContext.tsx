@@ -3024,6 +3024,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       previousBalance: prevBalance,
       currentBalance: newCustomerBalance,
       ...(paidAmount > 0 && paymentMethod ? { paymentMethod } : {}),
+      ...(((invoiceData as any).paySub && branchId === 'MARG' && paidAmount > 0) ? { paySub: true } : {}),
       // الفاتورة الجديدة تنتظر مراجعة المدير (إلا لو اللي أنشأها عنده صلاحية المراجعة)
       reviewStatus: canDo(currentUser, 'invoice.review') ? 'REVIEWED' : 'PENDING_REVIEW',
       createdBy: String(currentUser?.username || ''),
@@ -3072,6 +3073,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         debit: 0,
         balance: 0,
         paymentMethod: paymentMethod,
+        ...(((invoiceData as any).paySub && branchId === 'MARG') ? { subId: 'WS' } : {}),
         description: desc
       };
     }

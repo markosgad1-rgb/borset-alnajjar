@@ -624,6 +624,11 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     // ---- الاعتماد ----
     const [approving, setApproving] = useState(false);
     const [progress, setProgress] = useState('');
+    // الخزنة اللي هيتحصّل فيها عند الاعتماد (عهد المرج بس): الافتراضي = الرئيسية لكل الفلوس
+    const [payTo, setPayTo] = useState<'MAIN' | 'SUB'>('MAIN');
+    const canPickTreasury = r.branchId === 'MARG' && canDo(erp.currentUser, 'treasury.subChoose');
+    const payToEff: 'MAIN' | 'SUB' = canPickTreasury ? payTo : 'MAIN';
+    const payToLabel = r.branchId !== 'MARG' ? '' : payToEff === 'SUB' ? 'الخزنة الفرعية (كل الدفعات والتحصيلات)' : 'الخزنة الرئيسية (كل الدفعات والتحصيلات)';
     const busyIds = useRef<Set<string>>(new Set());
     const approve = async (list: RouteSale[]) => {
       if (approving) return;
@@ -639,7 +644,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
       const nonCashIn = r2(todo.reduce((a, s) => a + (isCash(s) ? 0 : Number(s.paidAmount || 0)), 0));
       const creditOn = r2(saleRows.reduce((a, s) => a + Math.max(0, Number(s.total || 0) - Number(s.paidAmount || 0)), 0));
       const colSum = r2(colRows.reduce((a, s) => a + Number(s.paidAmount || 0), 0));
-      if (!confirm(`اعتماد ${todo.length} عملية (${saleRows.length} فاتورة + ${colRows.length} تحصيل)\n\nقيمة الفواتير (المباع): ${money(sum)}\nمنها آجل على العملاء: ${money(creditOn)}\nتحصيلات من غير بضاعة: ${money(colSum)}\n\nالكاش اللي هيدخل الخزنة: ${money(cashIn)}${nonCashIn > 0 ? `\nمحوّل (فودافون/إنستا..): ${money(nonCashIn)}` : ''}\n\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
+      if (!confirm(`اعتماد ${todo.length} عملية (${saleRows.length} فاتورة + ${colRows.length} تحصيل)\n\nقيمة الفواتير (المباع): ${money(sum)}\nمنها آجل على العملاء: ${money(creditOn)}\nتحصيلات من غير بضاعة: ${money(colSum)}\n\nالكاش اللي هيدخل الخزنة: ${money(cashIn)}${nonCashIn > 0 ? `\nمحوّل (فودافون/إنستا..): ${money(nonCashIn)}` : ''}\n${payToLabel ? `\n\nالخزنة: ${payToLabel}` : ''}\n\nهتتسجل في حسابات العملاء والمخزن والخزنة.`)) return;
       setApproving(true); approveRunning = true;
       let ok = 0; const fails: string[] = []; let stalled = '';
       for (let i = 0; i < todo.length; i++) {
@@ -663,7 +668,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`, routeSaleId: cur.id,
               ...(((cu.branchId || 'MARG') !== r.branchId) ? { crossBranch: true, branchId: r.branchId } : {}),
               // عهد المرج: التحصيل بعد الاعتماد ينزل في الخزنة الفرعية للمرج مش الرئيسية
-              ...(r.branchId === 'MARG' ? { subForce: true } : {})
+              ...((r.branchId === 'MARG' && payToEff === 'SUB') ? { subForce: true } : {})
             });
             let moved = false;
             for (let k = 0; k < 80; k++) { const c2 = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); if (c2 && Number(c2.balance || 0) !== before) { moved = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
@@ -690,6 +695,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             items: cur.items, total: cur.total,
             paidAmount: paidAmt, remainingAmount: Math.max(0, cur.total - paidAmt),
             ...(paidAmt > 0 ? { paymentMethod: cur.paymentMethod || 'CASH' } : {}),
+            ...((r.branchId === 'MARG' && payToEff === 'SUB' && paidAmt > 0) ? { paySub: true } : {}),
             routeId: r.id, routeSaleId: cur.id, distributorName: r.distributorName
           };
           const res = await L.addInvoice(data);
@@ -922,8 +928,16 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-brand-50">
             <ClipboardList size={16} />
             <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — غير معتمدة {drafts.length} · معتمدة {sales.length - drafts.length}</span>
+            {canApprove && canWrite && drafts.length > 0 && canPickTreasury && (
+              <label className="mr-auto flex items-center gap-1 text-[11px] font-bold text-gray-700">الدفعات والتحصيل تنزل في:
+                <select value={payTo} onChange={e => setPayTo(e.target.value as any)} disabled={approving} className="border rounded-lg px-2 py-1 text-xs bg-white">
+                  <option value="MAIN">الخزنة الرئيسية (الكل)</option>
+                  <option value="SUB">الخزنة الفرعية (الكل)</option>
+                </select>
+              </label>
+            )}
             {canApprove && canWrite && drafts.length > 0 && (
-              <button onClick={() => approve(drafts)} disabled={approving} className="mr-auto flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold"><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل الفواتير (${drafts.length})`}</button>
+              <button onClick={() => approve(drafts)} disabled={approving} className={`${canPickTreasury ? "" : "mr-auto "}flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold`}><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل الفواتير (${drafts.length})`}</button>
             )}
             {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
           </div>

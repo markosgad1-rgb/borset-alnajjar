@@ -1476,6 +1476,9 @@ export function getRouteSettlementHtml(
         .cd table.rf-t td { font-size: 16px; padding: 6px 6px !important; } .cd table.rf-t tbody tr:nth-child(even) { background: #f8fafc; }
         .cd table.rf-t td.rf-qc b { font-size: 18px; }
         .cd .rf-n { display: inline-block; width: 22px; color: #64748b; font-size: 11px; }
+        .cd table.rf-t tfoot { display: table-row-group; }
+        .cd table.rf-t thead { display: table-header-group; }
+        .cd table.rf-t tr { page-break-inside: avoid; break-inside: avoid; }
         .cd table.rf-t tfoot td { background: #fef9c3; border-top: 2px solid #000; font-weight: 900; font-size: 16px; }
         .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
       </style>
