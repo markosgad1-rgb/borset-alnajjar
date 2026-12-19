@@ -3055,7 +3055,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // Treasury Transaction if paidAmount > 0
     let treasuryTx: TreasuryTransaction | null = null;
     if (paidAmount > 0) {
-      const tId = `T_INV_${id}_${Date.now()}`;
+      const tId = (invoiceData as any).treasuryId ? String((invoiceData as any).treasuryId) : `T_INV_${id}_${Date.now()}`;
       const desc = paidAmount > total
         ? `تحصيل فاتورة بيع #${id} مع سداد مديونية سابقة - العميل (${invoiceData.customerName || invoiceData.customerCode}) [فائض مسدد: ${(paidAmount - total).toLocaleString()}]`
         : paidAmount === total 

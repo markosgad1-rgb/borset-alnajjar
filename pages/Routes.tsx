@@ -678,7 +678,19 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             // نتأكد إن حركة الخزنة اتسجلت فعلاً (مش بس حساب العميل)
             for (let k = 0; k < 40 && !fresh; k++) { await new Promise(res2 => setTimeout(res2, 200)); fresh = findFresh(); }
             await markRouteSaleApproved(cur.id, 'COL', fresh?.id);
-            if (!fresh) fails.push(`${cur.customerName}: التحصيل اتسجل في حساب العميل لكن حركة الخزنة ما ظهرتش. افتح الخزنة ← «فحص دفعات فواتير البيع الناقصة» وسجّله منها`);
+            if (!fresh) {
+              // التحصيل لازم ينزل الخزنة: نسجّله بنفس رقم الحركة اللي في حساب العميل (مفيش تكرار لو وصلت متأخرة)
+              const c3: any = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode);
+              const hh = c3 && [...(c3.history || [])].reverse().find((h: any) => /^T_COL_/.test(String(h.paymentId || '')) && Math.abs(Number(h.amount) - Number(cur.paidAmount || 0)) < 0.01);
+              if (hh) {
+                const toSub2 = r.branchId === 'MARG' && payToEff === 'SUB';
+                await L.addTreasuryTransaction({
+                  id: String(hh.paymentId), branchId: toSub2 ? 'MARG' : (((cu.branchId || 'MARG') !== r.branchId) ? r.branchId : (cu.branchId || 'MARG')), ...(toSub2 ? { subId: 'WS' } : {}),
+                  type: 'INCOME', amount: Number(cur.paidAmount || 0), credit: Number(cur.paidAmount || 0), debit: 0, source: 'COLLECTION', paymentMethod: (cur.paymentMethod || 'CASH') as any,
+                  description: `تحصيل من عميل: ${cur.customerName} (${cur.customerCode}) - عن طريق الموزع ${r.distributorName} [اعتماد عهدة]`, date: `${cur.date} ${new Date().toTimeString().split(' ')[0]}`, routeSaleId: cur.id
+                } as any);
+              } else fails.push(`${cur.customerName}: التحصيل اتسجل في حساب العميل لكن حركة الخزنة ما ظهرتش. افتح الخزنة ← «فحص دفعات فواتير البيع الناقصة» وسجّله منها`);
+            }
             ok++;
             await new Promise(res2 => setTimeout(res2, 80));
             continue;
@@ -700,6 +712,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             paidAmount: paidAmt, remainingAmount: Math.max(0, cur.total - paidAmt),
             ...(paidAmt > 0 ? { paymentMethod: cur.paymentMethod || 'CASH' } : {}),
             ...((r.branchId === 'MARG' && payToEff === 'SUB' && paidAmt > 0) ? { paySub: true } : {}),
+            ...(paidAmt > 0 ? { treasuryId: `T_INV_${nextId}_${Date.now()}` } : {}),
             routeId: r.id, routeSaleId: cur.id, distributorName: r.distributorName
           };
           const res = await L.addInvoice(data);
@@ -708,6 +721,23 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           let appeared = false;
           for (let k = 0; k < 600; k++) { if ((latest.current.rawInvoices as any[]).some(inv => inv.routeSaleId === cur.id && !inv.isDeleted)) { appeared = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
           if (!appeared) { stalled = cur.customerName; break; }
+          // دفعة الفاتورة لازم تنزل في الخزنة: نتأكد، ولو ما ظهرتش نسجّلها بنفس رقم الحركة (مفيش تكرار)
+          if (paidAmt > 0) {
+            const hasTx = () => (latest.current.treasury as any[]).some(t => t.id === data.treasuryId || (String(t.invoiceNumber || '') === finalId && !(t.source === 'COLLECTION')));
+            for (let k = 0; k < 50 && !hasTx(); k++) await new Promise(res2 => setTimeout(res2, 200));
+            if (!hasTx()) {
+              const toSub = r.branchId === 'MARG' && data.paySub;
+              await L.addTreasuryTransaction({
+                id: data.treasuryId, branchId: r.branchId, ...(toSub ? { subId: 'WS' } : {}), invoiceNumber: finalId, date: cur.date,
+                credit: paidAmt, debit: 0, amount: paidAmt, type: 'INCOME', paymentMethod: (cur.paymentMethod || 'CASH') as any,
+                description: `تحصيل ${paidAmt >= cur.total ? 'كلي' : 'دفعة من'} فاتورة بيع #${finalId} - العميل (${cur.customerName}) [اعتماد عهدة]`
+              } as any);
+            }
+          }
+          // حساب العميل لازم يشيل الفاتورة: لو ما ظهرتش ننبّه (من غير ما نكرر حاجة)
+          const inLedger = () => { const c4: any = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); return !!c4 && (c4.history || []).some((h: any) => String(h.description || '').includes(`#${finalId}`) || String(h.invoiceId || h.invoiceNo || '') === finalId); };
+          for (let k = 0; k < 30 && !inLedger(); k++) await new Promise(res2 => setTimeout(res2, 200));
+          if (!inLedger()) fails.push(`${cur.customerName}: فاتورة ${finalId} اتسجلت لكن لسه ما ظهرتش في حساب العميل. راجع كشف حسابه`);
           await markRouteSaleApproved(cur.id, finalId);
           ok++;
           await new Promise(res2 => setTimeout(res2, 80));
