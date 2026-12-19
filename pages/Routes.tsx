@@ -1015,9 +1015,17 @@ export const Routes: React.FC = () => {
   // المستخدم اللي مقفول عليه "رؤية كل العُهد" مبيشوف ولا يسجّل غير على العُهد المسجّلة باسمه
   const seeAll = canDo(erp.currentUser, 'route.viewAll');
   const myUser = String(erp.currentUser?.username || '');
+  const seeBranch = !seeAll && canDo(erp.currentUser, 'route.viewBranch');
+  const myFixedBranch = String((erp.currentUser as any)?.allowedBranch || '');
   const visibleRoutes: DistRoute[] = useMemo(
-    () => seeAll ? (routes as DistRoute[]) : (routes as DistRoute[]).filter(r => (r.ownerUsername ?? r.createdBy ?? '') === myUser && myUser !== ''),
-    [routes, seeAll, myUser]
+    () => {
+      if (seeAll) return routes as DistRoute[];
+      const isMineR = (r: DistRoute) => (r.ownerUsername ?? r.createdBy ?? '') === myUser && myUser !== '';
+      if (!seeBranch) return (routes as DistRoute[]).filter(isMineR);
+      const branches = new Set<string>(myFixedBranch ? [myFixedBranch] : (routes as DistRoute[]).filter(isMineR).map(r => r.branchId));
+      return (routes as DistRoute[]).filter(r => isMineR(r) || branches.has(r.branchId));
+    },
+    [routes, seeAll, seeBranch, myUser, myFixedBranch]
   );
   const route: DistRoute | undefined = useMemo(() => visibleRoutes.find(r => r.id === routeId), [visibleRoutes, routeId]);
   const distNames: string[] = useMemo(() => Array.from(new Set(visibleRoutes.map(r => r.distributorName).filter(Boolean))), [visibleRoutes]);
