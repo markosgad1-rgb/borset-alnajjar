@@ -13,7 +13,8 @@ import {
   splitCashDrawerPages,
   RouteSettlementOptions,
   getRouteSettlementHtml,
-  splitRoutePages
+  splitRoutePages,
+  splitFieldPages
 } from './printTemplates';
 
 /**
@@ -1471,7 +1472,7 @@ export function getRouteSettlementFileName(routeId: string, date: string): strin
   return `Kashf_Tasleem_Mowze3_${date}_${routeId}.pdf`;
 }
 export async function generateRouteSettlementPdfFile(o: RouteSettlementOptions, fileName: string, companyLogo?: string): Promise<File> {
-  const pages = splitRoutePages(o.rows, o.plates.length * 2 + o.money.length + 12);
+  const pages = o.field && o.field.rows.length ? splitFieldPages(o.field.rows.length) : splitRoutePages(o.rows, o.plates.length * 2 + o.money.length + 12);
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const margin = 6; const pw = 210 - margin * 2; const ph = 297 - margin * 2;
   for (let i = 0; i < pages.length; i++) {

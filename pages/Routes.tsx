@@ -386,13 +386,14 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         ...(received > 0 ? [{ label: 'فرق الكاش (مسلّم − مسجّل)', value: cashDiff, tone: Math.abs(cashDiff) < 0.01 ? 'good' as const : 'bad' as const, text: Math.abs(cashDiff) < 0.01 ? 'مطابق' : cashDiff > 0 ? `زيادة ${money(cashDiff)}` : `عجز ${money(-cashDiff)}` }] : []),
       ];
       // جدول العملاء (حسب الميدان): سطر لكل عميل بالكميات والحساب القديم والمدفوع والباقي
-      const FIELD_COLS = [{ key: '115', name: 'أبيض' }, { key: '125', name: 'أحمر' }, { key: '137', name: 'بلدي' }, { key: '110', name: 'أبيض وسط' }];
+      const fNorm = (t: any) => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+      const FIELD_COLS = [{ key: fNorm('ابيض كبير'), name: 'أبيض' }, { key: fNorm('احمر كبير'), name: 'أحمر' }, { key: fNorm('بلدي كبير'), name: 'بلدي' }, { key: fNorm('ابيض وسط'), name: 'أبيض وسط' }];
       const fmap = new Map<string, { customer: string; qty: Record<string, number>; total: number; paid: number; cash: number; other: number; labels: Set<string>; draftNet: number }>();
       rowsS.forEach(x => {
         let g = fmap.get(x.customerCode);
         if (!g) { g = { customer: x.customerName, qty: {}, total: 0, paid: 0, cash: 0, other: 0, labels: new Set<string>(), draftNet: 0 }; fmap.set(x.customerCode, g); }
         const isCol = x.kind === 'COLLECTION';
-        if (!isCol) { x.items.forEach(it => { g!.qty[it.itemCode] = (g!.qty[it.itemCode] || 0) + Number(it.quantity || 0); }); g.total = r2(g.total + Number(x.total || 0)); }
+        if (!isCol) { x.items.forEach(it => { const k = fNorm(it.itemName); g!.qty[k] = (g!.qty[k] || 0) + Number(it.quantity || 0); }); g.total = r2(g.total + Number(x.total || 0)); }
         const pd = Number(x.paidAmount || 0); g.paid = r2(g.paid + pd);
         if ((x.paymentMethod || 'CASH') === 'CASH') g.cash = r2(g.cash + pd); else if (pd > 0) { g.other = r2(g.other + pd); g.labels.add(PM_SHORT[x.paymentMethod as string] || String(x.paymentMethod)); }
         if (x.status === 'DRAFT') g.draftNet = r2(g.draftNet + pd - (isCol ? 0 : Number(x.total || 0)));

@@ -1374,7 +1374,9 @@ export function splitRoutePages(rows: Array<{ items?: string; customer?: string 
 
 
 const rfBal = (bal: number) => { const owed = -Math.round(bal || 0); if (owed > 0) return `<span class="cd-out">${owed.toLocaleString('en-US')}</span>`; if (owed < 0) return `<span class="cd-in">له ${(-owed).toLocaleString('en-US')}</span>`; return '<span class="cd-small">-</span>'; };
-export function getRouteFieldTableHtml(f: RouteFieldTable): string {
+export function getRouteFieldTableHtml(f: RouteFieldTable, from = 0, to = f.rows.length, showFoot = true): string {
+  const vis = f.rows.slice(from, to);
+  if (!vis.length) return '';
   const hasOther = f.rows.some(r => r.other > 0);
   const colTot = (k: string) => f.rows.reduce((a, r) => a + (r.qty[k] || 0), 0);
   const sum = (fn: (r: RouteFieldTable['rows'][0]) => number) => f.rows.reduce((a, r) => a + fn(r), 0);
@@ -1384,9 +1386,24 @@ export function getRouteFieldTableHtml(f: RouteFieldTable): string {
     <div class="rf-title">جدول العملاء (حسب الميدان)</div>
     <table class="cd-t rf-t">
       <thead><tr><th class="rf-cust">العميل</th>${f.cols.map(c => `<th class="rf-q">${cdEsc(c.name)}</th>`).join('')}<th>حساب قديم</th><th>مدفوع</th>${hasOther ? '<th>فودافون / تحويل</th>' : ''}<th>الباقي</th></tr></thead>
-      <tbody>${f.rows.map((r, i) => `<tr><td class="cd-r cd-b"><span class="rf-n">${i + 1}</span>${cdEsc(r.customer)}</td>${f.cols.map(c => `<td class="cd-c rf-qc">${q(r.qty[c.key] || 0)}</td>`).join('')}<td class="cd-c cd-mono">${rfBal(r.before)}</td><td class="cd-c cd-mono cd-in">${m(r.cash)}</td>${hasOther ? `<td class="cd-c cd-mono cd-in">${r.other ? cdN(r.other) + (r.otherLabel ? `<div class="cd-small">${cdEsc(r.otherLabel)}</div>` : '') : ''}</td>` : ''}<td class="cd-c cd-mono">${rfBal(r.after)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr class="rf-foot"><td class="cd-r">الإجمالي (${f.rows.length} عميل)</td>${f.cols.map(c => `<td class="cd-c cd-mono">${colTot(c.key) || ''}</td>`).join('')}<td class="cd-c cd-mono">${cdN(Math.max(0, -sum(r => r.before)))}</td><td class="cd-c cd-mono cd-in">${cdN(sum(r => r.cash))}</td>${hasOther ? `<td class="cd-c cd-mono cd-in">${cdN(sum(r => r.other))}</td>` : ''}<td class="cd-c cd-mono cd-out">${cdN(Math.max(0, -sum(r => r.after)))}</td></tr></tfoot>
+      <tbody>${vis.map((r, k) => { const i = from + k; return `<tr><td class="cd-r cd-b"><span class="rf-n">${i + 1}</span>${cdEsc(r.customer)}</td>${f.cols.map(c => `<td class="cd-c rf-qc">${q(r.qty[c.key] || 0)}</td>`).join('')}<td class="cd-c cd-mono">${rfBal(r.before)}</td><td class="cd-c cd-mono cd-in">${m(r.cash)}</td>${hasOther ? `<td class="cd-c cd-mono cd-in">${r.other ? cdN(r.other) + (r.otherLabel ? `<div class="cd-small">${cdEsc(r.otherLabel)}</div>` : '') : ''}</td>` : ''}<td class="cd-c cd-mono">${rfBal(r.after)}</td></tr>`; }).join('')}</tbody>
+      ${showFoot ? `<tfoot><tr class="rf-foot"><td class="cd-r">الإجمالي (${f.rows.length} عميل)</td>${f.cols.map(c => `<td class="cd-c cd-mono">${colTot(c.key) || ''}</td>`).join('')}<td class="cd-c cd-mono">${cdN(Math.max(0, -sum(r => r.before)))}</td><td class="cd-c cd-mono cd-in">${cdN(sum(r => r.cash))}</td>${hasOther ? `<td class="cd-c cd-mono cd-in">${cdN(sum(r => r.other))}</td>` : ''}<td class="cd-c cd-mono cd-out">${cdN(Math.max(0, -sum(r => r.after)))}</td></tr></tfoot>` : ''}
     </table>`;
+}
+
+export function splitFieldPages(n: number): Array<{ from: number; to: number }> {
+  const FIRST = 20, OTHER = 28, RESERVE = 11;
+  const pages: Array<{ from: number; to: number }> = [];
+  let i = 0; let first = true;
+  while (i < n || pages.length === 0) {
+    const cap = first ? FIRST : OTHER; const from = i; i = Math.min(n, i + cap);
+    pages.push({ from, to: i }); first = false;
+    if (i >= n) break;
+  }
+  const last = pages[pages.length - 1];
+  const cap = pages.length === 1 ? FIRST : OTHER;
+  if (last.to - last.from + RESERVE > cap && last.to > last.from) pages.push({ from: n, to: n });
+  return pages;
 }
 
 export function getRouteSettlementHtml(
@@ -1396,11 +1413,13 @@ export function getRouteSettlementHtml(
 ): string {
   const printDateStr = `${new Date().toLocaleDateString('ar-EG')} - ${new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`;
   const from = page ? page.from : 0;
-  const to = page ? page.to : o.rows.length;
+  const to = page ? page.to : (o.field && o.field.rows.length ? o.field.rows.length : o.rows.length);
   const isFirst = !page || page.index === 0;
   const isLast = !page || page.index === page.count - 1;
   const toneCls = (t?: string) => t === 'good' ? 'rs-good' : t === 'bad' ? 'rs-bad' : t === 'warn' ? 'rs-warn' : '';
-  const platesHtml = isFirst ? `
+  const useField = !!(o.field && o.field.rows.length);
+  const showBoxes = useField ? isLast : isFirst;
+  const platesHtml = showBoxes ? `
     <table class="cd-t rs-t">
       <thead><tr><th>الصنف</th><th>خرج</th><th>رجع</th><th>المباع المفروض</th><th>اللي اتسجل</th><th>الباقي تسجيله</th></tr></thead>
       <tbody>${o.plates.map(p => `<tr><td class="cd-r cd-b">${cdEsc(p.name)}</td><td class="cd-c cd-mono">${p.out}</td><td class="cd-c cd-mono">${p.ret}</td><td class="cd-c cd-mono">${p.expected}</td><td class="cd-c cd-mono">${p.entered}</td><td class="cd-c cd-mono ${Math.abs(p.left) < 0.001 ? 'rs-good' : p.left > 0 ? 'rs-warn' : 'rs-bad'}">${Math.abs(p.left) < 0.001 ? '✓' : p.left > 0 ? 'باقي ' + p.left : 'زيادة ' + (-p.left)}</td></tr>`).join('')}</tbody>
@@ -1471,12 +1490,12 @@ export function getRouteSettlementHtml(
         <div class="info-item"><span class="info-label">التاريخ</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.dateLabel)}</span></div>
         <div class="info-item"><span class="info-label">الحالة</span><span class="info-value">${cdEsc(o.statusLabel)}</span></div>
       </div>
-      ${isFirst && o.field && o.field.rows.length ? getRouteFieldTableHtml(o.field) : ''}
+      ${useField ? getRouteFieldTableHtml(o.field!, from, to, to >= o.field!.rows.length) : ''}
       ${platesHtml}
-      <table class="cd-t">
+      ${useField ? '' : `<table class="cd-t">
         <thead><tr><th>م</th><th>الوقت</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الآجل</th><th>الحالة</th></tr></thead>
         <tbody>${rowsHtml || '<tr><td colspan="8" class="cd-c">مفيش فواتير</td></tr>'}</tbody>
-      </table>
+      </table>`}
       ${totalsHtml}
       <div class="cd-foot">${page ? `صفحة ${page.index + 1} من ${page.count} — ` : ''}تاريخ الاستخراج ${printDateStr} — بورصة النجار</div>
     </div>`;
