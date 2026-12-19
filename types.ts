@@ -397,6 +397,8 @@ export interface DistRoute {
   distributorName: string;
   /** منطقة العهدة (اختياري): لو متحددة الموزع مايشوف ويسجل غير عملاء المنطقة دي */
   area?: string;
+  /** مناطق العهدة (اختياري، أكتر من منطقة) */
+  areas?: string[];
   /** المستخدم المسؤول عن العهدة (لو المستخدم مقفول عليه "رؤية كل العُهد" مبيشوف غير عُهده) */
   ownerUsername?: string;
   ownerName?: string;
@@ -435,3 +437,10 @@ export interface RouteSale {
   approvedAt?: string;
   approvedBy?: string;
 }
+
+/** مناطق العهدة (بيدعم الحقل القديم area) */
+export const routeAreasOf = (r: { area?: string; areas?: string[] } | null | undefined): string[] => {
+  if (!r) return [];
+  if (Array.isArray(r.areas) && r.areas.length) return r.areas.map(a => String(a).trim()).filter(Boolean);
+  return r.area && String(r.area).trim() ? [String(r.area).trim()] : [];
+};
