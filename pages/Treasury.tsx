@@ -44,7 +44,8 @@ export const Treasury: React.FC = () => {
     companyLogo,
     invoices,
     addTreasuryTransaction,
-    gratuityStart
+    gratuityStart,
+    customers: allCustomersForCheck
   } = useERP();
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -86,6 +87,46 @@ export const Treasury: React.FC = () => {
       return !(treasury as any[]).some(t => String(t.invoiceNumber || '').replace(/^#/, '') === id || re.test(String(t.description || '')));
     }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }, [showMissing, invoices, treasury, missingFrom]);
+  // تحصيلات اتسجلت في حساب العميل (دفعة) ومالهاش حركة في الخزنة
+  const [colPm, setColPm] = useState<Record<string, string>>({});
+  const missingCols = useMemo(() => {
+    if (!showMissing) return [] as any[];
+    const tIds = new Set((treasury as any[]).map(t => String(t.id)));
+    const out: any[] = [];
+    (allCustomersForCheck as any[]).forEach(c => {
+      if (c.isDeleted) return;
+      (c.history || []).forEach((h: any) => {
+        const pid = String(h.paymentId || '');
+        if (!/^T_COL_\d+_/.test(pid) || tIds.has(pid)) return;
+        if (!(Number(h.amount) > 0)) return;
+        const day = String(h.date || '').slice(0, 10);
+        if (missingFrom && day < missingFrom) return;
+        out.push({ pid, code: c.code, name: c.name, branchId: c.branchId || 'MARG', amount: Number(h.amount), day, desc: String(h.description || ''), ms: Number(pid.split('_')[2]) });
+      });
+    });
+    return out.sort((a, b) => b.ms - a.ms);
+  }, [showMissing, allCustomersForCheck, treasury, missingFrom]);
+  const [colBusy, setColBusy] = useState(false);
+  const addMissingCols = async () => {
+    if (colBusy) return;
+    const chosen = missingCols.filter(x => missingPicked[x.pid] !== false);
+    if (!chosen.length) return;
+    if (!window.confirm(`تسجيل ${chosen.length} تحصيل في الخزنة؟ (رصيد العميل مش هيتغيّر، بيزيد رصيد الخزنة بس)`)) return;
+    setColBusy(true);
+    try {
+      for (const x of chosen) {
+        const d = new Date(x.ms);
+        const note = (x.desc.match(/\((.*)\)/) || [])[1] || '';
+        await addTreasuryTransaction({
+          id: x.pid, branchId: x.branchId, type: 'INCOME', amount: x.amount, credit: x.amount, debit: 0, source: 'COLLECTION',
+          paymentMethod: (colPm[x.pid] || 'CASH') as any,
+          description: `تحصيل من عميل: ${x.name} (${x.code})${note ? ' - ' + note : ''} [تسجيل ناقص]`,
+          date: `${x.day} ${d.toTimeString().split(' ')[0]}`, createdAt: d.toISOString(), timestamp: x.ms
+        } as any);
+      }
+      alert(`تم تسجيل ${chosen.length} تحصيل في الخزنة.`);
+    } finally { setColBusy(false); }
+  };
   const addMissingPayments = async () => {
     if (missingBusy) return;
     const chosen = missingPayments.filter(inv => missingPicked[inv.id] !== false);
@@ -757,8 +798,31 @@ export const Treasury: React.FC = () => {
                       </div>
                       <p className="text-[11px] text-emerald-900">راجع القايمة: لو حاجة منها اتسددت برا الخزنة شيل علامتها. التسجيل بيزوّد رصيد الخزنة بالمبلغ.</p>
                       <button disabled={missingBusy} onClick={addMissingPayments} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50">{missingBusy ? 'جاري التسجيل...' : 'تسجيل المحدد في الخزنة'}</button>
-                    </>
+                                        </>
                   )}
+                  <div className="pt-2 mt-2 border-t border-emerald-200">
+                    <div className="font-bold text-emerald-900 mb-1">تحصيلات عملاء اتسجلت في حساب العميل ومالهاش حركة في الخزنة:</div>
+                    {missingCols.length === 0 ? (
+                      <div className="font-bold text-green-700">كل التحصيلات في الفترة دي ليها حركة في الخزنة ✓</div>
+                    ) : (
+                      <>
+                        <div className="max-h-52 overflow-auto divide-y divide-emerald-100">
+                          {missingCols.map(x => (
+                            <div key={x.pid} className="py-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <input type="checkbox" checked={missingPicked[x.pid] !== false} onChange={e => setMissingPicked(m => ({ ...m, [x.pid]: e.target.checked }))} />
+                              <span>{x.day}</span><span className="font-bold">{x.name}</span><span className="text-gray-500">{x.branchId === 'NOZHA' ? 'النزهة' : 'المرج'}</span>
+                              <span className="font-bold text-green-700">{x.amount.toLocaleString()} ج.م</span>
+                              <select value={colPm[x.pid] || 'CASH'} onChange={e => setColPm(m => ({ ...m, [x.pid]: e.target.value }))} className="border rounded px-1 py-0.5 text-[11px] bg-white">
+                                {PM_LIST.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                              </select>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-emerald-900">اختار الحساب اللي اتسلّمت فيه الفلوس فعلاً (الافتراضي كاش). رصيد العميل مش هيتغيّر.</p>
+                        <button disabled={colBusy} onClick={addMissingCols} className="mt-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50">{colBusy ? 'جاري التسجيل...' : 'تسجيل التحصيلات المحددة في الخزنة'}</button>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

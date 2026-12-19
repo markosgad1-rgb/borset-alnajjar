@@ -673,8 +673,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             let moved = false;
             for (let k = 0; k < 80; k++) { const c2 = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); if (c2 && Number(c2.balance || 0) !== before) { moved = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
             if (!moved) { fails.push(`${cur.customerName}: التحصيل ما اتسجلش (ممكن يكون مكرر خلال ثواني). راجع صفحة التحصيل`); continue; }
-            const fresh = (latest.current.treasury as any[]).filter(t => !beforeIds.has(t.id) && t.source === 'COLLECTION' && String(t.description || '').includes(`(${cur.customerCode})`)).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))[0];
+            const findFresh = () => (latest.current.treasury as any[]).filter(t => t.routeSaleId === cur.id || (!beforeIds.has(t.id) && t.source === 'COLLECTION' && String(t.description || '').includes(`(${cur.customerCode})`))).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))[0];
+            let fresh = findFresh();
+            // نتأكد إن حركة الخزنة اتسجلت فعلاً (مش بس حساب العميل)
+            for (let k = 0; k < 40 && !fresh; k++) { await new Promise(res2 => setTimeout(res2, 200)); fresh = findFresh(); }
             await markRouteSaleApproved(cur.id, 'COL', fresh?.id);
+            if (!fresh) fails.push(`${cur.customerName}: التحصيل اتسجل في حساب العميل لكن حركة الخزنة ما ظهرتش. افتح الخزنة ← «فحص دفعات فواتير البيع الناقصة» وسجّله منها`);
             ok++;
             await new Promise(res2 => setTimeout(res2, 80));
             continue;
