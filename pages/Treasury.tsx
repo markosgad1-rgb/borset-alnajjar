@@ -106,6 +106,41 @@ export const Treasury: React.FC = () => {
     });
     return out.sort((a, b) => b.ms - a.ms);
   }, [showMissing, allCustomersForCheck, treasury, missingFrom]);
+  // مطابقة تحصيلات عميل معيّن مع حركات الخزنة (بتدوّر في كل السجل حتى المخفي بعد الإقفال)
+  const [chkQ, setChkQ] = useState('');
+  const [chkCode, setChkCode] = useState('');
+  const [chkBranch, setChkBranch] = useState<Record<string, string>>({});
+  const chkCands = useMemo(() => {
+    const q = chkQ.trim().toLowerCase();
+    if (!showMissing || q.length < 2) return [] as any[];
+    return (allCustomersForCheck as any[]).filter(c => !c.isDeleted && (String(c.code || '').toLowerCase().includes(q) || String(c.name || '').toLowerCase().includes(q))).slice(0, 6);
+  }, [showMissing, chkQ, allCustomersForCheck]);
+  const chkRows = useMemo(() => {
+    if (!showMissing || !chkCode) return [] as any[];
+    const c: any = (allCustomersForCheck as any[]).find(x => x.code === chkCode);
+    if (!c) return [] as any[];
+    const tr = treasury as any[];
+    return [...(c.history || [])].filter((h: any) => h.type === 'payment' && Number(h.amount) > 0).slice(-12).reverse().map((h: any) => {
+      const pid = String(h.paymentId || '');
+      const ms = Number(pid.split('_')[2]) || 0;
+      const byId = pid ? tr.find(t => String(t.id) === pid) : undefined;
+      const fuzzy = byId ? undefined : tr.find(t => Math.abs(Number(t.credit || 0) - Number(h.amount)) < 0.01 && String(t.description || '').includes(`(${c.code})`) && (!ms || Math.abs((Number(t.timestamp) || 0) - ms) < 3 * 864e5));
+      return { h, pid, ms, found: byId || fuzzy, how: byId ? 'id' : fuzzy ? 'amount' : '', cust: c };
+    });
+  }, [showMissing, chkCode, allCustomersForCheck, treasury]);
+  const fixOne = async (r: any) => {
+    const x = r;
+    if (!window.confirm(`تسجيل ${Number(x.h.amount).toLocaleString()} ج.م من حساب ${x.cust.name} في الخزنة؟ (رصيد العميل مش هيتغيّر)`)) return;
+    const ms = x.ms || Date.now(); const d = new Date(ms);
+    const note = (String(x.h.description || '').match(/\((.*)\)/) || [])[1] || '';
+    await addTreasuryTransaction({
+      id: x.pid || `T_COL_${ms}_fix`, branchId: (chkBranch[x.pid || 'n'] || x.cust.branchId || 'MARG') as any, type: 'INCOME', amount: Number(x.h.amount), credit: Number(x.h.amount), debit: 0, source: 'COLLECTION',
+      paymentMethod: (colPm[x.pid || 'n'] || 'CASH') as any,
+      description: `تحصيل من عميل: ${x.cust.name} (${x.cust.code})${note ? ' - ' + note : ''} [تسجيل ناقص]`,
+      date: `${String(x.h.date).slice(0, 10)} ${d.toTimeString().split(' ')[0]}`, createdAt: d.toISOString(), timestamp: ms
+    } as any);
+    alert('تم تسجيل التحصيل في الخزنة.');
+  };
   const [colBusy, setColBusy] = useState(false);
   const addMissingCols = async () => {
     if (colBusy) return;
@@ -800,6 +835,32 @@ export const Treasury: React.FC = () => {
                       <button disabled={missingBusy} onClick={addMissingPayments} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50">{missingBusy ? 'جاري التسجيل...' : 'تسجيل المحدد في الخزنة'}</button>
                                         </>
                   )}
+                  <div className="pt-2 mt-2 border-t border-emerald-200 space-y-1">
+                    <div className="font-bold text-emerald-900">مطابقة تحصيلات عميل معيّن مع الخزنة (بتدوّر في كل السجل):</div>
+                    <input value={chkQ} onChange={e => { setChkQ(e.target.value); setChkCode(''); }} placeholder="اكتب اسم أو كود العميل (مثلاً كيان)" className="w-full border rounded-lg px-2 py-1.5 text-xs bg-white" />
+                    {chkCands.length > 0 && !chkCode && <div className="flex flex-wrap gap-1">{chkCands.map(c => <button key={c.code} onClick={() => setChkCode(c.code)} className="px-2 py-1 rounded border bg-white hover:bg-emerald-100 text-[11px] font-bold">{c.name} ({c.code}) · {c.branchId === 'NOZHA' ? 'نزهة' : 'مرج'}</button>)}</div>}
+                    {chkRows.length > 0 && (
+                      <div className="divide-y divide-emerald-100 bg-white rounded-lg border border-emerald-100">
+                        {chkRows.map((r, i) => (
+                          <div key={i} className="px-2 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span>{String(r.h.date).slice(0, 10)}</span>
+                            <span className="font-bold text-green-700">{Number(r.h.amount).toLocaleString()} ج.م</span>
+                            <span className="text-gray-500 text-[11px] max-w-[260px] truncate">{String(r.h.description || '')}</span>
+                            {r.found ? (
+                              <span className="text-green-700 font-bold">✓ في الخزنة: {r.found.branchId === 'NOZHA' ? 'النزهة' : 'المرج'}{r.found.subId ? ' (فرعية)' : ''} · {getMethodLabel(r.found.paymentMethod || 'CASH')} · {String(r.found.date || '').slice(0, 16)}{r.how === 'amount' ? ' (بالمبلغ)' : ''}</span>
+                            ) : (
+                              <span className="flex flex-wrap items-center gap-1">
+                                <span className="text-red-600 font-bold">✗ مش في الخزنة</span>
+                                <select value={chkBranch[r.pid || 'n'] || r.cust.branchId || 'MARG'} onChange={e => setChkBranch(m => ({ ...m, [r.pid || 'n']: e.target.value }))} className="border rounded px-1 py-0.5 text-[11px] bg-white"><option value="MARG">المرج</option><option value="NOZHA">النزهة</option></select>
+                                <select value={colPm[r.pid || 'n'] || 'CASH'} onChange={e => setColPm(m => ({ ...m, [r.pid || 'n']: e.target.value }))} className="border rounded px-1 py-0.5 text-[11px] bg-white">{PM_LIST.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
+                                <button onClick={() => fixOne(r)} className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">سجّل في الخزنة</button>
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <div className="pt-2 mt-2 border-t border-emerald-200">
                     <div className="font-bold text-emerald-900 mb-1">تحصيلات عملاء اتسجلت في حساب العميل ومالهاش حركة في الخزنة:</div>
                     {missingCols.length === 0 ? (
