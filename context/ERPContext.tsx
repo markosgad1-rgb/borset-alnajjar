@@ -150,6 +150,7 @@ interface ERPContextType {
   editTreasuryEntry: (id: string, patch: { amount: number; paymentMethod: PaymentMethod; date: string; notes: string }) => Promise<{ success: boolean; message?: string }>;
   addExpense: (data: {
     branchId?: BranchId;
+    sub?: boolean;
     name: string;
     amount: number;
     date: string;
@@ -4150,7 +4151,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const displayName = customer?.name || data.customerName || cleanCode;
     // مستخدم عليه «الخزنة الفرعية بالإجبار»: تحصيله كله ينزل في خزنة المرج الفرعية، مهما كان فرع العميل
     // الأدمن مبيتجبرش على الفرعية (الصلاحية دي للمستخدمين العاديين بس)، وعنده اختيار الخزنة فقط
-    const forceSub = !!data.subForce || (!data.forceMain && ((!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly')) || (!!data.sub && canDo(currentUser, 'treasury.subChoose'))));
+    // «الفرعية بالإجبار» بتشتغل على تحصيل عملاء المرج بس؛ عميل النزهة تحصيله ينزل النزهة مهما كانت صلاحية المستخدم
+    const colTargetBranch = colBranchOverride || customer?.branchId || 'MARG';
+    const forceSub = !!data.subForce || (!data.forceMain && ((!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly') && colTargetBranch === 'MARG') || (!!data.sub && canDo(currentUser, 'treasury.subChoose'))));
     const branchId: BranchId = forceSub ? 'MARG' : (colBranchOverride || customer?.branchId || 'MARG');
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]
@@ -4639,18 +4642,22 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
 
-  const addExpense = async (data: { branchId?: BranchId; name: string; amount: number; date: string; notes?: string }) => {
+  const addExpense = async (data: { branchId?: BranchId; sub?: boolean; name: string; amount: number; date: string; notes?: string }) => {
      logOp('create', `تسجيل مصروف: ${data.name} - ${opMoney(data.amount)}`, [
-       `البند: ${data.name}`, `المبلغ (اتسحب من الخزنة): ${opMoney(data.amount)}`, `الفرع: ${opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
+       `البند: ${data.name}`, `المبلغ (اتسحب من الخزنة): ${opMoney(data.amount)}`, `الخزنة: ${data.sub ? 'المرج (فرعية)' : opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
        ...(data.notes ? [`ملاحظات: ${data.notes}`] : [])
      ]);
      const tId = `EX${Date.now()}`;
      const description = `مصروفات: ${data.name} ${data.notes ? `(${data.notes})` : ''}`;
-     const branchId: BranchId = data.branchId || 'MARG';
+     const scE = getUserScope(currentUser);
+     // المستخدم المقيّد بفرع مصروفه على فرعه بس؛ الفرعية بتتسجّل بس لمن عنده اختيار الخزنة (والأدمن)
+     const wantSub = !!data.sub && canDo(currentUser, 'treasury.subChoose') && !(scE.restricted && scE.branch !== 'MARG');
+     const branchId: BranchId = wantSub ? 'MARG' : (scE.restricted ? (scE.branch as BranchId) : (data.branchId || 'MARG'));
      
      const transaction: TreasuryTransaction = {
          id: tId,
          branchId,
+         ...(wantSub ? { subId: 'WS' } : {}),
          date: data.date,
          credit: 0,
          debit: data.amount,
@@ -6494,7 +6501,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
   const sTransfer = dg(a => `tr|${a.entityType}|${a.entityCode}|${a.type}|${a.amount}|${a.date}|${a.paymentMethod}|${a.notes || ''}|${a.groupId || ''}|${a.invoiceId || ''}`, 8000, addTransfer);
   const sC2S = dg(a => `c2s|${a.customerCode}|${a.supplierCode}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, addCustomerToSupplierTransfer, { success: true });
-  const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}`, 8000, addExpense);
+  const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}|${a.sub ? 'S' : ''}`, 8000, addExpense);
   const sOpening = dg(a => `open|${a.branchId || ''}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, gAddOpeningBalance);
   const sCash = dg(a => `cash|${a.fromBranch}|${a.toBranch}|${a.amount}|${a.paymentMethod}|${a.date || ''}`, 8000, gTransferCash, { success: true });
 

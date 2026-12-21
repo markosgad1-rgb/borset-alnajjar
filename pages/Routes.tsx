@@ -691,6 +691,10 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
                 } as any);
               } else fails.push(`${cur.customerName}: التحصيل اتسجل في حساب العميل لكن حركة الخزنة ما ظهرتش. افتح الخزنة ← «فحص دفعات فواتير البيع الناقصة» وسجّله منها`);
             }
+            else {
+              const wantSub = r.branchId === 'MARG' && payToEff === 'SUB';
+              if (((fresh.branchId || 'MARG') !== r.branchId) || (!!fresh.subId !== wantSub)) fails.push(`${cur.customerName}: التحصيل نزل في خزنة ${(fresh.branchId || 'MARG') === 'NOZHA' ? 'النزهة' : 'المرج'}${fresh.subId ? ' (فرعية)' : ''} غير المتوقعة. صلّحه من الخزنة ← «مطابقة تحصيلات عميل معيّن»`);
+            }
             ok++;
             await new Promise(res2 => setTimeout(res2, 80));
             continue;
