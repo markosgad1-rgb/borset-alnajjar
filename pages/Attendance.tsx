@@ -62,6 +62,7 @@ export const Attendance: React.FC = () => {
   const me = currentUser as any;
   const canManage = isFullAdmin(me) || canDo(me, 'attendance.manage');
   const canTasks = isFullAdmin(me) || canDo(me, 'attendance.tasks');
+  const canDelTask = isFullAdmin(me) || canDo(me, 'attendance.delete');
   const [tab, setTab] = useState<'mine' | 'tasks' | 'report' | 'enroll'>('mine');
   const [tasks, setTasks] = useState<AttTask[]>([]);
   const [places, setPlaces] = useState<AttPlace[]>([]);
@@ -244,7 +245,10 @@ export const Attendance: React.FC = () => {
     setEdit(null); setLocInfo('');
   };
   const delTask = async (t: AttTask) => {
-    if (!window.confirm(`حذف المهمة «${t.name}»؟ البصمات القديمة بتفضل في التقرير.`)) return;
+    if (!canDelTask) return;
+    const started = !!t.startDate && bizDay(Date.now()) >= t.startDate;
+    const hasPunch = allPunches.some(p => p.taskId === t.id);
+    if (!window.confirm(`حذف المهمة «${t.name}»؟${started || hasPunch ? '\nالمهمة بدأت' + (hasPunch ? ' وعليها بصمات' : '') + ' ومش هتظهر للموظفين تاني.' : ''}\nالبصمات القديمة بتفضل في التقرير.`)) return;
     await saveTasks(tasks.filter(x => x.id !== t.id));
   };
 
@@ -424,7 +428,7 @@ export const Attendance: React.FC = () => {
                   <div className="text-xs text-gray-500">النطاق {t.radius} متر · {t.userIds.length} موظف: {t.userIds.map(nameOf).join('، ') || '—'}</div>
                   <a target="_blank" rel="noreferrer" className="text-xs text-blue-700 underline" href={`https://www.google.com/maps?q=${t.lat},${t.lng}`}>{t.lat}, {t.lng}</a>
                 </div>
-                <div className="flex gap-2"><button title="تكرار لفترة جديدة" onClick={() => { const mode = (t.period && t.period !== 'OPEN') ? t.period : 'DAY'; const st = t.endDate ? addDaysStr(t.endDate, 1) : bizDay(Date.now()); setEdit({ ...t, id: '', period: mode, startDate: st, endDate: periodEnd(mode, st, st) }); setLocInfo(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="px-2.5 rounded-lg border text-xs font-bold text-indigo-700">تكرار</button><button onClick={() => { setEdit({ ...t }); setLocInfo(''); }} className="p-2 rounded-lg border"><Pencil size={16} /></button><button onClick={() => delTask(t)} className="p-2 rounded-lg border text-red-600"><Trash2 size={16} /></button></div>
+                <div className="flex gap-2"><button title="تكرار لفترة جديدة" onClick={() => { const mode = (t.period && t.period !== 'OPEN') ? t.period : 'DAY'; const st = t.endDate ? addDaysStr(t.endDate, 1) : bizDay(Date.now()); setEdit({ ...t, id: '', period: mode, startDate: st, endDate: periodEnd(mode, st, st) }); setLocInfo(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="px-2.5 rounded-lg border text-xs font-bold text-indigo-700">تكرار</button><button onClick={() => { setEdit({ ...t }); setLocInfo(''); }} className="p-2 rounded-lg border"><Pencil size={16} /></button>{canDelTask && <button title="حذف المهمة" onClick={() => delTask(t)} className="p-2 rounded-lg border text-red-600"><Trash2 size={16} /></button>}</div>
               </div>
             ))}
           </div>

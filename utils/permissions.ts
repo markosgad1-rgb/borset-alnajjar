@@ -97,6 +97,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
   ]},
   { title: 'الحضور والانصراف', items: [
     ac('attendance.tasks', 'إضافة مهمة وتعديل موقعها/نطاقها وتحديد الموظفين (للمشرفين)', () => false),
+    ac('attendance.delete', 'حذف مهمة حضور وانصراف (حتى لو بدأت) — للأدمن أو اللي تدّيله الصلاحية', () => false),
     ac('attendance.manage', 'تقرير الحضور والانصراف والبصمات المفعّلة (للمشرفين)', () => false),
   ]},
   { title: 'المساعد الذكي', items: [
