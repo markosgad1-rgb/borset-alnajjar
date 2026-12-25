@@ -134,6 +134,7 @@ interface ERPContextType {
     subForce?: boolean;
   }) => Promise<void>;
   addTreasuryTransaction: (data: Omit<TreasuryTransaction, 'id' | 'balance'> & { id?: string }) => Promise<TreasuryTransaction>;
+  ensureTreasuryOnServer: (tx: any) => Promise<'ok' | 'pending' | 'failed'>;
   addTransfer: (data: {
     branchId?: BranchId;
     entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE';
@@ -3197,7 +3198,11 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         };
         const treasuryTask = async () => {
-          if (treasuryTx) await setDoc(doc(db, 'treasury', treasuryTx.id), cleanDoc(treasuryTx));
+          if (treasuryTx) {
+            let lastErr: any = null;
+            for (let k = 0; k < 3; k++) { try { await setDoc(doc(db, 'treasury', treasuryTx.id), cleanDoc(treasuryTx)); lastErr = null; break; } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 500 * (k + 1))); } }
+            if (lastErr) throw lastErr;
+          }
         };
         // نفس الصنف لو اتكرر في الفاتورة بنجمّع كمياته في تحديث واحد (عشان تحديثين متزامنين مايمسحوش بعض)
         const qtyByCode = new Map<string, number>();
@@ -4127,6 +4132,23 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } else {
       setUsers(prev => prev.filter(u => u.id !== id)); return true;
     }
+  };
+
+  // تأكيد إن حركة الخزنة موجودة فعلاً على السيرفر (مش بس في نسخة الجهاز). لو مش موجودة بنعيد كتابتها بنفس الرقم (من غير تكرار).
+  // 'ok' = اتأكدت على السيرفر · 'pending' = مفيش اتصال/السيرفر ما ردّش، الكتابة محفوظة محليًا وهتترفع أوتوماتيك · 'failed' = فشلت بعد المحاولات
+  const ensureTreasuryOnServer = async (tx: any): Promise<'ok' | 'pending' | 'failed'> => {
+    if (!isOnline || !tx || !tx.id) return 'pending';
+    for (let k = 0; k < 3; k++) {
+      try {
+        const snap: any = await getDoc(doc(db, 'treasury', String(tx.id)));
+        const fromCache = !!snap?.metadata?.fromCache;
+        if (snap.exists() && !fromCache) return 'ok';
+        if (fromCache) return 'pending';
+        await setDoc(doc(db, 'treasury', String(tx.id)), cleanDoc(tx));
+      } catch (e) { console.warn('ensureTreasuryOnServer', e); }
+      await new Promise(r => setTimeout(r, 400 * (k + 1)));
+    }
+    return 'failed';
   };
 
   const addTreasuryTransaction = async (data: Omit<TreasuryTransaction, 'id' | 'balance'> & { id?: string }): Promise<TreasuryTransaction> => {
@@ -6643,7 +6665,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice, deleteInvoicePayment: gDeleteInvoicePayment,
-      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
+      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, ensureTreasuryOnServer, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
       routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, purgeRouteSale,

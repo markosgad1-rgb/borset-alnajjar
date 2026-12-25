@@ -744,6 +744,12 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               } as any);
             }
           }
+          // تأكيد نهائي من السيرفر إن حركة الخزنة اتكتبت فعلاً (مش بس ظاهرة على الجهاز)، ولو ناقصة بنعيد كتابتها
+          if (paidAmt > 0) {
+            const txNow = (latest.current.treasury as any[]).find(t => t.id === data.treasuryId || (String(t.invoiceNumber || '') === finalId && !(t.source === 'COLLECTION')));
+            const st = txNow ? await (L as any).ensureTreasuryOnServer(txNow) : 'failed';
+            if (st === 'failed') fails.push(`${cur.customerName}: فاتورة ${finalId} اتسجلت لكن دفعتها (${paidAmt.toLocaleString()}) ما اتأكدتش في الخزنة. افتح الخزنة واعمل "فحص دفعات فواتير البيع الناقصة"`);
+          }
           // حساب العميل لازم يشيل الفاتورة: لو ما ظهرتش ننبّه (من غير ما نكرر حاجة)
           const inLedger = () => { const c4: any = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); return !!c4 && (c4.history || []).some((h: any) => String(h.description || '').includes(`#${finalId}`) || String(h.invoiceId || h.invoiceNo || '') === finalId); };
           for (let k = 0; k < 30 && !inLedger(); k++) await new Promise(res2 => setTimeout(res2, 200));

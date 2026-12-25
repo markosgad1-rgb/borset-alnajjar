@@ -202,7 +202,8 @@ export const Treasury: React.FC = () => {
           id: `T_INV_${inv.id}_${Date.now() + (i++)}`,
           ...boxFields(((inv as any).payBox as TreasuryBox) || ((inv as any).paySub ? 'WS' : 'MAIN'), ((inv.branchId as any) || 'MARG')),
           invoiceNumber: inv.id,
-          date: inv.date,
+          // وقت الفاتورة الحقيقي (مش 12 بالليل) عشان الحركة تقع في يوم التشغيل الصح
+          date: String(inv.date || '').includes(':') ? inv.date : `${String(inv.date || '').slice(0, 10)} ${(() => { const tm = String((inv as any).time || '').match(/(\d{1,2}):(\d{2})/); return tm ? `${tm[1].padStart(2, '0')}:${tm[2]}:00` : '12:00:00'; })()}`,
           credit: paid,
           debit: 0,
           amount: paid,
