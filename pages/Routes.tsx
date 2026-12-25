@@ -626,10 +626,10 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const [approving, setApproving] = useState(false);
     const [progress, setProgress] = useState('');
     // الخزنة اللي هيتحصّل فيها عند الاعتماد (عهد المرج بس): الافتراضي = الرئيسية لكل الفلوس
-    const [payTo, setPayTo] = useState<'MAIN' | 'SUB'>('MAIN');
+    const [payTo, setPayTo] = useState<'MAIN' | 'SUB' | 'MG'>('MAIN');
     const canPickTreasury = r.branchId === 'MARG' && canDo(erp.currentUser, 'treasury.subChoose');
-    const payToEff: 'MAIN' | 'SUB' = canPickTreasury ? payTo : 'MAIN';
-    const payToLabel = r.branchId !== 'MARG' ? '' : payToEff === 'SUB' ? 'الخزنة الفرعية (كل الدفعات والتحصيلات)' : 'خزنة المرج (كل الدفعات والتحصيلات)';
+    const payToEff: 'MAIN' | 'SUB' | 'MG' = canPickTreasury ? payTo : 'MAIN';
+    const payToLabel = r.branchId !== 'MARG' ? '' : payToEff === 'SUB' ? 'الخزنة الفرعية للمرج (كل الدفعات والتحصيلات)' : payToEff === 'MG' ? 'خزنة المرج (كل الدفعات والتحصيلات)' : 'تلقائي حسب نوع العميل';
     const busyIds = useRef<Set<string>>(new Set());
     const approve = async (list: RouteSale[]) => {
       if (approving) return;
@@ -669,7 +669,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               date: cur.date, paymentMethod: cur.paymentMethod || 'CASH', notes: `عن طريق الموزع ${r.distributorName}`, routeSaleId: cur.id,
               ...(((cu.branchId || 'MARG') !== r.branchId) ? { crossBranch: true, branchId: r.branchId } : {}),
               // عهد المرج: التحصيل بعد الاعتماد ينزل في الخزنة الفرعية للمرج مش الرئيسية
-              ...((r.branchId === 'MARG' && payToEff === 'SUB') ? { subForce: true } : { forceMain: true })
+              ...((r.branchId === 'MARG' && payToEff === 'SUB') ? { subForce: true } : { forceMain: true, ...((r.branchId === 'MARG' && payToEff === 'MG') ? { box: 'MG' } : {}) })
             });
             let moved = false;
             for (let k = 0; k < 80; k++) { const c2 = (latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode); if (c2 && Number(c2.balance || 0) !== before) { moved = true; break; } await new Promise(res2 => setTimeout(res2, 50)); }
@@ -685,8 +685,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               const hh = c3 && [...(c3.history || [])].reverse().find((h: any) => /^T_COL_/.test(String(h.paymentId || '')) && Math.abs(Number(h.amount) - Number(cur.paidAmount || 0)) < 0.01);
               if (hh) {
                 const toSub2 = r.branchId === 'MARG' && payToEff === 'SUB';
+                const toMg2 = r.branchId === 'MARG' && payToEff === 'MG';
                 await L.addTreasuryTransaction({
-                  id: String(hh.paymentId), ...boxFields(toSub2 ? 'WS' : defaultBox((((cu.branchId || 'MARG') !== r.branchId) ? r.branchId : (cu.branchId || 'MARG')) as any, customerKind(cu)), 'MARG'),
+                  id: String(hh.paymentId), ...boxFields(toSub2 ? 'WS' : toMg2 ? 'MG' : defaultBox((((cu.branchId || 'MARG') !== r.branchId) ? r.branchId : (cu.branchId || 'MARG')) as any, customerKind(cu)), 'MARG'),
                   type: 'INCOME', amount: Number(cur.paidAmount || 0), credit: Number(cur.paidAmount || 0), debit: 0, source: 'COLLECTION', paymentMethod: (cur.paymentMethod || 'CASH') as any,
                   description: `تحصيل من عميل: ${cur.customerName} (${cur.customerCode}) - عن طريق الموزع ${r.distributorName} [اعتماد عهدة]`, date: `${cur.date} ${new Date().toTimeString().split(' ')[0]}`, routeSaleId: cur.id
                 } as any);
@@ -694,7 +695,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             }
             else {
               const wantSub = r.branchId === 'MARG' && payToEff === 'SUB';
-              if (boxOfTx(fresh) !== (wantSub ? 'WS' : defaultBox(r.branchId as any, customerKind((latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode))))) fails.push(`${cur.customerName}: التحصيل نزل في خزنة ${({ MAIN: 'الرئيسية', MG: 'المرج', WS: 'الفرعية للمرج', NOZHA: 'النزهة' } as any)[boxOfTx(fresh)]} غير المتوقعة. صلّحه من الخزنة ← «مطابقة تحصيلات عميل معيّن»`);
+              const wantMg = r.branchId === 'MARG' && payToEff === 'MG';
+              if (boxOfTx(fresh) !== (wantSub ? 'WS' : wantMg ? 'MG' : defaultBox(r.branchId as any, customerKind((latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode))))) fails.push(`${cur.customerName}: التحصيل نزل في خزنة ${({ MAIN: 'الرئيسية', MG: 'المرج', WS: 'الفرعية للمرج', NOZHA: 'النزهة' } as any)[boxOfTx(fresh)]} غير المتوقعة. صلّحه من الخزنة ← «مطابقة تحصيلات عميل معيّن»`);
             }
             ok++;
             await new Promise(res2 => setTimeout(res2, 80));
@@ -717,6 +719,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             paidAmount: paidAmt, remainingAmount: Math.max(0, cur.total - paidAmt),
             ...(paidAmt > 0 ? { paymentMethod: cur.paymentMethod || 'CASH' } : {}),
             ...((r.branchId === 'MARG' && payToEff === 'SUB' && paidAmt > 0) ? { paySub: true } : {}),
+            ...((r.branchId === 'MARG' && payToEff === 'MG' && paidAmt > 0) ? { payBox: 'MG' } : {}),
             ...(paidAmt > 0 ? { treasuryId: `T_INV_${nextId}_${Date.now()}` } : {}),
             routeId: r.id, routeSaleId: cur.id, distributorName: r.distributorName
           };
@@ -732,8 +735,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             for (let k = 0; k < 50 && !hasTx(); k++) await new Promise(res2 => setTimeout(res2, 200));
             if (!hasTx()) {
               const toSub = r.branchId === 'MARG' && data.paySub;
+              const toMg = r.branchId === 'MARG' && (data as any).payBox === 'MG';
               await L.addTreasuryTransaction({
-                id: data.treasuryId, ...boxFields(toSub ? 'WS' : defaultBox(r.branchId as any, customerKind((latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode))), r.branchId as any), invoiceNumber: finalId, date: cur.date,
+                id: data.treasuryId, ...boxFields(toSub ? 'WS' : toMg ? 'MG' : defaultBox(r.branchId as any, customerKind((latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode))), r.branchId as any), invoiceNumber: finalId, date: cur.date,
                 credit: paidAmt, debit: 0, amount: paidAmt, type: 'INCOME', paymentMethod: (cur.paymentMethod || 'CASH') as any,
                 description: `تحصيل ${paidAmt >= cur.total ? 'كلي' : 'دفعة من'} فاتورة بيع #${finalId} - العميل (${cur.customerName}) [اعتماد عهدة]`
               } as any);
@@ -971,6 +975,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               <label className="mr-auto flex items-center gap-1 text-[11px] font-bold text-gray-700">الدفعات والتحصيل تنزل في:
                 <select value={payTo} onChange={e => setPayTo(e.target.value as any)} disabled={approving} className="border rounded-lg px-2 py-1 text-xs bg-white">
                   <option value="MAIN">تلقائي (حسب نوع العميل)</option>
+                  <option value="MG">خزنة المرج (الكل)</option>
                   <option value="SUB">الخزنة الفرعية للمرج (الكل)</option>
                 </select>
               </label>
