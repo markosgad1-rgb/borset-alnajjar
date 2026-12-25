@@ -720,6 +720,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             ...(paidAmt > 0 ? { paymentMethod: cur.paymentMethod || 'CASH' } : {}),
             ...((r.branchId === 'MARG' && payToEff === 'SUB' && paidAmt > 0) ? { paySub: true } : {}),
             ...((r.branchId === 'MARG' && payToEff === 'MG' && paidAmt > 0) ? { payBox: 'MG' } : {}),
+            skipBoxClamp: true,
             ...(paidAmt > 0 ? { treasuryId: `T_INV_${nextId}_${Date.now()}` } : {}),
             routeId: r.id, routeSaleId: cur.id, distributorName: r.distributorName
           };

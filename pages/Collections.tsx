@@ -3,7 +3,7 @@ import { canDo as __canDoEdit, isFullAdmin as __isAdminC } from '../utils/permis
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
-import { TreasuryBoxSelect, BoxChoice } from '../components/TreasuryBoxSelect';
+import { TreasuryBoxSelect, BoxChoice, boxChoiceList } from '../components/TreasuryBoxSelect';
 import { isWholesale } from '../utils/customerType';
 import { Pencil, Banknote, Save, Search, CheckCircle, AlertCircle, Building2, Wallet, Smartphone, History, Building, MapPin, Check, X } from 'lucide-react';
 import { PaymentMethod, BranchId, BRANCHES, getBranchAreas, Customer } from '../types';
@@ -275,7 +275,7 @@ export const Collections: React.FC = () => {
     }
     {
       const cW = customerPool.find(c => c.code.toLowerCase() === formData.customerCode.trim().toLowerCase());
-      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !forcedSub && !colBoxSel && (!userScope.restricted || canChooseSub)) {
+      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !forcedSub && !colBoxSel && (!userScope.restricted || canChooseSub) && boxChoiceList(__meC, canChooseSub, !!userScope.restricted, userScope.branch).length > 1) {
         notify('ده عميل جملة: اختار الخزنة اللي هتستلم التحصيل.');
         return;
       }
@@ -551,7 +551,7 @@ export const Collections: React.FC = () => {
 
             <div className="pt-4 border-t">
               <label className="block text-sm font-bold text-gray-700 mb-2">الخزنة اللي هيتسجّل فيها التحصيل</label>
-              <TreasuryBoxSelect value={colBoxSel} onChange={setColBoxSel} canSub={canChooseSub} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} forcedSub={forcedSub} />
+              <TreasuryBoxSelect user={__meC} value={colBoxSel} onChange={setColBoxSel} canSub={canChooseSub} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} forcedSub={forcedSub} />
               {!forcedSub && <p className="text-[11px] text-gray-500 mt-1">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · عميل النزهة ← خزنة النزهة.</p>}
             </div>
 

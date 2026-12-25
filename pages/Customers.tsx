@@ -141,7 +141,7 @@ export const Customers: React.FC = () => {
     customers, rawCustomers, userScope, addCustomer, updateCustomer, deleteCustomer, customerBalanceOf, 
     clearLedger, 
     currentUser, invoices, printInvoice, printLedger, companyLogo,
-    deleteCustomerLedgerMovement, deleteInvoice, archiveCustomerStatement, undoArchiveCustomerStatement, addTreasuryTransaction,
+    deleteCustomerLedgerMovement, deleteInvoice, deleteInvoicePayment, archiveCustomerStatement, undoArchiveCustomerStatement, addTreasuryTransaction,
     repairForeignInvoice, products: allProducts, treasury: allTreasury
   } = useERP();
   const [repairEntry, setRepairEntry] = useState<ForeignEntry | null>(null);
@@ -609,6 +609,18 @@ export const Customers: React.FC = () => {
       notify('حدث خطأ أثناء حفظ الحركة. يرجى المحاولة مرة أخرى.');
     } finally {
       setIsSavingManualTx(false);
+    }
+  };
+
+  // حذف دفعة فاتورة بس: الفاتورة بتفضل، والدفعة بتتشال من الخزنة وحساب العميل وسجل الفواتير
+  const handleDeleteInvoicePaymentOnly = async (invNo: string, amt: number) => {
+    if (!await askConfirm(`حذف الدفعة بس (${amt.toLocaleString()} ج.م) من الفاتورة رقم (${invNo})؟\n\n• الفاتورة هتفضل زي ما هي وتبقى آجل بالكامل.\n• الدفعة هتتشال من الخزنة وحساب العميل وسجل الفواتير.\n\nعايز تحذف الفاتورة كلها؟ استخدم زرار حذف على بند الفاتورة نفسه.`)) return;
+    try {
+      await deleteInvoicePayment(invNo);
+      notify(`تم حذف الدفعة من الفاتورة (${invNo}) وضبط الحساب والخزنة، والفاتورة فضلت موجودة.`);
+    } catch (err: any) {
+      console.error(err);
+      notify('حدث خطأ أثناء حذف الدفعة: ' + (err?.message || ''));
     }
   };
 
@@ -1734,6 +1746,10 @@ export const Customers: React.FC = () => {
                                   e.preventDefault();
                                   
                                   const invNo = (r as any).linkedPayment ? null : (r.invoiceNo || r.invoiceId || (r.ref && r.ref !== '-' && r.ref !== 'افتتاحي' && r.ref !== 'تسوية' ? r.ref : null));
+                                  if (invNo && String(r.id || '').startsWith('inv_pay_')) {
+                                    await handleDeleteInvoicePaymentOnly(invNo, Number(r.credit || r.amount || 0));
+                                    return;
+                                  }
                                   if (invNo) {
                                     if (!await askConfirm(`حذف هذا البند سيؤدي لحذف الفاتورة بالكامل رقم (${invNo}) وإعادة البضاعة للمخزن، هل أنت متأكد؟`)) {
                                       return;
@@ -1874,6 +1890,10 @@ export const Customers: React.FC = () => {
                                       e.preventDefault();
                                       
                                       const invNo = h.invoiceNo || h.invoiceId || (h.rawDescription || h.description || '').match(/#([A-Za-z0-9-]+)/)?.[1];
+                                      if (invNo && String(h.id || '').startsWith('inv_pay_')) {
+                                        await handleDeleteInvoicePaymentOnly(invNo, Math.abs(Number(h.amount || 0)));
+                                        return;
+                                      }
                                       if (invNo) {
                                         if (!await askConfirm(`حذف هذا البند سيؤدي لحذف الفاتورة بالكامل رقم (${invNo}) وإعادة البضاعة للمخزن، هل أنت متأكد؟`)) {
                                           return;

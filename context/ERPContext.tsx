@@ -24,7 +24,7 @@ import { getDocsFromServer as fsGetDocsFromServer, getDocFromServer as fsGetDocF
 import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, opBranch, opChange, opItemLines, opItemDiff } from '../utils/auditLog';
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
 import { planForeignRepair, RepairInput } from '../utils/invoiceRepair';
-import { canDo, getPermLabel, canFeature, isFullAdmin } from '../utils/permissions';
+import { canDo, getPermLabel, canFeature, isFullAdmin, boxDenied, canTreasuryAct } from '../utils/permissions';
 import { customerKind } from '../utils/customerType';
 import { businessKey, currentBusinessDay } from '../utils/businessDay';
 import { invoiceTotalQty } from '../utils/invoiceQty';
@@ -118,6 +118,7 @@ interface ERPContextType {
   markPurchasesReviewed: (ids: string[]) => Promise<void>;
   markTransfersReviewed: (ids: string[]) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
+  deleteInvoicePayment: (id: string) => Promise<void>;
   clearAllInvoices: () => Promise<boolean>; 
   addCollection: (data: {
     customerCode: string;
@@ -331,6 +332,12 @@ export const boxOfTx = (t: any): TreasuryBox => t?.subId === 'WS' ? 'WS' : t?.su
 // الافتراضي لمبيعات/تحصيلات/تحويلات العملاء: عميل المرج -> خزنة المرج، عميل النزهة -> النزهة (الرئيسية مبتستقبلش عملاء)
 // عميل المرج: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← بيختار المستخدم (لو مفيش اختيار ← خزنة المرج). النزهة ← النزهة
 export const defaultBox = (branch: BranchId, kind?: string | null): TreasuryBox => branch === 'NOZHA' ? 'NOZHA' : (kind === 'RETAIL' ? 'WS' : 'MG');
+// لو الأدمن قفل خزنة لمستخدم، تحصيله/فواتيره/تحويلاته بتروح لأقرب خزنة مسموحة له بدل المقفولة
+export const clampBox = (user: any, box: TreasuryBox, branch: BranchId, kind?: string | null): TreasuryBox => {
+  if (box === 'MAIN' || !boxDenied(user, box as any)) return box;
+  const order: TreasuryBox[] = [defaultBox(branch, kind), 'MG', 'WS', 'NOZHA'];
+  return order.find(b => !boxDenied(user, b as any)) || box;
+};
 export const boxFields = (box: TreasuryBox, fallbackBranch: BranchId): { branchId: BranchId; subId?: string } =>
   box === 'WS' ? { branchId: 'MARG', subId: 'WS' } : box === 'MG' ? { branchId: 'MARG', subId: 'MG' } : box === 'NOZHA' ? { branchId: 'NOZHA' } : { branchId: fallbackBranch };
 export const cleanDoc = <T = any>(obj: T): T => {
@@ -490,6 +497,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [routeSales, setRouteSales] = useState<RouteSale[]>([]);
   // الإصلاح الذاتي ما يشتغلش إلا بعد ما الموردين والمشتريات والخزنة يتأكدوا من السيرفر (يمنع تكرار حركات الخزنة)
   const syncedRef = useRef<{ s: boolean; p: boolean; t: boolean }>({ s: false, p: false, t: false });
+  const bypassPayDayLock = useRef(false); // حذف دفعة فاتورة صراحةً من كشف الحساب (مش تعديل عادي)
   const healedRef = useRef<Set<string>>(new Set());
   // عدد عمليات حفظ فواتير لسه شغالة في الخلفية (تحديث العميل/الخزنة/المخزن)
   const pendingInvoiceWrites = useRef(0);
@@ -3024,6 +3032,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       return want === 'MAIN' ? defaultBox(branchId, customerKind(currentCustomer)) : want;
     })();
+    const invBoxFinal: TreasuryBox = (invoiceData as any).skipBoxClamp ? invBox : clampBox(currentUser, invBox, branchId, customerKind(currentCustomer));
     const area = crossOk
       ? ((scX.restricted && scX.areas.length ? scX.areas[0] : '') || invoiceData.area || defaultAreaOf(branchId))
       : (invoiceData.area || currentCustomer?.area || defaultAreaOf(branchId));
@@ -3059,7 +3068,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       previousBalance: prevBalance,
       currentBalance: newCustomerBalance,
       ...(paidAmount > 0 && paymentMethod ? { paymentMethod } : {}),
-      ...(paidAmount > 0 ? { payBox: invBox, ...(invBox === 'WS' ? { paySub: true } : {}) } : {}),
+      ...(paidAmount > 0 ? { payBox: invBoxFinal, ...(invBoxFinal === 'WS' ? { paySub: true } : {}) } : {}),
       // الفاتورة الجديدة تنتظر مراجعة المدير (إلا لو اللي أنشأها عنده صلاحية المراجعة)
       reviewStatus: canDo(currentUser, 'invoice.review') ? 'REVIEWED' : 'PENDING_REVIEW',
       createdBy: String(currentUser?.username || ''),
@@ -3101,7 +3110,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         id: tId,
         createdAt: new Date().toISOString(),
         timestamp: Date.now(),
-        ...boxFields(invBox, branchId),
+        ...boxFields(invBoxFinal, branchId),
         invoiceNumber: id,
         date: invoiceData.date,
         credit: paidAmount,
@@ -3286,7 +3295,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         || (newPaid > 0 && (oldInvoice.paymentMethod || 'CASH') !== (newInvoiceData.paymentMethod || 'CASH'))
         || (newPaid > 0 && (oldInvoice.branchId || 'MARG') !== (newInvoiceData.branchId || 'MARG'))
         || (newPaid > 0 && !!ownTx.length && boxOfTx(ownTx[0]) !== editBox);
-      if (payChanged && payDay && payDay !== currentBusinessDay()) {
+      if (payChanged && payDay && payDay !== currentBusinessDay() && !bypassPayDayLock.current) {
         throw new Error('الفاتورة دي عدّى عليها يوم عمل، فمينفعش تعدّل الدفع (المبلغ أو الطريقة أو الفرع) من هنا عشان الدفعة تفضل في يومها والخزنة متتلخبطش. سجّل الفرق من صفحة «التحصيل»، وتقدر تعدّل الكميات عادي والدفعة هتفضل زي ما هي.');
       }
     }
@@ -3605,6 +3614,31 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         await updateDoc(doc(db, 'treasury', id), { reviewStatus: 'REVIEWED', reviewedBy, reviewedAt });
       } catch (e) { console.error('transfer review mark failed', id, e); }
     }
+  };
+
+  // حذف دفعة جوه فاتورة بس (الفاتورة تفضل): بيرجّع الفاتورة آجل، بيشيل حركة الخزنة، بيضبط حساب العميل وسجل الفواتير
+  const deleteInvoicePayment = async (id: string) => {
+    const cleanId = String(id || '').replace(/^#/, '').trim();
+    const inv = invoices.find(i => String(i.id).trim().replace(/^#/, '').toLowerCase() === cleanId.toLowerCase() && !i.isDeleted);
+    if (!inv) throw new Error('الفاتورة مش موجودة.');
+    const paid = Number(inv.paidAmount || 0);
+    if (!(paid > 0)) throw new Error('الفاتورة دي مفيهاش دفعة.');
+    const total = Number(inv.total || 0);
+    const next: SalesInvoice = {
+      ...inv,
+      paidAmount: 0,
+      remainingAmount: total,
+      paymentMethod: undefined as any,
+      currentBalance: Number(inv.previousBalance || 0) - total
+    };
+    delete (next as any).paymentMethod; delete (next as any).payBox; delete (next as any).paySub;
+    logOp('delete', `حذف دفعة من فاتورة بيع ${inv.id} - العميل ${inv.customerName}`, [
+      `المبلغ المحذوف: ${opMoney(paid)} (${opPm(inv.paymentMethod || 'CASH')})`,
+      `الفاتورة فضلت وبقت آجل بالكامل: ${opMoney(total)}`,
+      'الدفعة اتشالت من الخزنة وحساب العميل'
+    ], inv.id);
+    bypassPayDayLock.current = true;
+    try { await updateInvoice(inv, next); } finally { bypassPayDayLock.current = false; }
   };
 
   const deleteInvoice = async (id: string) => {
@@ -4197,11 +4231,14 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const scC = getUserScope(currentUser);
     // الخزنة النهائية: الفرعية لو مفروضة، وإلا المختارة (النزهة للمقيَّد على المرج ممنوعة)، وإلا الافتراضي حسب فرع التحصيل
     const colBox: TreasuryBox = forceSub ? 'WS' : (() => {
+      const rawBox = (() => {
       const tb: BranchId = (colBranchOverride || customer?.branchId || 'MARG') as BranchId;
       let b: TreasuryBox = (data.box && data.box !== 'MAIN' && data.box !== 'WS') ? data.box : defaultBox(tb, customerKind(customer));
       if (colBranchOverride) b = defaultBox(colBranchOverride, customerKind(customer));
       if (scC.restricted) b = scC.branch === 'NOZHA' ? 'NOZHA' : (b === 'NOZHA' ? 'MG' : b);
       return b;
+      })();
+      return data.forceMain ? rawBox : clampBox(currentUser, rawBox, (colBranchOverride || customer?.branchId || 'MARG') as BranchId, customerKind(customer));
     })();
     const colFields = boxFields(colBox, (colBranchOverride || customer?.branchId || 'MARG') as BranchId);
     const branchId: BranchId = colFields.branchId;
@@ -4309,6 +4346,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             let b: TreasuryBox = (data.box && data.box !== 'MAIN') ? data.box : defaultBox(branchId, customerKind(c));
             if (b === 'WS' && !canDo(currentUser, 'treasury.subChoose') && !(!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly'))) b = defaultBox(branchId, customerKind(c));
             if (scT2.restricted) b = scT2.branch === 'NOZHA' ? 'NOZHA' : (b === 'NOZHA' ? 'MG' : b);
+            b = clampBox(currentUser, b, branchId, customerKind(c));
             const f = boxFields(b, branchId); branchId = f.branchId; boxSub = f.subId;
           }
           const customerName = c?.name || entityCode;
@@ -6285,8 +6323,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gClearAllProducts = gate('product.clearAll', clearAllProducts, false);
   const gDeduplicateProducts = gate('product.clearAll', deduplicateProducts, { duplicatesRemoved: 0 });
   const gTransferStock = gate('stock.transfer', transferStockBetweenBranches, false);
-  const gTransferCash = gate('treasury.manage', transferCashBetweenBranches, false);
-  const gAddOpeningBalance = gate('treasury.manage', addOpeningBalance);
+  const gTransferCash = ((...a: any[]) => { if (canTreasuryAct(currentUser, 'treasury.transfer')) return (transferCashBetweenBranches as any)(...a); alert('ليس لديك صلاحية: ' + getPermLabel('treasury.transfer')); return Promise.resolve(false); }) as unknown as typeof transferCashBetweenBranches;
+  const gAddOpeningBalance = ((...a: any[]) => { if (canTreasuryAct(currentUser, 'treasury.opening')) return (addOpeningBalance as any)(...a); alert('ليس لديك صلاحية: ' + getPermLabel('treasury.opening')); return Promise.resolve(undefined); }) as unknown as typeof addOpeningBalance;
   const gClearTreasury = gate('treasury.clear', clearTreasury, false);
   const gCloseTreasuryDay = gate('treasury.close', closeTreasuryDay, { closed: 0, opened: 0, groupId: '' });
   const gUndoTreasuryClose = gate('treasury.close', undoTreasuryClose, 0);
@@ -6297,6 +6335,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gDeletePurchase = gate('purchase.delete', deletePurchase);
   const gUpdateInvoice = gate('invoice.edit', updateInvoice);
   const gDeleteInvoice = gate('invoice.delete', deleteInvoice);
+  const gDeleteInvoicePayment = gate('invoice.delete', deleteInvoicePayment);
   const gMarkReviewed = gate('invoice.review', markInvoicesReviewed);
   const gMarkPurchasesReviewed = gate('purchase.review', markPurchasesReviewed);
   const gMarkTransfersReviewed = gate('transfer.review', markTransfersReviewed);
@@ -6601,7 +6640,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity, hiddenAreas, deleteArea, restoreArea, moveTreasuryEntryBranch,
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
-      addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice,
+      addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice, deleteInvoicePayment: gDeleteInvoicePayment,
       markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, addTreasuryTransaction, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,

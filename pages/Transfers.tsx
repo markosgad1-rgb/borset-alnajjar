@@ -11,7 +11,7 @@ import { PaymentMethod, BranchId, BRANCHES, getBranchAreas, Customer, Supplier, 
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useDialog } from '../utils/useDialog';
 import { canDo } from '../utils/permissions';
-import { TreasuryBoxSelect, BoxChoice } from '../components/TreasuryBoxSelect';
+import { TreasuryBoxSelect, BoxChoice, boxChoiceList } from '../components/TreasuryBoxSelect';
 import { isWholesale } from '../utils/customerType';
 import { calculateSupplierBalance } from '../utils/supplierStatement';
 import { CustomerToSupplierTransfer } from '../components/CustomerToSupplierTransfer';
@@ -375,7 +375,7 @@ export const Transfers: React.FC = () => {
     }
     if (entityType === 'CUSTOMER') {
       const cW: any = (rawCustomers || customers).find((c: any) => c.code === formData.code);
-      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !trBoxSel && (!userScope.restricted || canDo(__me, 'treasury.subChoose'))) {
+      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !trBoxSel && (!userScope.restricted || canDo(__me, 'treasury.subChoose')) && boxChoiceList(__me, canDo(__me, 'treasury.subChoose'), !!userScope.restricted, userScope.branch).length > 1) {
         notify('ده عميل جملة: اختار الخزنة اللي هتتسجل فيها الحركة.');
         return;
       }
@@ -532,7 +532,7 @@ export const Transfers: React.FC = () => {
             {entityType === 'CUSTOMER' && (
               <div className="space-y-1">
                 <label className="block text-sm font-bold text-gray-700">الخزنة اللي هتتسجّل فيها الحركة</label>
-                <TreasuryBoxSelect value={trBoxSel} onChange={setTrBoxSel} canSub={canDo(__me, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} />
+                <TreasuryBoxSelect user={__me} value={trBoxSel} onChange={setTrBoxSel} canSub={canDo(__me, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} />
                 <p className="text-[11px] text-gray-500">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · النزهة ← النزهة.</p>
               </div>
             )}

@@ -144,6 +144,10 @@
 </script>
 </head>
   <body class="bg-brand-50 text-gray-800 font-sans antialiased">
+    <script>
+      // التقاط حدث التثبيت بدري (قبل ما React يشتغل) عشان زرار «تثبيت» يشتغل
+      window.addEventListener('beforeinstallprompt', function(e){ e.preventDefault(); window.__bipEvent = e; });
+    </script>
     <div id="root"></div>
     <script type="module" src="/index.tsx"></script>
     <script>

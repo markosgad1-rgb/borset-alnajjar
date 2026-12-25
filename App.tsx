@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ERPProvider, useERP } from './context/ERPContext';
 import { Layout } from './components/Layout';
 import { Login } from './pages/Login';
+import { InstallApp } from './components/InstallApp';
 import { Dashboard } from './pages/Dashboard';
 import { Purchases } from './pages/Purchases';
 import { Warehouse } from './pages/Warehouse';
@@ -88,7 +89,7 @@ const AppContent: React.FC = () => {
   }, [currentUser, activePage]);
 
   if (!currentUser) {
-    return <Login />;
+    return <><Login /><InstallApp /></>;
   }
 
   const renderPage = () => {
@@ -121,11 +122,14 @@ const AppContent: React.FC = () => {
   };
 
   return (
+    <>
     <Layout activePage={activePage} onNavigate={handleNavigate}>
       <ErrorBoundary>
         {renderPage()}
       </ErrorBoundary>
     </Layout>
+    <InstallApp />
+    </>
   );
 };
 

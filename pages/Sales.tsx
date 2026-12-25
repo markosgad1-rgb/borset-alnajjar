@@ -12,7 +12,7 @@ import { useBackHandler } from '../utils/backNavigation';
 import { useNetworkStatus } from '../utils/useNetworkStatus';
 import { CartNumberInput } from '../components/CartNumberInput';
 import { canDo, canFeature } from '../utils/permissions';
-import { TreasuryBoxSelect, BoxChoice } from '../components/TreasuryBoxSelect';
+import { TreasuryBoxSelect, BoxChoice, boxChoiceList } from '../components/TreasuryBoxSelect';
 
 export const Sales: React.FC = () => {
   const { addInvoice, products, customers, rawCustomers, invoices, rawInvoices, userScope, printInvoice, companyLogo, currentUser, customerBalanceOf } = useERP();
@@ -485,7 +485,7 @@ export const Sales: React.FC = () => {
     }
 
     const cust = customerPool.find(c => c.code === customerCode) || activeCustomers.find(c => c.code === customerCode) || (rawCustomers || customers).find(c => c.code === customerCode);
-    if (cust && isWholesale(cust) && (cust.branchId || 'MARG') === 'MARG' && currentPaid > 0 && !invBoxSel && (!userScope.restricted || canDo(currentUser, 'treasury.subChoose'))) { alert('ده عميل جملة: اختار الخزنة اللي هتستلم الدفعة.'); return; }
+    if (cust && isWholesale(cust) && (cust.branchId || 'MARG') === 'MARG' && currentPaid > 0 && !invBoxSel && (!userScope.restricted || canDo(currentUser, 'treasury.subChoose')) && boxChoiceList(currentUser, canDo(currentUser, 'treasury.subChoose'), !!userScope.restricted, userScope.branch).length > 1) { alert('ده عميل جملة: اختار الخزنة اللي هتستلم الدفعة.'); return; }
     const isCrossInvoice = !!cust && (cust.branchId || 'MARG') !== selectedBranch;
     if (isCrossInvoice && !crossBranch) { alert('العميل ده من فرع تاني. فعّل "عميل من فرع تاني" الأول.'); return; }
     const resolvedArea = isCrossInvoice ? '' : (selectedArea !== 'ALL' ? selectedArea : (cust?.area || ''));
@@ -1335,7 +1335,7 @@ export const Sales: React.FC = () => {
               </select>
               <div className="mt-2">
                 <label className="text-[11px] font-bold text-emerald-900 block mb-1">الخزنة اللي تستلم الدفعة:</label>
-                <TreasuryBoxSelect value={invBoxSel} onChange={setInvBoxSel} canSub={canDo(currentUser, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white" />
+                <TreasuryBoxSelect user={currentUser} value={invBoxSel} onChange={setInvBoxSel} canSub={canDo(currentUser, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white" />
               </div>
             </div>
           )}

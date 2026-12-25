@@ -20,7 +20,7 @@ import {
 import { PaymentMethod, BranchId, BRANCHES } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useBackHandler } from '../utils/backNavigation';
-import { canDo } from '../utils/permissions';
+import { canDo, canViewBox, canTreasuryAct } from '../utils/permissions';
 import { TreasuryAccountsPanel } from '../components/TreasuryAccountsPanel';
 import { GratuityPanel } from '../components/GratuityPanel';
 import { SubTreasuryPanel } from '../components/SubTreasuryPanel';
@@ -28,7 +28,7 @@ import { gratuitySummary } from '../utils/gratuity';
 
 export const Treasury: React.FC = () => {
   const { 
-    treasury, 
+    treasury: treasuryRaw, 
     currentTreasuryBalance, 
     currentTreasuryBalanceMarg,
     currentTreasuryBalanceNozha,
@@ -50,6 +50,14 @@ export const Treasury: React.FC = () => {
     customers: allCustomersForCheck
   } = useERP();
   const { userScope } = useERP() as any;
+  // الخزن اللي المستخدم يقدر يشوفها (صلاحيات الخزن). باقي الصفحة بتشتغل على الحركات المسموحة بس
+  const visMain = canViewBox(currentUser, 'MAIN');
+  const visMg = canViewBox(currentUser, 'MG');
+  const visWs = canViewBox(currentUser, 'WS');
+  const visNozha = canViewBox(currentUser, 'NOZHA');
+  const allBoxesVisible = visMain && visMg && visWs && visNozha;
+  const treasury = useMemo(() => allBoxesVisible ? treasuryRaw : (treasuryRaw as any[]).filter(t => { const b = (t.subId === 'WS') ? 'WS' : t.subId === 'MG' ? 'MG' : ((t.branchId || 'MARG') === 'NOZHA' ? 'NOZHA' : 'MAIN'); return b === 'WS' ? visWs : b === 'MG' ? visMg : b === 'NOZHA' ? visNozha : visMain; }), [treasuryRaw, allBoxesVisible, visMain, visMg, visWs, visNozha]) as typeof treasuryRaw;
+  const sumBox = (f: (t: any) => boolean) => Math.round((treasury as any[]).filter(f).reduce((a, x) => a + (Number(x.credit) || 0) - (Number(x.debit) || 0), 0) * 100) / 100;
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>('ALL');
@@ -65,9 +73,10 @@ export const Treasury: React.FC = () => {
   const [showMgPanel, setShowMgPanel] = useState(false);
   const subBal = useMemo(() => Math.round(subTxs.reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0) * 100) / 100, [subTxs]);
   // الخزنة الفرعية بتظهر لمن عنده صلاحية «رؤية الخزنة الفرعية» أو «اختيار الخزنة» أو الإجبار. غيرهم بيشوفوا الرئيسية بس (من غير فلوس الفرعية)
-  const showSub = canDo(currentUser, 'treasury.subView') || canDo(currentUser, 'treasury.subChoose') || canDo(currentUser, 'treasury.subOnly');
-  const margShown = (userScope?.restricted && userScope.branch !== 'MARG') ? 0 : Math.round((currentTreasuryBalanceMarg - subBal - mgBal) * 100) / 100; // الخزنة الرئيسية
-  const totalShown = showSub ? currentTreasuryBalance : Math.round((currentTreasuryBalance - subBal) * 100) / 100;
+  const showSub = visWs;
+  const margShown = !visMain ? 0 : (userScope?.restricted && userScope.branch !== 'MARG') ? 0 : Math.round((currentTreasuryBalanceMarg - subBal - mgBal) * 100) / 100; // الخزنة الرئيسية
+  const nozhaShown = !visNozha ? 0 : currentTreasuryBalanceNozha;
+  const totalShown = allBoxesVisible ? currentTreasuryBalance : sumBox(() => true);
   const [closeSub, setCloseSub] = useState(false);
   const [showSubPanel, setShowSubPanel] = useState(false);
   const canGrat = canDo(currentUser, 'treasury.gratuity');
@@ -267,6 +276,11 @@ export const Treasury: React.FC = () => {
   const [showCashTransferModal, setShowCashTransferModal] = useState(false);
   const [cashTransferFrom, setCashTransferFrom] = useState<TreasuryBox>('MG');
   const [cashTransferTo, setCashTransferTo] = useState<TreasuryBox>('MAIN');
+  useEffect(() => {
+    const vis: TreasuryBox[] = ([visMain && 'MAIN', visMg && 'MG', visWs && 'WS', visNozha && 'NOZHA'].filter(Boolean)) as TreasuryBox[];
+    if (vis.length && !vis.includes(cashTransferFrom)) setCashTransferFrom(vis[0]);
+    if (vis.length && !vis.includes(cashTransferTo)) setCashTransferTo(vis.find(x => x !== (vis.includes(cashTransferFrom) ? cashTransferFrom : vis[0])) || vis[0]);
+  }, [visMain, visMg, visWs, visNozha]);
   const [cashTransferAmount, setCashTransferAmount] = useState('');
   const [cashTransferMethod, setCashTransferMethod] = useState<PaymentMethod>('CASH');
   const [cashTransferNotes, setCashTransferNotes] = useState('');
@@ -525,7 +539,7 @@ export const Treasury: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {canDo(currentUser, 'treasury.manage') && (
+          {canTreasuryAct(currentUser, 'treasury.transfer') && (
             <button 
               onClick={() => setShowCashTransferModal(true)}
               className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold hover:bg-indigo-100 transition-colors shadow-xs"
@@ -534,7 +548,7 @@ export const Treasury: React.FC = () => {
             </button>
           )}
 
-          {(canDo(currentUser, 'treasury.manage') || canDo(currentUser, 'treasury.close')) && (
+          {(canTreasuryAct(currentUser, 'treasury.opening') || canDo(currentUser, 'treasury.close')) && (
             <button 
               onClick={() => {
                 // نفتح على الفرع والحساب اللي واقف عليهم دلوقتي علشان تضيف الرصيد بسرعة
@@ -595,9 +609,9 @@ export const Treasury: React.FC = () => {
       {showGrat && canGrat && <GratuityPanel onClose={() => setShowGrat(false)} />}
       {showMgPanel && <SubTreasuryPanel subKey="MG" title="خزنة المرج" onClose={() => setShowMgPanel(false)} />}
       {/* Primary Branch Treasury Balances */}
-      <div className={`grid grid-cols-1 sm:grid-cols-2 ${(canGrat ? 1 : 0) + (showSub ? 1 : 0) === 2 ? 'xl:grid-cols-6' : (canGrat || showSub) ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3`}>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${(() => { const n = 1 + (visMain ? 1 : 0) + (visMg ? 1 : 0) + (visNozha ? 1 : 0) + (canGrat ? 1 : 0) + (showSub ? 1 : 0); return n >= 6 ? 'xl:grid-cols-6' : n === 5 ? 'xl:grid-cols-5' : n === 4 ? 'xl:grid-cols-4' : n === 3 ? 'xl:grid-cols-3' : 'xl:grid-cols-2'; })()} gap-3`}>
         {/* الخزنة الرئيسية (مشتريات ومصروفات ومرتبات) */}
-        <div onClick={() => setSelectedBranchFilter('MARG')}
+        {visMain && <div onClick={() => setSelectedBranchFilter('MARG')}
           className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col ${selectedBranchFilter === 'MARG' ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-300 shadow-sm' : 'bg-white border-gray-200 hover:border-blue-200 hover:bg-blue-50/30'}`}>
           <div className="flex justify-between items-center">
             <span className="text-sm font-black text-blue-900 flex items-center gap-1.5"><Building size={16} className="text-blue-600" /> الخزنة الرئيسية</span>
@@ -605,28 +619,28 @@ export const Treasury: React.FC = () => {
           </div>
           <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${margShown < 0 ? 'text-red-600' : 'text-blue-800'}`} dir="ltr">{margShown.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
           <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">المشتريات والمصروفات والمرتبات</div>
-        </div>
+        </div>}
 
         {/* خزنة المرج (بتستقبل مبيعات وتحصيلات المرج) */}
-        <div onClick={() => setShowMgPanel(true)} className="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-white border-sky-200 hover:bg-sky-50/40">
+        {visMg && <div onClick={() => setShowMgPanel(true)} className="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-white border-sky-200 hover:bg-sky-50/40">
           <div className="flex justify-between items-center">
             <span className="text-sm font-black text-sky-900 flex items-center gap-1.5"><Building size={16} className="text-sky-600" /> خزنة المرج</span>
             <span className="text-[10px] font-mono bg-sky-100 text-sky-800 px-2 py-0.5 rounded-full font-bold">MARG</span>
           </div>
           <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${mgBal < 0 ? 'text-red-600' : 'text-sky-800'}`} dir="ltr">{mgBal.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
           <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">دوس لفتح التفاصيل</div>
-        </div>
+        </div>}
 
         {/* خزينة النزهة */}
-        <div onClick={() => setSelectedBranchFilter('NOZHA')}
+        {visNozha && <div onClick={() => setSelectedBranchFilter('NOZHA')}
           className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col ${selectedBranchFilter === 'NOZHA' ? 'bg-purple-50 border-purple-400 ring-2 ring-purple-300 shadow-sm' : 'bg-white border-gray-200 hover:border-purple-200 hover:bg-purple-50/30'}`}>
           <div className="flex justify-between items-center">
             <span className="text-sm font-black text-purple-900 flex items-center gap-1.5"><Building size={16} className="text-purple-600" /> خزينة النزهة</span>
             <span className="text-[10px] font-mono bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full font-bold">NOZHA</span>
           </div>
-          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${currentTreasuryBalanceNozha < 0 ? 'text-red-600' : 'text-purple-800'}`} dir="ltr">{currentTreasuryBalanceNozha.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${nozhaShown < 0 ? 'text-red-600' : 'text-purple-800'}`} dir="ltr">{currentTreasuryBalanceNozha.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
           <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">الرصيد الفعلي للخزينة</div>
-        </div>
+        </div>}
 
         {/* الخزنة الفرعية */}
         {showSub && (
@@ -751,7 +765,7 @@ export const Treasury: React.FC = () => {
               >
                 كل الخزائن
               </button>
-              <button 
+              {visMain && <button 
                 type="button"
                 onClick={() => setSelectedBranchFilter('MARG')}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${
@@ -759,8 +773,8 @@ export const Treasury: React.FC = () => {
                 }`}
               >
                 <Building size={12} /> الخزنة الرئيسية
-              </button>
-              <button 
+              </button>}
+              {visNozha && <button 
                 type="button"
                 onClick={() => setSelectedBranchFilter('NOZHA')}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${
@@ -768,7 +782,7 @@ export const Treasury: React.FC = () => {
                 }`}
               >
                 <Building size={12} /> خزينة النزهة
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -826,7 +840,7 @@ export const Treasury: React.FC = () => {
             <span className="text-red-600">إجمالي الصادر: {shownTotals.out.toLocaleString()} ج.م</span>
           </div>
 
-          {canDo(currentUser, 'treasury.manage') && (
+          {canTreasuryAct(currentUser, 'treasury.checks') && (
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
               <button onClick={() => setShowMissing(v => !v)} className="px-3 py-1.5 rounded-lg border text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100">🔎 فحص دفعات فواتير البيع الناقصة من الخزنة</button>
               {showMissing && (
@@ -1310,10 +1324,10 @@ export const Treasury: React.FC = () => {
                         value={val}
                         onChange={e => { const v = e.target.value as TreasuryBox; if (k === 'from') { setCashTransferFrom(v); if (v === cashTransferTo) setCashTransferTo(v === 'MAIN' ? 'MG' : 'MAIN'); } else { setCashTransferTo(v); if (v === cashTransferFrom) setCashTransferFrom(v === 'MAIN' ? 'MG' : 'MAIN'); } }}
                       >
-                        <option value="MAIN">الخزنة الرئيسية</option>
-                        <option value="MG">خزنة المرج</option>
-                        <option value="WS">الخزنة الفرعية للمرج</option>
-                        <option value="NOZHA">خزنة النزهة</option>
+                        {visMain && <option value="MAIN">الخزنة الرئيسية</option>}
+                        {visMg && <option value="MG">خزنة المرج</option>}
+                        {visWs && <option value="WS">الخزنة الفرعية للمرج</option>}
+                        {visNozha && <option value="NOZHA">خزنة النزهة</option>}
                       </select>
                     </div>
                   ))}

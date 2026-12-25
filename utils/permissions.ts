@@ -87,7 +87,14 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('transfer.review', 'مراجعة واعتماد التحويلات الجديدة (والتنبيه بها)', () => false),
     ac('transfer.delete', 'حذف تحويل', open),
     ac('treasury.editEntry', 'تعديل تحصيل / تحويل (المبلغ، الحساب، التاريخ، الملاحظات)', () => false),
-    ac('treasury.manage', 'تحويل نقدية بين الإدارات / رصيد افتتاحي', p => !!p.canManageTreasury),
+    ac('treasury.manage', 'عام: تحويل نقدية بين الخزن / رصيد افتتاحي / فحص الدفعات (الخيارات المفصّلة تحت بتغلبه)', p => !!p.canManageTreasury),
+    ac('treasury.transfer', 'زرار «تحويل نقدية بين الخزن»', p => !!p.canManageTreasury),
+    ac('treasury.opening', 'زرار «رصيد افتتاحي»', p => !!p.canManageTreasury),
+    ac('treasury.checks', 'اختصارات الفحص: فحص الدفعات الناقصة / مطابقة تحصيلات عميل / التكرار', p => !!p.canManageTreasury),
+    ac('treasury.box.main', 'رؤية الخزنة الرئيسية (كارت + حركات + إجمالي)', () => true),
+    ac('treasury.box.mg', 'رؤية خزنة المرج (كارت + حركات + إجمالي) والتحصيل فيها', () => true),
+    ac('treasury.box.ws', 'رؤية الخزنة الفرعية للمرج والتحصيل فيها', () => false),
+    ac('treasury.box.nozha', 'رؤية خزنة النزهة والتحصيل فيها', () => true),
     ac('treasury.clear', 'تصفير الخزنة', p => !!p.canDeleteLedgers),
     ac('treasury.gratuity', 'إكرامية العمال (بند 116): رؤية الرصيد والتفاصيل وصرفها ومسح الرصيد', () => false),
     ac('treasury.subView', 'رؤية الخزنة الفرعية (الكارت ورصيدها وحركاتها) في صفحة الخزنة', () => false),
@@ -97,7 +104,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
   ]},
   { title: 'الحضور والانصراف', items: [
     ac('attendance.tasks', 'إضافة مهمة وتعديل موقعها/نطاقها وتحديد الموظفين (للمشرفين)', () => false),
-    ac('attendance.delete', 'حذف مهمة حضور وانصراف (حتى لو بدأت) — للأدمن أو اللي تدّيله الصلاحية', () => false),
+    ac('attendance.delete', 'حذف مهمة حضور وانصراف (حتى لو بدأت) وحذف أي سطر من التقرير — للأدمن أو اللي تدّيله الصلاحية', () => false),
     ac('attendance.manage', 'تقرير الحضور والانصراف والبصمات المفعّلة (للمشرفين)', () => false),
   ]},
   { title: 'المساعد الذكي', items: [
@@ -114,6 +121,28 @@ const ALL_DEFS: Def[] = [...PAGE_DEFS, ...ACTION_GROUPS.flatMap(g => g.items)];
 const DEF_BY_KEY: Record<string, Def> = Object.fromEntries(ALL_DEFS.map(d => [d.key, d]));
 
 export const isFullAdmin = (u?: Partial<User> | null) => !!u && (u.role === 'ADMIN' || u.username === 'admin');
+
+// ===== صلاحيات الخزن: رؤية كل خزنة + اختيارها عند التحصيل =====
+export type BoxKey = 'MAIN' | 'MG' | 'WS' | 'NOZHA';
+const BOX_PERM: Record<BoxKey, string> = { MAIN: 'treasury.box.main', MG: 'treasury.box.mg', WS: 'treasury.box.ws', NOZHA: 'treasury.box.nozha' };
+const explicitPerm = (user: any, key: string): boolean | undefined => { const v = user?.permissions?.perms?.[key]; return typeof v === 'boolean' ? v : undefined; };
+/** الخزنة اتمنعت صراحةً (الأدمن قفّل الخيار ده للمستخدم) */
+export const boxDenied = (user: any, box: BoxKey): boolean => !!user && !isFullAdmin(user) && explicitPerm(user, BOX_PERM[box]) === false;
+/** يقدر يشوف الخزنة؟ (الفرعية: لها صلاحياتها القديمة كمان) */
+export const canViewBox = (user: any, box: BoxKey): boolean => {
+  if (!user) return false;
+  if (isFullAdmin(user)) return true;
+  if (boxDenied(user, box)) return false;
+  if (box === 'WS') return explicitPerm(user, BOX_PERM.WS) === true || permValue(user.permissions, 'treasury.subView') || permValue(user.permissions, 'treasury.subChoose') || permValue(user.permissions, 'treasury.subOnly');
+  return permValue(user.permissions, BOX_PERM[box]);
+};
+/** أزرار الخزنة المفصّلة: الاختيار الصريح يغلب، وإلا تتبع الصلاحية العامة treasury.manage */
+export const canTreasuryAct = (user: any, key: 'treasury.transfer' | 'treasury.opening' | 'treasury.checks'): boolean => {
+  if (!user) return false;
+  if (isFullAdmin(user)) return true;
+  const e = explicitPerm(user, key);
+  return e !== undefined ? e : permValue(user.permissions, 'treasury.manage');
+};
 
 export const getPermLabel = (key: string) => DEF_BY_KEY[key]?.label || key;
 

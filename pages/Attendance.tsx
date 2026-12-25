@@ -244,6 +244,16 @@ export const Attendance: React.FC = () => {
     await saveTasks(edit.id ? tasks.map(x => x.id === edit.id ? t : x) : [...tasks, t]);
     setEdit(null); setLocInfo('');
   };
+  // حذف سطر من التقرير = مسح بصمة الحضور وبصمة الانصراف بتوعه (بصلاحية الحذف)
+  const delSession = async (s: { user: string; task: string; inP?: Punch; outP?: Punch }) => {
+    if (!canDelTask) return;
+    const ps = [s.inP, s.outP].filter(Boolean) as Punch[];
+    if (!ps.length) return;
+    if (!window.confirm(`حذف السطر ده من التقرير؟\n${s.user} — ${s.task}\n${s.inP ? 'حضور ' + fmtTime(s.inP.ts) : ''}${s.outP ? ' · انصراف ' + fmtTime(s.outP.ts) : ''}\nمش هينفع ترجعه.`)) return;
+    try {
+      for (const p of ps) await updateDoc(doc(db, 'settings', `att_${monthKey(p.ts)}`), { [`p.${p.id}`]: deleteField() } as any);
+    } catch (e: any) { alert('ما اتحذفش: ' + (e?.message || e)); }
+  };
   const delTask = async (t: AttTask) => {
     if (!canDelTask) return;
     const started = !!t.startDate && bizDay(Date.now()) >= t.startDate;
@@ -450,9 +460,9 @@ export const Attendance: React.FC = () => {
           )}
           <div className="bg-white rounded-xl border overflow-x-auto">
             <table className="w-full text-right text-sm">
-              <thead className="bg-gray-50 text-gray-600"><tr><th className="p-3">يوم العمل</th><th className="p-3">الموظف</th><th className="p-3">المهمة</th><th className="p-3">الحضور</th><th className="p-3">الانصراف</th><th className="p-3">المدة</th><th className="p-3">البعد (م)</th></tr></thead>
+              <thead className="bg-gray-50 text-gray-600"><tr><th className="p-3">يوم العمل</th><th className="p-3">الموظف</th><th className="p-3">المهمة</th><th className="p-3">الحضور</th><th className="p-3">الانصراف</th><th className="p-3">المدة</th><th className="p-3">البعد (م)</th>{canDelTask && <th className="p-3"></th>}</tr></thead>
               <tbody className="divide-y">
-                {sessions.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-gray-400">مفيش بصمات في الفترة دي.</td></tr>}
+                {sessions.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-gray-400">مفيش بصمات في الفترة دي.</td></tr>}
                 {sessions.map((s, i) => (
                   <tr key={i}>
                     <td className="p-3 whitespace-nowrap">{bizDay((s.inP || s.outP)!.ts)}</td><td className="p-3 font-bold">{s.user}</td><td className="p-3">{s.task}</td>
@@ -460,6 +470,7 @@ export const Attendance: React.FC = () => {
                     <td className="p-3">{s.outP ? fmtTime(s.outP.ts) : !s.inP ? '—' : Date.now() >= bizEndMs(bizDay(s.inP.ts)) ? <span className="text-red-600 font-bold">حضور بس — مبصمش انصراف</span> : <span className="text-green-700 font-bold">شغال دلوقتي</span>}</td>
                     <td className="p-3">{s.inP && s.outP ? fmtDur(s.outP.ts - s.inP.ts) : !s.inP ? <span className="text-red-600 text-xs">انصراف من غير حضور</span> : '—'}</td>
                     <td className="p-3 text-xs text-gray-500">{s.inP ? s.inP.dist : '—'} / {s.outP ? s.outP.dist : '—'}</td>
+                    {canDelTask && <td className="p-3"><button title="حذف السطر من التقرير" onClick={() => delSession(s)} className="p-1.5 rounded-lg border text-red-600"><Trash2 size={14} /></button></td>}
                   </tr>
                 ))}
               </tbody>
