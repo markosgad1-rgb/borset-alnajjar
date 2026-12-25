@@ -166,7 +166,7 @@ export const Attendance: React.FC = () => {
       if (type === 'OUT' && !open) throw new Error('مفيش حضور مفتوح للمهمة دي. سجّل حضور الأول.');
       const pos = await getPos();
       const { latitude, longitude, accuracy } = pos.coords;
-      if (accuracy > MAX_ACCURACY) throw new Error(`إشارة الموقع ضعيفة (دقة ${Math.round(accuracy)} متر). اطلع مكان مفتوح وشغّل الـ GPS وجرّب تاني.`);
+      if (accuracy > Math.min(MAX_ACCURACY, Math.max(25, task.radius * 2))) throw new Error(`إشارة الموقع ضعيفة (دقة ${Math.round(accuracy)} متر). اطلع مكان مفتوح وشغّل الـ GPS وجرّب تاني.`);
       const dist = distanceMeters(latitude, longitude, task.lat, task.lng);
       if (dist > task.radius) throw new Error(`إنت خارج نطاق المهمة: على بعد ${Math.round(dist)} متر، والمسموح ${task.radius} متر. البصمة ما اتسجلتش.`);
       await verifyFingerprint();
@@ -198,7 +198,7 @@ export const Attendance: React.FC = () => {
     if (!placeEdit.name.trim()) return alert('اكتب اسم الموقع.');
     if (!placeEdit.lat && !placeEdit.lng) return alert('حدد الموقع (موقعي الحالي أو الإحداثيات).');
     if (Math.abs(placeEdit.lat) > 90 || Math.abs(placeEdit.lng) > 180) return alert('الإحداثيات غير صحيحة.');
-    if (!(placeEdit.radius >= 10)) return alert('النطاق لازم يكون 10 متر على الأقل.');
+    if (!(placeEdit.radius >= 5)) return alert('النطاق لازم يكون 5 متر على الأقل.');
     const pl = { ...placeEdit, name: placeEdit.name.trim(), id: placeEdit.id || `P${Date.now()}` };
     await savePlaces(placeEdit.id ? places.map(x => x.id === pl.id ? pl : x) : [...places, pl]);
     // المهمات المربوطة بالموقع ده بتاخد الإحداثيات الجديدة
@@ -234,7 +234,7 @@ export const Attendance: React.FC = () => {
     if (!edit.name.trim()) return alert('اكتب اسم المهمة.');
     if (!edit.lat && !edit.lng) return alert('حدد موقع المهمة (زرار «موقعي الحالي» أو اكتب الإحداثيات).');
     if (Math.abs(edit.lat) > 90 || Math.abs(edit.lng) > 180) return alert('الإحداثيات غير صحيحة.');
-    if (!(edit.radius >= 10)) return alert('النطاق لازم يكون 10 متر على الأقل.');
+    if (!(edit.radius >= 5)) return alert('النطاق لازم يكون 5 متر على الأقل.');
     if ((edit.period || 'OPEN') !== 'OPEN') {
       if (!edit.startDate || !edit.endDate) return alert('حدد تاريخ البداية والنهاية.');
       if (edit.endDate < edit.startDate) return alert('تاريخ النهاية قبل البداية.');
@@ -363,7 +363,7 @@ export const Attendance: React.FC = () => {
                   <label className="text-xs font-bold text-gray-700 md:col-span-2">اسم الموقع<input className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.name} onChange={e => setPlaceEdit({ ...placeEdit, name: e.target.value })} placeholder="مثال: فرع المرج" /></label>
                   <label className="text-xs font-bold text-gray-700">خط العرض<input type="number" step="any" dir="ltr" className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.lat || ''} onChange={e => setPlaceEdit({ ...placeEdit, lat: Number(e.target.value) })} /></label>
                   <label className="text-xs font-bold text-gray-700">خط الطول<input type="number" step="any" dir="ltr" className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.lng || ''} onChange={e => setPlaceEdit({ ...placeEdit, lng: Number(e.target.value) })} /></label>
-                  <label className="text-xs font-bold text-gray-700">النطاق (متر)<input type="number" min={10} className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.radius} onChange={e => setPlaceEdit({ ...placeEdit, radius: Number(e.target.value) })} /></label>
+                  <label className="text-xs font-bold text-gray-700">النطاق (متر)<input type="number" min={5} className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.radius} onChange={e => setPlaceEdit({ ...placeEdit, radius: Number(e.target.value) })} /></label>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <button onClick={placeMyLocation} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold"><Crosshair size={14} />موقعي الحالي</button>
@@ -389,7 +389,7 @@ export const Attendance: React.FC = () => {
               <div className="flex justify-between items-center"><div className="font-bold text-indigo-800">{edit.id ? 'تعديل مهمة' : 'مهمة جديدة'}</div><button onClick={() => setEdit(null)}><X size={18} /></button></div>
               <div className="grid md:grid-cols-2 gap-3">
                 <label className="text-sm font-bold text-gray-700">اسم المهمة<input className="mt-1 w-full border rounded-lg p-2.5 font-normal" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} placeholder="مثال: تركيب كاميرات - موقع العبور" /></label>
-                <label className="text-sm font-bold text-gray-700">النطاق المسموح (متر)<input type="number" min={10} className="mt-1 w-full border rounded-lg p-2.5 font-normal" value={edit.radius} onChange={e => setEdit({ ...edit, radius: Number(e.target.value) })} /></label>
+                <label className="text-sm font-bold text-gray-700">النطاق المسموح (متر)<input type="number" min={5} className="mt-1 w-full border rounded-lg p-2.5 font-normal" value={edit.radius} onChange={e => setEdit({ ...edit, radius: Number(e.target.value) })} /></label>
                 <label className="text-sm font-bold text-gray-700">خط العرض (Latitude)<input type="number" step="any" dir="ltr" className="mt-1 w-full border rounded-lg p-2.5 font-normal" value={edit.lat || ''} onChange={e => setEdit({ ...edit, lat: Number(e.target.value) })} /></label>
                 <label className="text-sm font-bold text-gray-700">خط الطول (Longitude)<input type="number" step="any" dir="ltr" className="mt-1 w-full border rounded-lg p-2.5 font-normal" value={edit.lng || ''} onChange={e => setEdit({ ...edit, lng: Number(e.target.value) })} /></label>
               </div>
