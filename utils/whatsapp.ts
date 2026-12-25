@@ -14,7 +14,10 @@ import {
   RouteSettlementOptions,
   getRouteSettlementHtml,
   splitRoutePages,
-  splitFieldPages
+  splitFieldPages,
+  DistSalesPrintOptions,
+  getDistSalesReportHtml,
+  splitDistSalesPages
 } from './printTemplates';
 
 /**
@@ -1500,4 +1503,33 @@ export async function downloadRouteSettlementPdf(o: RouteSettlementOptions, file
 }
 export function printRouteSettlement(o: RouteSettlementOptions, companyLogo?: string): void {
   printHtmlDocument(getRouteSettlementHtml(o, companyLogo));
+}
+
+
+// ===== كشف حصر مبيعات الموزعين =====
+export function getDistSalesPdfFileName(from: string, to: string): string {
+  return `Kashf_Hasr_Mabe3at_Mowzeen_${from}_${to}.pdf`;
+}
+export async function generateDistSalesPdfFile(o: DistSalesPrintOptions, fileName: string, companyLogo?: string): Promise<File> {
+  const pages = splitDistSalesPages(o.rows.length);
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const margin = 6; const pw = 210 - margin * 2; const ph = 297 - margin * 2;
+  for (let i = 0; i < pages.length; i++) {
+    const html = getDistSalesReportHtml(o, companyLogo, { from: pages[i].from, to: pages[i].to, index: i, count: pages.length });
+    const canvas = await renderHtmlToCanvas(html, 880, 960);
+    const img = canvas.toDataURL('image/jpeg', 0.95);
+    if (i > 0) pdf.addPage();
+    const h = (canvas.height * pw) / canvas.width;
+    if (h <= ph) pdf.addImage(img, 'JPEG', margin, margin, pw, h);
+    else { const k = ph / h; pdf.addImage(img, 'JPEG', margin + (pw - pw * k) / 2, margin, pw * k, ph); }
+  }
+  const blob = pdf.output('blob');
+  return new File([blob], fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`, { type: 'application/pdf' });
+}
+export async function shareDistSalesViaWhatsApp(o: DistSalesPrintOptions, fileName: string, companyLogo?: string): Promise<void> {
+  const file = await generateDistSalesPdfFile(o, fileName, companyLogo);
+  await sharePdfViaWhatsApp({ htmlContent: '', fileName, title: 'كشف حصر مبيعات الموزعين', text: `كشف حصر مبيعات الموزعين - ${o.periodLabel}`, orientation: 'portrait', cachedFile: file });
+}
+export function printDistSales(o: DistSalesPrintOptions, companyLogo?: string): void {
+  printHtmlDocument(getDistSalesReportHtml(o, companyLogo));
 }

@@ -3,6 +3,8 @@ import { canDo as __canDoEdit, isFullAdmin as __isAdminC } from '../utils/permis
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
+import { TreasuryBoxSelect, BoxChoice } from '../components/TreasuryBoxSelect';
+import { isWholesale } from '../utils/customerType';
 import { Pencil, Banknote, Save, Search, CheckCircle, AlertCircle, Building2, Wallet, Smartphone, History, Building, MapPin, Check, X } from 'lucide-react';
 import { PaymentMethod, BranchId, BRANCHES, getBranchAreas, Customer } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
@@ -15,7 +17,7 @@ export const Collections: React.FC = () => {
   // اختيار الخزنة (رئيسية / فرعية) لمن عنده الصلاحية. اللي عليه «بالإجبار» بيتسجّل في الفرعية تلقائي
   const canChooseSub = __canDoEdit(__meC, 'treasury.subChoose');
   const forcedSub = !__isAdminC(__meC) && __canDoEdit(__meC, 'treasury.subOnly');
-  const [toSub, setToSub] = useState(false);
+  const [colBoxSel, setColBoxSel] = useState<BoxChoice>('');
   const { notify, dialog } = useDialog();
   const canEditEntry = __canDoEdit(__meC, 'treasury.editEntry');
   const [editingEntry, setEditingEntry] = useState<any>(null);
@@ -271,6 +273,13 @@ export const Collections: React.FC = () => {
       notify('الرجاء إدخال مبلغ تحصيل صحيح أكبر من الصفر');
       return;
     }
+    {
+      const cW = customerPool.find(c => c.code.toLowerCase() === formData.customerCode.trim().toLowerCase());
+      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !forcedSub && !colBoxSel && (!userScope.restricted || canChooseSub)) {
+        notify('ده عميل جملة: اختار الخزنة اللي هتستلم التحصيل.');
+        return;
+      }
+    }
 
     try {
       await addCollection({
@@ -282,11 +291,11 @@ export const Collections: React.FC = () => {
         paymentMethod: formData.paymentMethod,
         notes: formData.notes?.trim() || undefined,
         ...(crossBranch ? { crossBranch: true, branchId: selectedBranch } : {}),
-        ...(canChooseSub && toSub && !forcedSub ? { sub: true } : {})
+        ...(!forcedSub && colBoxSel ? { box: colBoxSel } : {})
       });
 
       // Immediate Form Reset
-      setToSub(false); // الاختيار بيرجع للرئيسية بعد كل تحصيل عشان ميتنسيش
+      setColBoxSel(''); // الاختيار بيرجع للتلقائي بعد كل تحصيل عشان ميتنسيش
       setFormData({
         invoiceId: '',
         customerCode: '',
@@ -540,19 +549,11 @@ export const Collections: React.FC = () => {
               </div>
             )}
 
-            {(canChooseSub || forcedSub) && (
-              <div className="pt-4 border-t">
-                <label className="block text-sm font-bold text-gray-700 mb-2">الخزنة اللي هيتسجّل فيها التحصيل</label>
-                {forcedSub ? (
-                  <div className="text-sm font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-3">التحصيل بتاعك بينزل في الخزنة الفرعية (المرج) تلقائيًا.</div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-3">
-                    <button type="button" onClick={() => setToSub(false)} className={`p-3 rounded-lg border text-sm font-bold ${!toSub ? 'bg-blue-50 border-blue-500 text-blue-800 ring-1 ring-blue-500' : 'bg-white border-gray-200 text-gray-700'}`}>الخزنة الرئيسية</button>
-                    <button type="button" onClick={() => setToSub(true)} className={`p-3 rounded-lg border text-sm font-bold ${toSub ? 'bg-teal-50 border-teal-600 text-teal-800 ring-1 ring-teal-600' : 'bg-white border-gray-200 text-gray-700'}`}>الخزنة الفرعية (المرج)</button>
-                  </div>
-                )}
-              </div>
-            )}
+            <div className="pt-4 border-t">
+              <label className="block text-sm font-bold text-gray-700 mb-2">الخزنة اللي هيتسجّل فيها التحصيل</label>
+              <TreasuryBoxSelect value={colBoxSel} onChange={setColBoxSel} canSub={canChooseSub} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} forcedSub={forcedSub} />
+              {!forcedSub && <p className="text-[11px] text-gray-500 mt-1">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · عميل النزهة ← خزنة النزهة.</p>}
+            </div>
 
             {/* Payment Details Section */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t">

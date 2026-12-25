@@ -47,7 +47,7 @@ export const Expenses: React.FC = () => {
       date: new Date().toISOString().split('T')[0],
       notes: ''
     });
-    alert(`تم تسجيل المصروف وخصمه من ${box === 'NOZHA' ? 'خزنة النزهة' : box === 'SUB' ? 'الخزنة الفرعية (المرج)' : 'خزنة المرج'} بنجاح`);
+    alert(`تم تسجيل المصروف وخصمه من ${box === 'NOZHA' ? 'خزنة النزهة' : box === 'SUB' ? 'الخزنة الفرعية للمرج' : 'الخزنة الرئيسية'} بنجاح`);
   };
 
   // Filter only expenses from treasury records (Outgoing + Description contains 'مصروفات')
@@ -108,7 +108,7 @@ export const Expenses: React.FC = () => {
               <div className="space-y-2 md:col-span-2">
                 <label className="block text-sm font-bold text-gray-700">اخصم المصروف من أنهي خزنة؟</label>
                 <div className="grid grid-cols-3 gap-2">
-                  {([['MARG', 'خزنة المرج', true], ['SUB', 'الخزنة الفرعية (المرج)', canSub], ['NOZHA', 'خزنة النزهة', !lockedBranch || lockedBranch === 'NOZHA']] as [string, string, boolean][])
+                  {([['MARG', 'الخزنة الرئيسية', true], ['SUB', 'الخزنة الفرعية للمرج', canSub], ['NOZHA', 'خزنة النزهة', !lockedBranch || lockedBranch === 'NOZHA']] as [string, string, boolean][])
                     .filter(([id, , ok]) => ok && (id !== 'MARG' || !lockedBranch || lockedBranch === 'MARG'))
                     .map(([id, label]) => (
                       <button key={id} type="button" onClick={() => setBox(id as any)} className={`p-3 rounded-lg border text-sm font-bold ${box === id ? 'bg-red-50 border-red-500 text-red-800 ring-1 ring-red-500' : 'bg-white border-gray-200 text-gray-600'}`}>{label}</button>
@@ -172,7 +172,7 @@ export const Expenses: React.FC = () => {
                 recentExpenses.slice(0, 10).map((exp) => (
                   <tr key={exp.id} className="hover:bg-gray-50">
                     <td className="p-4 text-gray-600">{exp.date}</td>
-                    <td className="p-4 font-medium text-gray-800">{exp.description} <span className="text-[11px] text-gray-500 font-normal">· {(exp.branchId || 'MARG') === 'NOZHA' ? 'خزنة النزهة' : (exp as any).subId ? 'الفرعية (المرج)' : 'خزنة المرج'}</span></td>
+                    <td className="p-4 font-medium text-gray-800">{exp.description} <span className="text-[11px] text-gray-500 font-normal">· {(exp.branchId || 'MARG') === 'NOZHA' ? 'خزنة النزهة' : (exp as any).subId === 'WS' ? 'الفرعية للمرج' : (exp as any).subId === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'}</span></td>
                     <td className="p-4 font-bold text-red-600">{exp.debit.toLocaleString()} ج.م</td>
                   </tr>
                 ))

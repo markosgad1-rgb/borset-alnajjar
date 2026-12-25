@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { canViewPage, canDo } from '../utils/permissions';
-import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles, RefreshCw, ClipboardList } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles, RefreshCw, ClipboardList, Fingerprint } from 'lucide-react';
 import { PageView, UserPermissions } from '../types';
 import { useERP } from '../context/ERPContext';
 import { BackupModal } from './BackupModal';
@@ -116,6 +116,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
     { id: 'expenses', label: 'المصروفات', icon: <Receipt size={20} />, permission: 'canViewTreasury' },
     { id: 'treasury', label: 'الخزنة', icon: <Wallet size={20} />, permission: 'canViewTreasury' },
     { id: 'reports', label: 'التقارير', icon: <BarChart3 size={20} />, permission: 'canViewReports' },
+    { id: 'attendance', label: 'الحضور والانصراف', icon: <Fingerprint size={20} /> },
     { id: 'trash', label: 'سلة المهملات', icon: <Trash2 size={20} /> },
     { id: 'users', label: 'المستخدمين', icon: <Shield size={20} />, permission: 'admin' },
     { id: 'activity', label: 'سجل النشاط', icon: <Activity size={20} /> },

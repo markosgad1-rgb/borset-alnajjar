@@ -1503,3 +1503,104 @@ export function getRouteSettlementHtml(
       <div class="cd-foot">${page ? `صفحة ${page.index + 1} من ${page.count} — ` : ''}تاريخ الاستخراج ${printDateStr} — بورصة النجار</div>
     </div>`;
 }
+
+// ===== كشف حصر مبيعات الموزعين (عدد الأطباق + العمولة) =====
+export interface DistSalesPrintOptions {
+  periodLabel: string;
+  branchLabel: string;
+  basisLabel: string;
+  countedLabel: string;
+  rate: number;
+  colLabels: string[];
+  rows: { name: string; branch: string; cols: number[]; other: number; counted: number; commission: number; pending: number }[];
+  totals: { cols: number[]; other: number; counted: number; commission: number };
+}
+export function splitDistSalesPages(n: number): { from: number; to: number }[] {
+  const FIRST = 16, REST = 24, RESERVE = 3;
+  const pages: { from: number; to: number }[] = [];
+  let i = 0;
+  while (i < n || pages.length === 0) {
+    const cap = pages.length === 0 ? FIRST : REST;
+    const to = Math.min(n, i + cap);
+    pages.push({ from: i, to });
+    i = to;
+    if (i >= n) break;
+  }
+  const last = pages[pages.length - 1];
+  const cap = pages.length === 1 ? FIRST : REST;
+  if (last.to - last.from + RESERVE > cap && last.to > last.from) pages.push({ from: n, to: n });
+  return pages;
+}
+export function getDistSalesReportHtml(
+  o: DistSalesPrintOptions,
+  companyLogo?: string,
+  page?: { from: number; to: number; index: number; count: number }
+): string {
+  const printDateStr = `${new Date().toLocaleDateString('ar-EG')} - ${new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`;
+  const from = page ? page.from : 0;
+  const to = page ? page.to : o.rows.length;
+  const isLast = !page || page.index === page.count - 1;
+  const hasRate = o.rate > 0;
+  const q = (v: number) => (v ? cdN(v) : '-');
+  const f2 = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
+  const rowsHtml = o.rows.slice(from, to).map((r, i) => `
+    <tr>
+      <td class="cd-c">${from + i + 1}</td>
+      <td class="cd-r cd-b">${cdEsc(r.name)}<div class="cd-small">${cdEsc(r.branch)}${r.pending > 0 ? ` — لسه غير معتمد: ${cdN(r.pending)} طبق (مش محسوب)` : ''}</div></td>
+      ${r.cols.map(v => `<td class="cd-c cd-mono">${q(v)}</td>`).join('')}
+      <td class="cd-c cd-mono">${q(r.other)}</td>
+      <td class="cd-c cd-mono cd-in">${cdN(r.counted)}</td>
+      ${hasRate ? `<td class="cd-c cd-mono">${f2(r.commission)}</td>` : ''}
+    </tr>`).join('');
+  const footHtml = isLast ? `<tfoot><tr>
+      <td class="cd-c" colspan="2">الإجمالي</td>
+      ${o.totals.cols.map(v => `<td class="cd-c cd-mono">${q(v)}</td>`).join('')}
+      <td class="cd-c cd-mono">${q(o.totals.other)}</td>
+      <td class="cd-c cd-mono cd-in">${cdN(o.totals.counted)}</td>
+      ${hasRate ? `<td class="cd-c cd-mono">${f2(o.totals.commission)}</td>` : ''}
+    </tr></tfoot>` : '';
+  return `
+    <div class="cd" style="font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; direction: rtl; width: ${page ? '880px' : '100%; max-width: 880px'}; padding: 18px; background: #fff; color: #000; box-sizing: border-box; margin: 0 auto;">
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet">
+      <style>
+        ${getInvoicePrintStyle()}
+        .cd table.cd-t { table-layout: auto; margin-top: 8px; margin-bottom: 10px; border: 2px solid #000; width: 100%; border-collapse: collapse; }
+        .cd table.cd-t thead { display: table-header-group; }
+        .cd table.cd-t tfoot { display: table-row-group; }
+        .cd table.cd-t tr { page-break-inside: avoid; break-inside: avoid; height: auto !important; }
+        .cd table.cd-t th { height: auto !important; padding: 5px 4px !important; font-size: 12px; background: #e2e8f0; border: 1.5px solid #000; white-space: nowrap; }
+        .cd table.cd-t td { height: auto !important; padding: 5px 5px !important; font-size: 14px; font-weight: 800; border: 1px solid #333; white-space: normal !important; overflow: visible !important; line-height: 1.35; }
+        .cd table.cd-t tbody tr:nth-child(even) { background: #f8fafc; }
+        .cd table.cd-t tfoot td { background: #fef9c3; border-top: 2px solid #000; font-weight: 900; font-size: 15px; }
+        .cd .cd-c { text-align: center !important; } .cd .cd-r { text-align: right !important; } .cd .cd-b { font-weight: 900; }
+        .cd .cd-small { font-size: 10px !important; color: #555; font-weight: 700; }
+        .cd .cd-mono { font-family: 'Courier New', monospace; font-weight: 900; }
+        .cd .cd-in { color: #047857; }
+        .cd .cd-note { font-size: 11px; color: #475569; font-weight: 700; margin-top: 4px; }
+        .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
+        ${page ? `
+        .cd table.cd-t td { padding: 2px 5px 8px !important; }
+        .cd table.cd-t th { padding: 2px 4px 8px !important; }` : ''}
+      </style>
+      <div class="header">
+        <div class="company-info"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
+        <div class="logo-box"><img src="${companyLogo || '/logo.png'}" alt="Logo" style="max-height: 70px; max-width: 190px; object-fit: contain;" onerror="this.style.display='none'"/></div>
+        <div class="statement-title"><h2>كشف حصر مبيعات الموزعين</h2></div>
+      </div>
+      <div class="info-bar">
+        <div class="info-item"><span class="info-label">الفترة</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.periodLabel)}</span></div>
+        <div class="info-item"><span class="info-label">الفرع</span><span class="info-value">${cdEsc(o.branchLabel)}</span></div>
+        <div class="info-item"><span class="info-label">المحسوب</span><span class="info-value">${cdEsc(o.basisLabel)}</span></div>
+        ${hasRate ? `<div class="info-item"><span class="info-label">عمولة الطبق</span><span class="info-value">${f2(o.rate)} ج</span></div>` : ''}
+      </div>
+      <table class="cd-t">
+        <thead><tr><th>م</th><th>الموزع</th>${o.colLabels.map(l => `<th>${cdEsc(l)}</th>`).join('')}<th>أخرى</th><th>أطباق محسوبة</th>${hasRate ? '<th>العمولة (ج)</th>' : ''}</tr></thead>
+        <tbody>${rowsHtml || `<tr><td colspan="${o.colLabels.length + (hasRate ? 5 : 4)}" class="cd-c">مفيش مبيعات في الفترة دي</td></tr>`}</tbody>
+        ${footHtml}
+      </table>
+      ${isLast ? `<div class="cd-note">الأطباق المحسوبة: ${cdEsc(o.countedLabel)}. الأطباق من فواتير العهدة بدون الإكرامية (كود 116).</div>` : ''}
+      <div class="cd-foot">${page ? `صفحة ${page.index + 1} من ${page.count} — ` : ''}تاريخ الاستخراج ${printDateStr} — بورصة النجار</div>
+    </div>`;
+}

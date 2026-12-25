@@ -11,6 +11,8 @@ import { PaymentMethod, BranchId, BRANCHES, getBranchAreas, Customer, Supplier, 
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useDialog } from '../utils/useDialog';
 import { canDo } from '../utils/permissions';
+import { TreasuryBoxSelect, BoxChoice } from '../components/TreasuryBoxSelect';
+import { isWholesale } from '../utils/customerType';
 import { calculateSupplierBalance } from '../utils/supplierStatement';
 import { CustomerToSupplierTransfer } from '../components/CustomerToSupplierTransfer';
 
@@ -253,6 +255,7 @@ export const Transfers: React.FC = () => {
   };
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [trBoxSel, setTrBoxSel] = useState<BoxChoice>('');
   const [showC2S, setShowC2S] = useState(false);
 
   // مراجعة واعتماد التحويلات (نفس نظام فواتير البيع والمشتريات)
@@ -370,12 +373,20 @@ export const Transfers: React.FC = () => {
       notify('الرجاء إدخال قيمة صحيحة أكبر من الصفر');
       return;
     }
+    if (entityType === 'CUSTOMER') {
+      const cW: any = (rawCustomers || customers).find((c: any) => c.code === formData.code);
+      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !trBoxSel && (!userScope.restricted || canDo(__me, 'treasury.subChoose'))) {
+        notify('ده عميل جملة: اختار الخزنة اللي هتتسجل فيها الحركة.');
+        return;
+      }
+    }
 
     try {
       setIsSubmitting(true);
       await addTransfer({
         branchId: entityType === 'CUSTOMER' ? selectedBranch : undefined,
         ...(entityType === 'CUSTOMER' && crossBranch ? { crossBranch: true } : {}),
+        ...(entityType === 'CUSTOMER' && trBoxSel ? { box: trBoxSel } : {}),
         entityType: entityType,
         entityCode: formData.code,
         amount: amount,
@@ -401,6 +412,7 @@ export const Transfers: React.FC = () => {
         notes: '',
         invoiceId: ''
       }));
+      setTrBoxSel('');
       notify('تم حفظ عملية التحويل وتحديث الخزنة والحساب بنجاح.');
     } catch (err: any) {
       console.error("Transfer submission error:", err);
@@ -516,6 +528,14 @@ export const Transfers: React.FC = () => {
                 <span className="text-xs text-center">{getOutLabel()}</span>
               </label>
             </div>
+
+            {entityType === 'CUSTOMER' && (
+              <div className="space-y-1">
+                <label className="block text-sm font-bold text-gray-700">الخزنة اللي هتتسجّل فيها الحركة</label>
+                <TreasuryBoxSelect value={trBoxSel} onChange={setTrBoxSel} canSub={canDo(__me, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} />
+                <p className="text-[11px] text-gray-500">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · النزهة ← النزهة.</p>
+              </div>
+            )}
 
             {/* Method Toggle */}
             <div className="space-y-2">

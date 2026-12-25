@@ -14,6 +14,7 @@ import { Treasury } from './pages/Treasury';
 import { Collections } from './pages/Collections';
 import { Transfers } from './pages/Transfers';
 import { Expenses } from './pages/Expenses';
+import { Attendance } from './pages/Attendance';
 import { UserManagement } from './pages/UserManagement';
 import { SalesHistory } from './pages/SalesHistory';
 import { Reports } from './pages/Reports';
@@ -109,6 +110,7 @@ const AppContent: React.FC = () => {
       case 'collections': return <Collections />;
       case 'transfers': return <Transfers />;
       case 'expenses': return <Expenses />;
+      case 'attendance': return <Attendance />;
       case 'trash': return <Trash />;
       case 'users': return <UserManagement />;
       case 'activity': return <ActivityLog />;

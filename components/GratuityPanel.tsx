@@ -51,6 +51,16 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     } finally { setBusy(false); }
   };
 
+  // تصفير رصيد إكرامية الفرع المختار من غير أي خصم من الخزنة (بيبدأ العدّ من دلوقتي)
+  const doZero = async () => {
+    const r = sum[payBranch].remaining;
+    if (!window.confirm(`تصفير رصيد إكرامية ${BR[payBranch]} (الحالي ${fmt(r)} ج.م)؟\nمفيش أي مبلغ هيتخصم من الخزنة، ومفيش فواتير ولا حركات هتتمسح. العدّ هيبدأ من دلوقتي.`)) return;
+    setBusy(true);
+    try {
+      await resetGratuity(payBranch, undefined);
+    } finally { setBusy(false); }
+  };
+
   const doReset = async () => {
     const label = resetScope === 'ALL' ? 'الفرعين' : BR[resetScope];
     let fromMs: number | undefined;
@@ -104,8 +114,9 @@ export const GratuityPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setPayAmt(String(Math.max(0, sum[payBranch].remaining)))} className="text-xs font-bold px-3 py-2 rounded-lg border bg-white">صرف الرصيد كله</button>
               <button type="button" disabled={busy} onClick={doPay} className="text-sm font-bold px-4 py-2 rounded-lg bg-amber-600 text-white disabled:opacity-50">{busy ? 'جاري الحفظ...' : 'صرف من الخزنة'}</button>
+              <button type="button" disabled={busy} onClick={doZero} className="text-sm font-bold px-4 py-2 rounded-lg bg-white border-2 border-red-500 text-red-700 disabled:opacity-50">تصفير الرصيد (من غير خصم من الخزنة)</button>
             </div>
-            <div className="text-[11px] text-gray-600">المبلغ بيتخصم من الخزنة في جرد اليوم اللي بتصرف فيه.</div>
+            <div className="text-[11px] text-gray-600">«صرف من الخزنة» بيتخصم من جرد اليوم. «تصفير الرصيد» بيصفّر رصيد الفرع المختار فوق (المرج أو النزهة) من غير ما يتخصم أي مبلغ من الخزنة.</div>
           </div>
 
           <div>

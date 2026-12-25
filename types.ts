@@ -94,7 +94,7 @@ export interface Customer {
   phone?: string;
   branchId: BranchId; // Mandatory branch ('MARG' | 'NOZHA')
   area: string; // Mandatory area under branch
-  customerType?: 'WHOLESALE' | 'RETAIL'; // جملة / قطاعي (الافتراضي قطاعي)
+  customerType?: 'WHOLESALE' | 'MEDIUM' | 'RETAIL'; // جملة / متوسط / قطاعي (الافتراضي قطاعي)
   balance: number; // Negative = Debt (Owes us), Positive = Credit (We owe him)
   currentBalance?: number;
   history: CustomerHistory[];
@@ -361,7 +361,7 @@ export interface User {
   features?: { clearStatement?: boolean; archiveStatement?: boolean; invoiceDiscount?: boolean; voiceAssistant?: boolean };
 }
 
-export type PageView = 'routes' | 'dashboard' | 'reports' | 'purchases' | 'warehouse' | 'sales' | 'sales-history' | 'customers' | 'suppliers' | 'employees' | 'treasury' | 'collections' | 'transfers' | 'expenses' | 'users' | 'trash' | 'activity' | 'assistant' | 'system';
+export type PageView = 'routes' | 'dashboard' | 'reports' | 'purchases' | 'warehouse' | 'sales' | 'sales-history' | 'customers' | 'suppliers' | 'employees' | 'treasury' | 'collections' | 'transfers' | 'expenses' | 'users' | 'trash' | 'activity' | 'assistant' | 'system' | 'attendance';
 
 export interface SystemBackup {
   version: string;

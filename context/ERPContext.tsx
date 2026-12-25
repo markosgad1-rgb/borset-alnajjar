@@ -25,6 +25,7 @@ import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, op
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
 import { planForeignRepair, RepairInput } from '../utils/invoiceRepair';
 import { canDo, getPermLabel, canFeature, isFullAdmin } from '../utils/permissions';
+import { customerKind } from '../utils/customerType';
 import { businessKey, currentBusinessDay } from '../utils/businessDay';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 import { statementBalanceOf, safeToAutoAlign, getInvoiceStatementBalances } from '../utils/customerStatement';
@@ -80,6 +81,8 @@ interface ERPContextType {
   transferCashBetweenBranches: (params: {
     fromBranch: BranchId;
     toBranch: BranchId;
+    fromBox?: TreasuryBox;
+    toBox?: TreasuryBox;
     amount: number;
     paymentMethod: PaymentMethod;
     date?: string;
@@ -144,6 +147,7 @@ interface ERPContextType {
     descOverride?: string;
     invoiceId?: string;
     crossBranch?: boolean;
+    box?: TreasuryBox;
   }) => Promise<void>;
   addCustomerToSupplierTransfer: (data: { customerCode: string; supplierCode: string; amount: number; date: string; notes?: string; paymentMethod: PaymentMethod }) => Promise<{ success: boolean; message?: string }>;
   deleteTransfer: (id: string) => Promise<{ success: boolean; message?: string }>;
@@ -321,6 +325,14 @@ const STORAGE_KEYS = {
 const isColTx = (t: any) => !!t && (t.source === 'COLLECTION' || /^T_COL_/.test(String(t.id || '')));
 const getTreasurySnap = async (q: any) => getDocs(q);
 
+// ===== الخزن: MAIN الرئيسية (مشتريات/مصروفات/مرتبات) · MG خزنة المرج · WS الفرعية للمرج · NOZHA النزهة =====
+export type TreasuryBox = 'MAIN' | 'MG' | 'WS' | 'NOZHA';
+export const boxOfTx = (t: any): TreasuryBox => t?.subId === 'WS' ? 'WS' : t?.subId === 'MG' ? 'MG' : ((t?.branchId || 'MARG') === 'NOZHA' ? 'NOZHA' : 'MAIN');
+// الافتراضي لمبيعات/تحصيلات/تحويلات العملاء: عميل المرج -> خزنة المرج، عميل النزهة -> النزهة (الرئيسية مبتستقبلش عملاء)
+// عميل المرج: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← بيختار المستخدم (لو مفيش اختيار ← خزنة المرج). النزهة ← النزهة
+export const defaultBox = (branch: BranchId, kind?: string | null): TreasuryBox => branch === 'NOZHA' ? 'NOZHA' : (kind === 'RETAIL' ? 'WS' : 'MG');
+export const boxFields = (box: TreasuryBox, fallbackBranch: BranchId): { branchId: BranchId; subId?: string } =>
+  box === 'WS' ? { branchId: 'MARG', subId: 'WS' } : box === 'MG' ? { branchId: 'MARG', subId: 'MG' } : box === 'NOZHA' ? { branchId: 'NOZHA' } : { branchId: fallbackBranch };
 export const cleanDoc = <T = any>(obj: T): T => {
   if (obj === null || obj === undefined) return obj;
   if (Array.isArray(obj)) return obj.map(cleanDoc) as any;
@@ -1351,13 +1363,17 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const transferCashBetweenBranches = async (params: {
     fromBranch: BranchId;
     toBranch: BranchId;
+    fromBox?: TreasuryBox;
+    toBox?: TreasuryBox;
     amount: number;
     paymentMethod: PaymentMethod;
     date?: string;
     notes?: string;
   }): Promise<boolean> => {
     const { fromBranch, toBranch, amount, paymentMethod, date, notes } = params;
-    if (fromBranch === toBranch) {
+    const fromBox: TreasuryBox = params.fromBox || (fromBranch === 'NOZHA' ? 'NOZHA' : 'MAIN');
+    const toBox: TreasuryBox = params.toBox || (toBranch === 'NOZHA' ? 'NOZHA' : 'MAIN');
+    if (fromBox === toBox) {
       alert("لا يمكن التحويل لنفس الخزينة");
       return false;
     }
@@ -1366,8 +1382,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return false;
     }
 
-    const fromName = fromBranch === 'NOZHA' ? 'إدارة النزهة' : 'إدارة المرج';
-    const toName = toBranch === 'NOZHA' ? 'إدارة النزهة' : 'إدارة المرج';
+    const BOX_NAME: Record<TreasuryBox, string> = { MAIN: 'الخزنة الرئيسية', MG: 'خزنة المرج', WS: 'الخزنة الفرعية للمرج', NOZHA: 'خزنة النزهة' };
+    const fromName = BOX_NAME[fromBox];
+    const toName = BOX_NAME[toBox];
+    const fOut = boxFields(fromBox, 'MARG');
+    const fIn = boxFields(toBox, 'MARG');
+    const bxGroup = `BX_${Date.now()}`;
 
     const nowMs = Date.now();
     const tOutId = `TR_OUT_${nowMs}`;
@@ -1377,7 +1397,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const txOut: TreasuryTransaction = {
       id: tOutId,
-      branchId: fromBranch,
+      branchId: fOut.branchId,
+      ...(fOut.subId ? { subId: fOut.subId } : {}),
+      groupId: bxGroup,
       date: effDate,
       credit: 0,
       debit: amount,
@@ -1389,7 +1411,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const txIn: TreasuryTransaction = {
       id: tInId,
-      branchId: toBranch,
+      branchId: fIn.branchId,
+      ...(fIn.subId ? { subId: fIn.subId } : {}),
+      groupId: bxGroup,
       date: effDate,
       credit: amount,
       debit: 0,
@@ -2991,6 +3015,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const branchId: BranchId = invoiceData.branchId || currentCustomer?.branchId || 'MARG';
     const defaultAreaOf = (b: BranchId) => (b === 'NOZHA' ? 'النزهة الجديدة' : 'المرج القديمة');
     const scX = getUserScope(currentUser);
+    // خزنة استلام الفاتورة: الافتراضي حسب فرع الفاتورة، والمقيَّد على فرعه مينفعش يختار خزنة فرع تاني
+    const invBox: TreasuryBox = (() => {
+      const want: TreasuryBox = ((invoiceData as any).payBox as TreasuryBox) || ((invoiceData as any).paySub && branchId === 'MARG' ? 'WS' : defaultBox(branchId, customerKind(currentCustomer)));
+      if (scX.restricted) {
+        if (scX.branch === 'NOZHA') return 'NOZHA';
+        return want === 'NOZHA' || want === 'MAIN' ? 'MG' : want;
+      }
+      return want === 'MAIN' ? defaultBox(branchId, customerKind(currentCustomer)) : want;
+    })();
     const area = crossOk
       ? ((scX.restricted && scX.areas.length ? scX.areas[0] : '') || invoiceData.area || defaultAreaOf(branchId))
       : (invoiceData.area || currentCustomer?.area || defaultAreaOf(branchId));
@@ -3026,7 +3059,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       previousBalance: prevBalance,
       currentBalance: newCustomerBalance,
       ...(paidAmount > 0 && paymentMethod ? { paymentMethod } : {}),
-      ...(((invoiceData as any).paySub && branchId === 'MARG' && paidAmount > 0) ? { paySub: true } : {}),
+      ...(paidAmount > 0 ? { payBox: invBox, ...(invBox === 'WS' ? { paySub: true } : {}) } : {}),
       // الفاتورة الجديدة تنتظر مراجعة المدير (إلا لو اللي أنشأها عنده صلاحية المراجعة)
       reviewStatus: canDo(currentUser, 'invoice.review') ? 'REVIEWED' : 'PENDING_REVIEW',
       createdBy: String(currentUser?.username || ''),
@@ -3068,14 +3101,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         id: tId,
         createdAt: new Date().toISOString(),
         timestamp: Date.now(),
-        branchId,
+        ...boxFields(invBox, branchId),
         invoiceNumber: id,
         date: invoiceData.date,
         credit: paidAmount,
         debit: 0,
         balance: 0,
         paymentMethod: paymentMethod,
-        ...(((invoiceData as any).paySub && branchId === 'MARG') ? { subId: 'WS' } : {}),
         description: desc
       };
     }
@@ -3237,6 +3269,15 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     const oldPaid = Number(oldInvoice.paidAmount || 0);
     const newPaid = Number(newInvoiceData.paidAmount || 0);
+    // خزنة الدفعة بعد التعديل: المختارة، وإلا نفس خزنة الدفعة الحالية (فواتير قديمة فاضلة في الرئيسية)، وإلا الافتراضي
+    const editBox: TreasuryBox = (() => {
+      const nb: BranchId = newInvoiceData.branchId || 'MARG';
+      const o0 = treasury.filter(t => t.invoiceNumber === oldInvoice.id && !isColTx(t))[0];
+      const sc = getUserScope(currentUser);
+      let b: TreasuryBox = (newInvoiceData as any).payBox || ((newInvoiceData as any).paySub ? 'WS' : (o0 && (oldInvoice.branchId || 'MARG') === nb ? boxOfTx(o0) : defaultBox(nb, customerKind(customers.find(c => c.code === newInvoiceData.customerCode)))));
+      if (sc.restricted) { if (sc.branch === 'NOZHA') b = 'NOZHA'; else if (b === 'NOZHA') b = 'MG'; }
+      return b;
+    })();
     {
       // الدفعة بتفضل في يومها: لو الفاتورة عدّى عليها يوم عمل، تعديل الدفع (مبلغ/طريقة/فرع) بيتم بتحصيل مش من تعديل الفاتورة
       const ownTx = treasury.filter(t => t.invoiceNumber === oldInvoice.id && !isColTx(t));
@@ -3244,7 +3285,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const payChanged = Math.abs(oldPaid - newPaid) > 0.005
         || (newPaid > 0 && (oldInvoice.paymentMethod || 'CASH') !== (newInvoiceData.paymentMethod || 'CASH'))
         || (newPaid > 0 && (oldInvoice.branchId || 'MARG') !== (newInvoiceData.branchId || 'MARG'))
-        || (newPaid > 0 && !!ownTx.length && !!(ownTx[0] as any).subId !== !!(newInvoiceData as any).paySub);
+        || (newPaid > 0 && !!ownTx.length && boxOfTx(ownTx[0]) !== editBox);
       if (payChanged && payDay && payDay !== currentBusinessDay()) {
         throw new Error('الفاتورة دي عدّى عليها يوم عمل، فمينفعش تعدّل الدفع (المبلغ أو الطريقة أو الفرع) من هنا عشان الدفعة تفضل في يومها والخزنة متتلخبطش. سجّل الفرق من صفحة «التحصيل»، وتقدر تعدّل الكميات عادي والدفعة هتفضل زي ما هي.');
       }
@@ -3329,7 +3370,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // لو المبلغ المدفوع وطريقته والفرع ما اتغيروش: حركة الخزنة تفضل مكانها بوقتها ورقمها من غير أي مسح أو إعادة تسجيل (تعديل الكميات بس)
     const payUnchanged = newPaid > 0 && Math.abs(oldPaid - newPaid) < 0.005
       && (oldInvoice.paymentMethod || 'CASH') === (newInvoiceData.paymentMethod || 'CASH') && oldBranch === newBranch
-      && (() => { const o = treasury.find(t => t.invoiceNumber === oldInvoice.id && !isColTx(t)); return !o || !!(o as any).subId === !!(newInvoiceData as any).paySub; })();
+      && (() => { const o = treasury.find(t => t.invoiceNumber === oldInvoice.id && !isColTx(t)); return !o || boxOfTx(o) === editBox; })();
     const keepDesc = newPaid >= newInvoiceData.total
       ? `تحصيل كلي فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة]`
       : `تحصيل دفعة من فاتورة بيع #${oldInvoice.id} - العميل (${newInvoiceData.customerName}) [معدلة - متبقي: ${newRemaining.toLocaleString()}]`;
@@ -3353,9 +3394,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           id: tId,
           createdAt: new Date().toISOString(),
           timestamp: Date.now(),
-          branchId: newBranch,
           invoiceNumber: oldInvoice.id,
-          ...((newInvoiceData as any).paySub ? { subId: 'WS', branchId: 'MARG' } : {}),
+          ...boxFields(editBox, newBranch),
           date: newInvoiceData.date,
           credit: newPaid,
           debit: 0,
@@ -3473,9 +3513,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
           const newTx: TreasuryTransaction = {
             id: tId,
-            branchId: newBranch,
             invoiceNumber: oldInvoice.id,
-            ...((newInvoiceData as any).paySub ? { subId: 'WS', branchId: 'MARG' } : {}),
+            ...boxFields(editBox, newBranch),
             date: newInvoiceData.date,
             credit: newPaid,
             debit: 0,
@@ -4111,6 +4150,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     crossBranch?: boolean;
     routeSaleId?: string;
     sub?: boolean;
+    box?: TreasuryBox; // الخزنة المختارة: MG خزنة المرج · WS الفرعية · NOZHA النزهة (الرئيسية مش بتستقبل تحصيلات)
     subForce?: boolean; // تحصيل عهدة موزع المرج: بينزل في الخزنة الفرعية بغض النظر عن صلاحيات المعتمِد
     forceMain?: boolean; // اعتماد عهدة: بينزل في الخزنة الرئيسية حتى لو المعتمِد عليه «فرعية بالإجبار»
   }) => {
@@ -4153,8 +4193,18 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // الأدمن مبيتجبرش على الفرعية (الصلاحية دي للمستخدمين العاديين بس)، وعنده اختيار الخزنة فقط
     // «الفرعية بالإجبار» بتشتغل على تحصيل عملاء المرج بس؛ عميل النزهة تحصيله ينزل النزهة مهما كانت صلاحية المستخدم
     const colTargetBranch = colBranchOverride || customer?.branchId || 'MARG';
-    const forceSub = !!data.subForce || (!data.forceMain && ((!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly') && colTargetBranch === 'MARG') || (!!data.sub && canDo(currentUser, 'treasury.subChoose'))));
-    const branchId: BranchId = forceSub ? 'MARG' : (colBranchOverride || customer?.branchId || 'MARG');
+    const forceSub = !!data.subForce || (!data.forceMain && ((!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly') && colTargetBranch === 'MARG') || (!!data.sub && canDo(currentUser, 'treasury.subChoose')) || (data.box === 'WS' && canDo(currentUser, 'treasury.subChoose'))));
+    const scC = getUserScope(currentUser);
+    // الخزنة النهائية: الفرعية لو مفروضة، وإلا المختارة (النزهة للمقيَّد على المرج ممنوعة)، وإلا الافتراضي حسب فرع التحصيل
+    const colBox: TreasuryBox = forceSub ? 'WS' : (() => {
+      const tb: BranchId = (colBranchOverride || customer?.branchId || 'MARG') as BranchId;
+      let b: TreasuryBox = (data.box && data.box !== 'MAIN' && data.box !== 'WS') ? data.box : defaultBox(tb, customerKind(customer));
+      if (colBranchOverride) b = defaultBox(colBranchOverride, customerKind(customer));
+      if (scC.restricted) b = scC.branch === 'NOZHA' ? 'NOZHA' : (b === 'NOZHA' ? 'MG' : b);
+      return b;
+    })();
+    const colFields = boxFields(colBox, (colBranchOverride || customer?.branchId || 'MARG') as BranchId);
+    const branchId: BranchId = colFields.branchId;
 
     // Format requested: تحصيل من عميل: [اسم العميل] ([كود العميل]) - [ملاحظات]
     let description = `تحصيل من عميل: ${displayName} (${cleanCode})`;
@@ -4194,7 +4244,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await addTreasuryTransaction({
       id: tId,
       branchId,
-      ...(forceSub ? { subId: 'WS' } : {}),
+      ...(colFields.subId ? { subId: colFields.subId } : {}),
       type: 'INCOME',
       amount: amount,
       credit: amount,
@@ -4210,8 +4260,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const addTransfer = async (data: { branchId?: BranchId; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; entityCode: string; amount: number; type: 'IN' | 'OUT'; date: string; notes?: string; paymentMethod: PaymentMethod; idOverride?: string; groupId?: string; descOverride?: string; invoiceId?: string; crossBranch?: boolean }) => {
+  const addTransfer = async (data: { branchId?: BranchId; entityType: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE'; entityCode: string; amount: number; type: 'IN' | 'OUT'; date: string; notes?: string; paymentMethod: PaymentMethod; idOverride?: string; groupId?: string; descOverride?: string; invoiceId?: string; crossBranch?: boolean; box?: TreasuryBox }) => {
       const { entityType, entityCode, amount, type, date, notes, paymentMethod, groupId, descOverride } = data;
+      let boxSub: string | undefined;
       // عميل من فرع تاني: الخزنة على فرع الحركة (مش فرع العميل). للمقيَّد: فرعه + صلاحية.
       let keepDataBranch = false;
       if (entityType === 'CUSTOMER' && data.crossBranch && !groupId) {
@@ -4252,6 +4303,14 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (entityType === 'CUSTOMER') {
           const c = customers.find(x => x.code === entityCode);
           if (c?.branchId && !keepDataBranch) branchId = c.branchId;
+          {
+            // خزنة التحويل: المختارة وإلا الافتراضي حسب فرع العميل (مش الرئيسية)
+            const scT2 = getUserScope(currentUser);
+            let b: TreasuryBox = (data.box && data.box !== 'MAIN') ? data.box : defaultBox(branchId, customerKind(c));
+            if (b === 'WS' && !canDo(currentUser, 'treasury.subChoose') && !(!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly'))) b = defaultBox(branchId, customerKind(c));
+            if (scT2.restricted) b = scT2.branch === 'NOZHA' ? 'NOZHA' : (b === 'NOZHA' ? 'MG' : b);
+            const f = boxFields(b, branchId); branchId = f.branchId; boxSub = f.subId;
+          }
           const customerName = c?.name || entityCode;
           entityName = customerName;
           const change = type === 'IN' ? amount : -amount;
@@ -4337,9 +4396,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               : `استرداد من موظف: ${employeeName} (${entityCode})${notes && notes.trim() ? ` - ${notes.trim()}` : ''}`;
       }
 
+      // مورد/موظف داخل تحويل مجمّع (عميل→مورد) بياخد نفس خزنة الطرف التاني عشان يتقاصوا في نفس الخزنة
+      if (entityType !== 'CUSTOMER' && data.groupId && data.box && data.box !== 'MAIN') { const f = boxFields(data.box, branchId); branchId = f.branchId; boxSub = f.subId; }
       const transaction: TreasuryTransaction = {
           id: tId,
           branchId,
+          ...(boxSub ? { subId: boxSub } : {}),
           date: fullDate,
           credit: type === 'IN' ? amount : 0,
           debit: type === 'OUT' ? amount : 0,
@@ -4399,12 +4461,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     ], groupId);
     const desc = `تحويل من العميل ${c.name} إلى المورد ${s.name}${noteTxt}`;
     try {
-      await addTransfer({ branchId: c.branchId, entityType: 'CUSTOMER', entityCode: customerCode, amount, type: 'IN', date, notes, paymentMethod, idOverride: idIn, groupId, descOverride: desc });
+      await addTransfer({ branchId: c.branchId, box: defaultBox((c.branchId || 'MARG') as BranchId, customerKind(c)), entityType: 'CUSTOMER', entityCode: customerCode, amount, type: 'IN', date, notes, paymentMethod, idOverride: idIn, groupId, descOverride: desc });
     } catch (e: any) {
       return { success: false, message: e?.message || 'فشل تسجيل جزء العميل' };
     }
     try {
-      await addTransfer({ branchId: c.branchId, entityType: 'SUPPLIER', entityCode: supplierCode, amount, type: 'OUT', date, notes, paymentMethod, idOverride: idOut, groupId, descOverride: desc });
+      await addTransfer({ branchId: c.branchId, box: defaultBox((c.branchId || 'MARG') as BranchId, customerKind(c)), entityType: 'SUPPLIER', entityCode: supplierCode, amount, type: 'OUT', date, notes, paymentMethod, idOverride: idOut, groupId, descOverride: desc });
     } catch (e: any) {
       try { await deleteTransfer(idIn); } catch {}
       return { success: false, message: 'فشل تسجيل جزء المورد وتم التراجع عن جزء العميل' };
@@ -4575,7 +4637,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           kind: 'TRANSFER', entityCode, entityName: String(target.entityName || ''),
           description: target.description, amount, date: target.date,
           removedHistory: [], removedManual: [], treasury: null,
-          transfer: { branchId: target.branchId, entityType, entityCode, amount, type: isIncoming ? 'IN' : 'OUT', date: target.date, paymentMethod: target.paymentMethod, idOverride: transferId, groupId: (target as any).groupId, descOverride: target.description }
+          transfer: { branchId: target.branchId, box: boxOfTx(target), entityType, entityCode, amount, type: isIncoming ? 'IN' : 'OUT', date: target.date, paymentMethod: target.paymentMethod, idOverride: transferId, groupId: (target as any).groupId, descOverride: target.description }
         });
       }
 
@@ -4704,8 +4766,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const t: any = (treasury as any[]).find(x => String(x.id) === String(id));
     if (!t) return { success: false, message: 'الحركة مش موجودة.' };
     try {
-      await runAsSystem(() => updateDoc(doc(db, 'treasury', String(id)), { branchId, subId: '' } as any));
-      setTreasury(prev => prev.map((x: any) => String(x.id) === String(id) ? (() => { const n = { ...x, branchId, subId: '' }; return n; })() : x));
+      await runAsSystem(() => updateDoc(doc(db, 'treasury', String(id)), { branchId, subId: branchId === 'MARG' ? 'MG' : '' } as any));
+      setTreasury(prev => prev.map((x: any) => String(x.id) === String(id) ? (() => { const n = { ...x, branchId, subId: branchId === 'MARG' ? 'MG' : '' }; return n; })() : x));
       logOp('update', `نقل حركة خزنة ${opMoney(Number(t.credit || t.debit || t.amount || 0))} من ${opBranch(t.branchId || 'MARG')}${t.subId ? ' (فرعية)' : ''} إلى ${opBranch(branchId)}`, [`البيان: ${t.description || ''}`]);
       return { success: true };
     } catch (e: any) { return { success: false, message: String(e?.message || e) }; }
@@ -5092,7 +5154,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     for (const b of branches) {
       for (const pm of data.accounts) {
         const bal = r2(treasury
-          .filter(t => (t.branchId || 'MARG') === b && (t.paymentMethod || 'CASH') === pm && !!(t as any).subId === isSub)
+          .filter(t => (t.branchId || 'MARG') === b && (t.paymentMethod || 'CASH') === pm && (isSub ? (t as any).subId === 'WS' : !(t as any).subId))
           .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0));
         if (bal === 0) continue;
         seq++;

@@ -1,7 +1,7 @@
-import { isWholesale } from '../utils/customerType';
+import { isWholesale, customerKind } from '../utils/customerType';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 import React, { useState, useEffect, useMemo } from 'react';
-import { useERP } from '../context/ERPContext';
+import { useERP, boxOfTx } from '../context/ERPContext';
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel, buildInvoiceTsMap, withInvoiceTs } from '../utils/businessDay';
 import { 
   Calendar, 
@@ -43,7 +43,7 @@ export const SalesHistory: React.FC = () => {
 
   const [selectedDate, setSelectedDate] = useState(currentBusinessDay());
   const [searchTerm, setSearchTerm] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'MEDIUM' | 'RETAIL'>('ALL');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'ALL');
   // فلتر المراجعة: ALL = الكل، PENDING = لم تُراجع (من كل التواريخ)، REVIEWED = تمت مراجعتها
   const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'REVIEWED'>(() => {
@@ -87,7 +87,7 @@ export const SalesHistory: React.FC = () => {
   const editDisc = Math.min(editSub, Math.max(0, Math.round((editDiscMode === 'PCT' ? editSub * Math.min(editDiscRaw, 100) / 100 : editDiscRaw) * 100) / 100));
   const editNet = Math.round((editSub - editDisc) * 100) / 100;
   const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('CASH');
-  const [editToSub, setEditToSub] = useState(false);
+  const [editBoxSel, setEditBoxSel] = useState<string>('');
   const canChooseSubEdit = canDo(currentUser, 'treasury.subChoose');
   
   // New Item for Edit Modal
@@ -234,7 +234,7 @@ export const SalesHistory: React.FC = () => {
       const invArea = inv.area || cust?.area || '';
       const matchesArea = selectedAreaFilter === 'ALL' || invArea === selectedAreaFilter;
 
-      const matchesType = typeFilter === 'ALL' || (typeFilter === 'WHOLESALE') === isWholesale(cust);
+      const matchesType = typeFilter === 'ALL' || customerKind(cust) === typeFilter;
       return matchesDate && matchesSearch && matchesBranch && matchesArea && matchesType;
     });
   }, [invoices, selectedDate, searchTerm, selectedBranchFilter, selectedAreaFilter, typeFilter, customers, reviewFilter, invTsMap]);
@@ -292,7 +292,7 @@ export const SalesHistory: React.FC = () => {
       else { setEditDiscMode('AMT'); setEditDiscInput(String(invoice.discount)); }
     } else { setEditDiscOn(false); setEditDiscMode('AMT'); setEditDiscInput(''); }
     setEditPaymentMethod(invoice.paymentMethod || 'CASH');
-    setEditToSub(!!(__treasury as any[]).find(t => t.invoiceNumber === invoice.id && t.source !== 'COLLECTION' && !/^T_COL_/.test(String(t.id || '')) && t.subId));
+    { const own0 = (__treasury as any[]).find(t => t.invoiceNumber === invoice.id && t.source !== 'COLLECTION' && !/^T_COL_/.test(String(t.id || ''))); setEditBoxSel(own0 ? boxOfTx(own0) : ''); }
     setIsEditing(true);
   };
 
@@ -357,7 +357,7 @@ export const SalesHistory: React.FC = () => {
       paidAmount: finalPaid,
       remainingAmount: finalRemaining,
       paymentMethod: finalPaid > 0 ? editPaymentMethod : undefined,
-      paySub: finalPaid > 0 ? (canChooseSubEdit ? editToSub : !!(oldInvoice as any).paySub) : undefined,
+      ...(finalPaid > 0 && editBoxSel && !userScope.restricted ? { payBox: editBoxSel, paySub: editBoxSel === 'WS' } : (finalPaid > 0 && editBoxSel === 'WS' ? { payBox: 'WS', paySub: true } : {})),
       currentBalance: oldInvoice.previousBalance - newTotal + finalPaid
     };
 
@@ -555,8 +555,8 @@ export const SalesHistory: React.FC = () => {
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">نوع العميل</label>
             <div className="flex items-center gap-1 bg-gray-50 p-1 rounded-lg border border-gray-200">
-              {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
-                <button key={k} type="button" onClick={() => setTypeFilter(k)} className={`flex-1 px-3 py-1.5 rounded-md text-xs font-bold ${typeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : 'bg-brand-600 text-white') : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>
+              {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['MEDIUM', 'متوسط'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setTypeFilter(k)} className={`flex-1 px-3 py-1.5 rounded-md text-xs font-bold ${typeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : k === 'MEDIUM' ? 'bg-amber-600 text-white' : 'bg-brand-600 text-white') : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>
               ))}
             </div>
           </div>
@@ -1003,12 +1003,14 @@ export const SalesHistory: React.FC = () => {
                        <option value="INSTA_KYRILLOS">انستا كيرلس</option>
                      </select>
                    </div>
-                   {canChooseSubEdit && (
+                   {(!userScope.restricted || canChooseSubEdit) && (
                      <div>
                        <label className="text-xs font-bold text-gray-700 block mb-1">الخزنة اللي تنزل فيها الدفعة:</label>
-                       <select value={editToSub ? 'SUB' : 'MAIN'} onChange={e => setEditToSub(e.target.value === 'SUB')} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white">
-                         <option value="MAIN">الخزنة الرئيسية</option>
-                         <option value="SUB">الخزنة الفرعية (المرج)</option>
+                       <select value={editBoxSel} onChange={e => setEditBoxSel(e.target.value)} disabled={userScope.restricted && editBoxSel !== 'WS' && editBoxSel !== 'MG' && editBoxSel !== 'MAIN' && editBoxSel !== ''} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white">
+                         {(editBoxSel === 'MAIN' || editBoxSel === '') && <option value={editBoxSel}>{editBoxSel === 'MAIN' ? 'الخزنة الرئيسية (زي ما هي)' : 'تلقائي (حسب فرع الفاتورة)'}</option>}
+                         <option value="MG">خزنة المرج</option>
+                         {canChooseSubEdit && <option value="WS">الخزنة الفرعية للمرج</option>}
+                         {!userScope.restricted && <option value="NOZHA">خزنة النزهة</option>}
                        </select>
                      </div>
                    )}

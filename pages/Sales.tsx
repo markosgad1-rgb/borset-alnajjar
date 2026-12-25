@@ -1,4 +1,4 @@
-import { isWholesale } from '../utils/customerType';
+import { isWholesale, customerKind } from '../utils/customerType';
 import { invoiceTotalQty } from '../utils/invoiceQty';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -12,6 +12,7 @@ import { useBackHandler } from '../utils/backNavigation';
 import { useNetworkStatus } from '../utils/useNetworkStatus';
 import { CartNumberInput } from '../components/CartNumberInput';
 import { canDo, canFeature } from '../utils/permissions';
+import { TreasuryBoxSelect, BoxChoice } from '../components/TreasuryBoxSelect';
 
 export const Sales: React.FC = () => {
   const { addInvoice, products, customers, rawCustomers, invoices, rawInvoices, userScope, printInvoice, companyLogo, currentUser, customerBalanceOf } = useERP();
@@ -49,7 +50,7 @@ export const Sales: React.FC = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerBalance, setCustomerBalance] = useState(0);
   const [customerSearchText, setCustomerSearchText] = useState('');
-  const [custTypeFilter, setCustTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'RETAIL'>('ALL');
+  const [custTypeFilter, setCustTypeFilter] = useState<'ALL' | 'WHOLESALE' | 'MEDIUM' | 'RETAIL'>('ALL');
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const customerDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -70,6 +71,7 @@ export const Sales: React.FC = () => {
   const [paymentType, setPaymentType] = useState<'CREDIT' | 'CASH_FULL' | 'PARTIAL'>('CREDIT');
   const [paidAmountInput, setPaidAmountInput] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [invBoxSel, setInvBoxSel] = useState<BoxChoice>('');
 
   // Cart Item State
   const [currentItem, setCurrentItem] = useState<{
@@ -305,7 +307,7 @@ export const Sales: React.FC = () => {
     const q = customerSearchText.trim().toLowerCase();
     const cleanQ = q.replace(/^\[[a-z0-9_-]+\]\s*/i, '');
     if (crossBranch && cleanQ.length < 2) return [];
-    const typed = custTypeFilter === 'ALL' ? availableCustomers : availableCustomers.filter(c => (custTypeFilter === 'WHOLESALE') === isWholesale(c));
+    const typed = custTypeFilter === 'ALL' ? availableCustomers : availableCustomers.filter(c => customerKind(c) === custTypeFilter);
     if (!cleanQ) return typed.slice(0, 30);
 
     return typed.filter(c => {
@@ -483,6 +485,7 @@ export const Sales: React.FC = () => {
     }
 
     const cust = customerPool.find(c => c.code === customerCode) || activeCustomers.find(c => c.code === customerCode) || (rawCustomers || customers).find(c => c.code === customerCode);
+    if (cust && isWholesale(cust) && (cust.branchId || 'MARG') === 'MARG' && currentPaid > 0 && !invBoxSel && (!userScope.restricted || canDo(currentUser, 'treasury.subChoose'))) { alert('ده عميل جملة: اختار الخزنة اللي هتستلم الدفعة.'); return; }
     const isCrossInvoice = !!cust && (cust.branchId || 'MARG') !== selectedBranch;
     if (isCrossInvoice && !crossBranch) { alert('العميل ده من فرع تاني. فعّل "عميل من فرع تاني" الأول.'); return; }
     const resolvedArea = isCrossInvoice ? '' : (selectedArea !== 'ALL' ? selectedArea : (cust?.area || ''));
@@ -501,7 +504,8 @@ export const Sales: React.FC = () => {
       ...(discountAmount > 0 ? { discount: discountAmount, ...(discountMode === 'PCT' ? { discountPct: discountRaw } : {}) } : {}),
       paidAmount: currentPaid,
       remainingAmount: remainingAmount,
-      ...(currentPaid > 0 && paymentMethod ? { paymentMethod } : {})
+      ...(currentPaid > 0 && paymentMethod ? { paymentMethod } : {}),
+      ...(currentPaid > 0 && invBoxSel ? { payBox: invBoxSel, ...(invBoxSel === 'WS' ? { paySub: true } : {}) } : {})
     };
 
     let savedId: string = invoiceId;
@@ -517,6 +521,7 @@ export const Sales: React.FC = () => {
       alert(`رقم الفاتورة ${invoiceId} كان مستخدم، فاتحفظت برقم ${savedId}.`);
     }
     invoiceData.id = savedId;
+    setInvBoxSel('');
     
     // Store for printing/modal
     setLastSavedInvoice({
@@ -815,8 +820,8 @@ export const Sales: React.FC = () => {
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-blue-200">
-                    {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
-                      <button key={k} type="button" onClick={() => setCustTypeFilter(k)} className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${custTypeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : 'bg-blue-600 text-white') : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>
+                    {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['MEDIUM', 'متوسط'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setCustTypeFilter(k)} className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${custTypeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : k === 'MEDIUM' ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white') : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>
                     ))}
                   </span>
                   <span className="text-[11px] text-blue-600 font-medium">
@@ -1328,6 +1333,10 @@ export const Sales: React.FC = () => {
                 <option value="INSTA_AYMAN">انستا أيمن</option>
                 <option value="INSTA_KYRILLOS">انستا كيرلس</option>
               </select>
+              <div className="mt-2">
+                <label className="text-[11px] font-bold text-emerald-900 block mb-1">الخزنة اللي تستلم الدفعة:</label>
+                <TreasuryBoxSelect value={invBoxSel} onChange={setInvBoxSel} canSub={canDo(currentUser, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white" />
+              </div>
             </div>
           )}
         </div>

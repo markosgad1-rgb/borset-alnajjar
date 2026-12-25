@@ -1,6 +1,7 @@
 import { inBusinessRange, businessWindowLabel, entryMs, currentBusinessDay } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useERP } from '../context/ERPContext';
+import { customerKind } from '../utils/customerType';
+import { useERP, boxFields, boxOfTx, TreasuryBox } from '../context/ERPContext';
 import { 
   Wallet, 
   Building2, 
@@ -48,6 +49,7 @@ export const Treasury: React.FC = () => {
     gratuityStart,
     customers: allCustomersForCheck
   } = useERP();
+  const { userScope } = useERP() as any;
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>('ALL');
@@ -56,11 +58,15 @@ export const Treasury: React.FC = () => {
   const [showGrat, setShowGrat] = useState(false);
   // الخزنة الفرعية (جوه خزنة المرج): حركات عليها subId. بتفضل محسوبة في إجمالي المرج، وبتتعرض/تتقفل لوحدها
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'MAIN' | 'SUB'>('ALL');
-  const subTxs = useMemo(() => (treasury as any[]).filter(t => !!t.subId), [treasury]);
+  // الخزنة الفرعية للمرج = subId 'WS' · خزنة المرج = subId 'MG' (بتستقبل مبيعات/تحصيلات المرج). الرئيسية = حركات المرج من غير subId
+  const subTxs = useMemo(() => (treasury as any[]).filter(t => t.subId === 'WS'), [treasury]);
+  const mgTxs = useMemo(() => (treasury as any[]).filter(t => t.subId === 'MG'), [treasury]);
+  const mgBal = useMemo(() => Math.round(mgTxs.reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0) * 100) / 100, [mgTxs]);
+  const [showMgPanel, setShowMgPanel] = useState(false);
   const subBal = useMemo(() => Math.round(subTxs.reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0) * 100) / 100, [subTxs]);
   // الخزنة الفرعية بتظهر لمن عنده صلاحية «رؤية الخزنة الفرعية» أو «اختيار الخزنة» أو الإجبار. غيرهم بيشوفوا الرئيسية بس (من غير فلوس الفرعية)
   const showSub = canDo(currentUser, 'treasury.subView') || canDo(currentUser, 'treasury.subChoose') || canDo(currentUser, 'treasury.subOnly');
-  const margShown = showSub ? currentTreasuryBalanceMarg : Math.round((currentTreasuryBalanceMarg - subBal) * 100) / 100;
+  const margShown = (userScope?.restricted && userScope.branch !== 'MARG') ? 0 : Math.round((currentTreasuryBalanceMarg - subBal - mgBal) * 100) / 100; // الخزنة الرئيسية
   const totalShown = showSub ? currentTreasuryBalance : Math.round((currentTreasuryBalance - subBal) * 100) / 100;
   const [closeSub, setCloseSub] = useState(false);
   const [showSubPanel, setShowSubPanel] = useState(false);
@@ -129,9 +135,10 @@ export const Treasury: React.FC = () => {
       return { h, pid, ms, found: byId || fuzzy, how: byId ? 'id' : fuzzy ? 'amount' : '', cust: c };
     });
   }, [showMissing, chkCode, allCustomersForCheck, treasury]);
+  const boxLabel = (t: any) => t?.subId === 'WS' ? 'الفرعية للمرج' : t?.subId === 'MG' ? 'خزنة المرج' : t?.branchId === 'NOZHA' ? 'النزهة' : 'الرئيسية';
   const moveOne = async (r: any, to: 'MARG' | 'NOZHA') => {
     const f = r.found; if (!f) return;
-    if (!window.confirm(`نقل ${Number(r.h.amount).toLocaleString()} ج.م (${r.cust.name}) من ${f.branchId === 'NOZHA' ? 'النزهة' : 'المرج'}${f.subId ? ' (فرعية)' : ''} إلى خزنة ${to === 'NOZHA' ? 'النزهة' : 'المرج'}؟ (رصيد العميل مش هيتغيّر)`)) return;
+    if (!window.confirm(`نقل ${Number(r.h.amount).toLocaleString()} ج.م (${r.cust.name}) من ${boxLabel(f)} إلى خزنة ${to === 'NOZHA' ? 'النزهة' : 'المرج'}؟ (رصيد العميل مش هيتغيّر)`)) return;
     const res = await moveTreasuryEntryBranch(String(f.id), to as any);
     alert(res.success ? 'تم النقل.' : (res.message || 'حصل خطأ'));
   };
@@ -181,7 +188,7 @@ export const Treasury: React.FC = () => {
         const rem = Math.max(0, Number(inv.total || 0) - paid);
         await addTreasuryTransaction({
           id: `T_INV_${inv.id}_${Date.now() + (i++)}`,
-          branchId: (inv.branchId as any) || 'MARG',
+          ...boxFields(((inv as any).payBox as TreasuryBox) || ((inv as any).paySub ? 'WS' : 'MAIN'), ((inv.branchId as any) || 'MARG')),
           invoiceNumber: inv.id,
           date: inv.date,
           credit: paid,
@@ -258,8 +265,8 @@ export const Treasury: React.FC = () => {
 
   // Inter-branch Cash Transfer Modal State
   const [showCashTransferModal, setShowCashTransferModal] = useState(false);
-  const [cashTransferFrom, setCashTransferFrom] = useState<BranchId>('MARG');
-  const [cashTransferTo, setCashTransferTo] = useState<BranchId>('NOZHA');
+  const [cashTransferFrom, setCashTransferFrom] = useState<TreasuryBox>('MG');
+  const [cashTransferTo, setCashTransferTo] = useState<TreasuryBox>('MAIN');
   const [cashTransferAmount, setCashTransferAmount] = useState('');
   const [cashTransferMethod, setCashTransferMethod] = useState<PaymentMethod>('CASH');
   const [cashTransferNotes, setCashTransferNotes] = useState('');
@@ -285,12 +292,12 @@ export const Treasury: React.FC = () => {
   };
   // أرصدة الحسابات حسب الفرع المختار (عرض فقط). على "كل الخزائن" بنستخدم نفس الأرصدة الأصلية بدون أي تغيير.
   const viewBalances = useMemo(() => {
-    if (selectedBranchFilter === 'ALL' && subTxs.length === 0) return balances;
+    if (selectedBranchFilter === 'ALL' && subTxs.length === 0 && mgTxs.length === 0) return balances;
     const sum = (pm: string) => (treasury as any[])
       .filter(t => (selectedBranchFilter === 'ALL' || (t.branchId || 'MARG') === selectedBranchFilter) && !t.subId && ((t.paymentMethod || 'CASH') === pm))
       .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
     return { cash: sum('CASH'), bankMisr: sum('BANK_MISR'), bankAhly: sum('BANK_AHLY'), vfCashAyman: sum('VF_CASH_AYMAN'), vfCashKyrillos: sum('VF_CASH_KYRILLOS'), instaAyman: sum('INSTA_AYMAN'), instaKyrillos: sum('INSTA_KYRILLOS') };
-  }, [treasury, balances, selectedBranchFilter, subTxs]);
+  }, [treasury, balances, selectedBranchFilter, subTxs, mgTxs]);
   const isIncomeTx = (t: any) => (t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE'));
 
   // Filter transactions by selected branch and payment method
@@ -364,7 +371,7 @@ export const Treasury: React.FC = () => {
     const cuts: Record<string, { ms: number; groupId: any }> = {};
     treasury.forEach((t: any) => {
       if (t.source !== 'DAY_CLOSE') return;
-      const k = `${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId ? 'S' : 'M'}`;
+      const k = `${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId === 'WS' ? 'S' : t.subId === 'MG' ? 'G' : 'M'}`;
       const ms = creationMs(t);
       if (!cuts[k] || ms > cuts[k].ms) cuts[k] = { ms, groupId: t.groupId };
     });
@@ -376,7 +383,7 @@ export const Treasury: React.FC = () => {
   const sortedTransactions = useMemo(() => {
     if (!sinceCloseActive) return allSortedTransactions;
     return allSortedTransactions.filter((t: any) => {
-      const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId ? 'S' : 'M'}`];
+      const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId === 'WS' ? 'S' : t.subId === 'MG' ? 'G' : 'M'}`];
       if (!cut) return true;
       if (t.source === 'DAY_CLOSE') return false; // حركة الإقفال نفسها بتتخفي من العرض الافتراضي (بتظهر في «عرض كل السجل») عشان السجل يبدأ فاضي بعد الإقفال
       if (t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
@@ -436,7 +443,7 @@ export const Treasury: React.FC = () => {
 
     setShowOpeningModal(false);
     setOpeningForm({ amount: '', branchId: 'MARG', paymentMethod: 'CASH', date: new Date().toISOString().split('T')[0], notes: '' });
-    alert(`تم إضافة الرصيد الافتتاحي لخزينة ${openingForm.branchId === 'NOZHA' ? 'النزهة' : 'المرج'} بنجاح`);
+    alert(`تم إضافة الرصيد الافتتاحي لخزينة ${openingForm.branchId === 'NOZHA' ? 'النزهة' : 'الرئيسية'} بنجاح`);
   };
 
   const handleExecuteCashTransferLock = useRef(false);
@@ -463,8 +470,10 @@ export const Treasury: React.FC = () => {
     setIsTransferringCash(true);
     try {
       const success = await transferCashBetweenBranches({
-        fromBranch: cashTransferFrom,
-        toBranch: cashTransferTo,
+        fromBranch: cashTransferFrom === 'NOZHA' ? 'NOZHA' : 'MARG',
+        toBranch: cashTransferTo === 'NOZHA' ? 'NOZHA' : 'MARG',
+        fromBox: cashTransferFrom,
+        toBox: cashTransferTo,
         amount: amt,
         paymentMethod: cashTransferMethod,
         notes: cashTransferNotes
@@ -521,7 +530,7 @@ export const Treasury: React.FC = () => {
               onClick={() => setShowCashTransferModal(true)}
               className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold hover:bg-indigo-100 transition-colors shadow-xs"
             >
-              <ArrowLeftRight size={16} /> تحويل نقدية بين الإدارات
+              <ArrowLeftRight size={16} /> تحويل نقدية بين الخزن
             </button>
           )}
 
@@ -584,24 +593,28 @@ export const Treasury: React.FC = () => {
 
       {showSubPanel && <SubTreasuryPanel onClose={() => setShowSubPanel(false)} onCloseDay={canDo(currentUser, 'treasury.close') ? () => { setShowSubPanel(false); setCloseSub(true); setCloseBranch('MARG'); setShowCloseModal(true); } : undefined} />}
       {showGrat && canGrat && <GratuityPanel onClose={() => setShowGrat(false)} />}
+      {showMgPanel && <SubTreasuryPanel subKey="MG" title="خزنة المرج" onClose={() => setShowMgPanel(false)} />}
       {/* Primary Branch Treasury Balances */}
-      <div className={`grid grid-cols-1 sm:grid-cols-2 ${(canGrat ? 1 : 0) + (showSub ? 1 : 0) === 2 ? 'xl:grid-cols-5' : (canGrat || showSub) ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-3`}>
-        {/* خزينة المرج (إجمالي الرئيسية + الفرعية) */}
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${(canGrat ? 1 : 0) + (showSub ? 1 : 0) === 2 ? 'xl:grid-cols-6' : (canGrat || showSub) ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3`}>
+        {/* الخزنة الرئيسية (مشتريات ومصروفات ومرتبات) */}
         <div onClick={() => setSelectedBranchFilter('MARG')}
           className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col ${selectedBranchFilter === 'MARG' ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-300 shadow-sm' : 'bg-white border-gray-200 hover:border-blue-200 hover:bg-blue-50/30'}`}>
           <div className="flex justify-between items-center">
-            <span className="text-sm font-black text-blue-900 flex items-center gap-1.5"><Building size={16} className="text-blue-600" /> خزينة المرج</span>
-            <span className="text-[10px] font-mono bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">MARG</span>
+            <span className="text-sm font-black text-blue-900 flex items-center gap-1.5"><Building size={16} className="text-blue-600" /> الخزنة الرئيسية</span>
+            <span className="text-[10px] font-mono bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold">MAIN</span>
           </div>
           <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${margShown < 0 ? 'text-red-600' : 'text-blue-800'}`} dir="ltr">{margShown.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
-          <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">
-            {showSub ? (
-              <div className="flex flex-wrap gap-x-4 gap-y-0.5">
-                <span>الرئيسية <span className="font-mono text-sm text-blue-800">{(Math.round((currentTreasuryBalanceMarg - subBal) * 100) / 100).toLocaleString()}</span></span>
-                <span>الفرعية <span className="font-mono text-sm text-teal-700">{subBal.toLocaleString()}</span></span>
-              </div>
-            ) : 'الرصيد الفعلي للخزينة'}
+          <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">المشتريات والمصروفات والمرتبات</div>
+        </div>
+
+        {/* خزنة المرج (بتستقبل مبيعات وتحصيلات المرج) */}
+        <div onClick={() => setShowMgPanel(true)} className="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-white border-sky-200 hover:bg-sky-50/40">
+          <div className="flex justify-between items-center">
+            <span className="text-sm font-black text-sky-900 flex items-center gap-1.5"><Building size={16} className="text-sky-600" /> خزنة المرج</span>
+            <span className="text-[10px] font-mono bg-sky-100 text-sky-800 px-2 py-0.5 rounded-full font-bold">MARG</span>
           </div>
+          <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${mgBal < 0 ? 'text-red-600' : 'text-sky-800'}`} dir="ltr">{mgBal.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
+          <div className="mt-auto pt-3 text-xs font-bold text-gray-500 min-h-[2.25rem]">دوس لفتح التفاصيل</div>
         </div>
 
         {/* خزينة النزهة */}
@@ -619,7 +632,7 @@ export const Treasury: React.FC = () => {
         {showSub && (
           <div onClick={() => setShowSubPanel(true)} className="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col bg-white border-teal-200 hover:bg-teal-50/40">
             <div className="flex justify-between items-center">
-              <span className="text-sm font-black text-teal-900 flex items-center gap-1.5"><Building size={16} className="text-teal-600" /> الخزنة الفرعية</span>
+              <span className="text-sm font-black text-teal-900 flex items-center gap-1.5"><Building size={16} className="text-teal-600" /> الخزنة الفرعية للمرج</span>
               <span className="text-[10px] font-mono bg-teal-100 text-teal-800 px-2 py-0.5 rounded-full font-bold">SUB</span>
             </div>
             <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${subBal < 0 ? 'text-red-600' : 'text-teal-800'}`} dir="ltr">{subBal.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
@@ -647,14 +660,14 @@ export const Treasury: React.FC = () => {
             <span className="text-[10px] font-bold bg-white/20 text-white px-2 py-0.5 rounded-full">إجمالي</span>
           </div>
           <div className={`mt-3 text-3xl xl:text-[2rem] leading-tight font-black font-mono tabular-nums ${totalShown < 0 ? 'text-red-400' : 'text-emerald-400'}`} dir="ltr">{totalShown.toLocaleString()}<span className="text-xs text-gray-400 font-sans font-bold mr-1"> ج.م</span></div>
-          <div className="mt-auto pt-3 text-xs font-bold text-gray-400 min-h-[2.25rem]">مجموع الفرعين{showSub ? ' (شامل الخزنة الفرعية)' : ''}</div>
+          <div className="mt-auto pt-3 text-xs font-bold text-gray-400 min-h-[2.25rem]">مجموع كل الخزن{showSub ? ' (شامل الفرعية)' : ''}</div>
         </div>
       </div>
 
       {/* Account Sub-Balances */}
       <div className="flex flex-wrap items-center justify-between gap-2 -mb-1">
         <div className="text-xs font-bold text-gray-600">
-          أرصدة الحسابات: <span className={selectedBranchFilter === 'MARG' ? 'text-blue-700' : selectedBranchFilter === 'NOZHA' ? 'text-purple-700' : 'text-gray-800'}>{selectedBranchFilter === 'ALL' ? 'إجمالي الفرعين' : selectedBranchFilter === 'MARG' ? 'خزينة المرج فقط' : 'خزينة النزهة فقط'}</span>{showSub && <span className="text-gray-400 font-normal"> (من غير الخزنة الفرعية)</span>}
+          أرصدة الحسابات: <span className={selectedBranchFilter === 'MARG' ? 'text-blue-700' : selectedBranchFilter === 'NOZHA' ? 'text-purple-700' : 'text-gray-800'}>{selectedBranchFilter === 'ALL' ? 'إجمالي الفرعين' : selectedBranchFilter === 'MARG' ? 'الخزنة الرئيسية فقط' : 'خزينة النزهة فقط'}</span>{showSub && <span className="text-gray-400 font-normal"> (من غير الخزنة الفرعية)</span>}
         </div>
         <button type="button" onClick={() => setShowAccountsPanel(true)} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100">
           <Wallet size={14} /> أرصدة الحسابات بالفروع والتفاصيل
@@ -745,7 +758,7 @@ export const Treasury: React.FC = () => {
                   selectedBranchFilter === 'MARG' ? 'bg-blue-600 text-white shadow-xs' : 'text-blue-700 hover:text-blue-900'
                 }`}
               >
-                <Building size={12} /> خزينة المرج
+                <Building size={12} /> الخزنة الرئيسية
               </button>
               <button 
                 type="button"
@@ -855,8 +868,8 @@ export const Treasury: React.FC = () => {
                             <span className="text-gray-500 text-[11px] max-w-[260px] truncate">{String(r.h.description || '')}</span>
                             {r.found ? (
                               <span className="flex flex-wrap items-center gap-2">
-                              <span className="text-green-700 font-bold">✓ في الخزنة: {r.found.branchId === 'NOZHA' ? 'النزهة' : 'المرج'}{r.found.subId ? ' (فرعية)' : ''} · {getMethodLabel(r.found.paymentMethod || 'CASH')} · {String(r.found.date || '').slice(0, 16)}{r.how === 'amount' ? ' (بالمبلغ)' : ''}</span>
-                              {(r.found.subId || (r.found.branchId || 'MARG') !== (r.cust.branchId || 'MARG')) && <button onClick={() => moveOne(r, (r.cust.branchId || 'MARG') as any)} className="px-2 py-0.5 rounded bg-amber-500 text-white font-bold">انقلها لخزنة {(r.cust.branchId || 'MARG') === 'NOZHA' ? 'النزهة' : 'المرج'}</button>}
+                              <span className="text-green-700 font-bold">✓ في الخزنة: {boxLabel(r.found)} · {getMethodLabel(r.found.paymentMethod || 'CASH')} · {String(r.found.date || '').slice(0, 16)}{r.how === 'amount' ? ' (بالمبلغ)' : ''}</span>
+                              {(boxOfTx(r.found) === 'WS' && customerKind(r.cust) !== 'RETAIL' || (r.found.branchId || 'MARG') !== (r.cust.branchId || 'MARG')) && <button onClick={() => moveOne(r, (r.cust.branchId || 'MARG') as any)} className="px-2 py-0.5 rounded bg-amber-500 text-white font-bold">انقلها لخزنة {(r.cust.branchId || 'MARG') === 'NOZHA' ? 'النزهة' : 'المرج'}</button>}
                               </span>
                             ) : (
                               <span className="flex flex-wrap items-center gap-1">
@@ -1010,7 +1023,7 @@ export const Treasury: React.FC = () => {
                             ? 'bg-purple-100 text-purple-800 border border-purple-200'
                             : 'bg-blue-100 text-blue-800 border border-blue-200'
                         }`}>
-                          <Building size={11} /> {bId === 'NOZHA' ? 'النزهة' : 'المرج'}
+                          <Building size={11} /> {bId === 'NOZHA' ? 'النزهة' : 'الرئيسية'}
                         </span>
                       </td>
                       <td className="p-3.5">
@@ -1100,7 +1113,7 @@ export const Treasury: React.FC = () => {
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">الإدارة</label>
                 <div className="grid grid-cols-3 gap-2">
-                  {([['ALL','الاتنين'],['MARG','المرج'],['NOZHA','النزهة']] as const).map(([k,l]) => (
+                  {([['ALL','الاتنين'],['MARG','الرئيسية'],['NOZHA','النزهة']] as const).map(([k,l]) => (
                     <button key={k} type="button" onClick={() => setCloseBranch(k as any)} className={`p-2 rounded-lg text-xs font-bold border ${closeBranch === k ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}>{l}</button>
                   ))}
                 </div>
@@ -1109,7 +1122,7 @@ export const Treasury: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-700 mb-1">الرصيد الحالي ورصيد بداية اليوم (اختياري - سيبه فاضي يبدأ من صفر)</label>
                 <div className="space-y-1.5">
                   {PM_LIST.filter(x => closeAccounts.includes(x.id)).map(x => {
-                    const cur = treasury.filter((t: any) => (closeBranch === 'ALL' || (t.branchId || 'MARG') === closeBranch) && !!t.subId === closeSub && (t.paymentMethod || 'CASH') === x.id).reduce((a: number, t: any) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
+                    const cur = treasury.filter((t: any) => (closeBranch === 'ALL' || (t.branchId || 'MARG') === closeBranch) && (closeSub ? t.subId === 'WS' : !t.subId) && (t.paymentMethod || 'CASH') === x.id).reduce((a: number, t: any) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
                     return (
                       <div key={x.id} className="flex items-center gap-2 text-xs">
                         <span className="w-28 font-bold text-gray-700">{x.label}</span>
@@ -1127,7 +1140,7 @@ export const Treasury: React.FC = () => {
                   <div className="mt-2 flex items-center gap-2 text-xs">
                     <span className="text-gray-600">الرصيد الافتتاحي يتسجل على:</span>
                     {(['MARG','NOZHA'] as BranchId[]).map(b => (
-                      <button key={b} type="button" onClick={() => setCloseOpenBranch(b)} className={`px-2.5 py-1 rounded-md font-bold border ${closeOpenBranch === b ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-200'}`}>{b === 'MARG' ? 'المرج' : 'النزهة'}</button>
+                      <button key={b} type="button" onClick={() => setCloseOpenBranch(b)} className={`px-2.5 py-1 rounded-md font-bold border ${closeOpenBranch === b ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-200'}`}>{b === 'MARG' ? 'الرئيسية' : 'النزهة'}</button>
                     ))}
                   </div>
                 )}
@@ -1158,7 +1171,7 @@ export const Treasury: React.FC = () => {
                     const amt = Number(c.debit) || Number(c.credit) || 0;
                     return (
                       <div key={c.id} className="flex items-center justify-between gap-2 flex-wrap">
-                        <span>{c.branchId === 'NOZHA' ? 'النزهة' : 'المرج'} - {(PM_LIST.find(x => x.id === (c.paymentMethod || 'CASH')) as any)?.label || c.paymentMethod}: <b>{amt.toLocaleString('en-US')}</b></span>
+                        <span>{boxLabel(c)} - {(PM_LIST.find(x => x.id === (c.paymentMethod || 'CASH')) as any)?.label || c.paymentMethod}: <b>{amt.toLocaleString('en-US')}</b></span>
                         {fixId === c.id ? (
                           <span className="flex items-center gap-1">
                             <input type="text" inputMode="decimal" value={fixVal} onChange={e => setFixVal(e.target.value)} placeholder="المبلغ الصح" className="w-24 p-1 border rounded text-xs" />
@@ -1202,7 +1215,7 @@ export const Treasury: React.FC = () => {
                             : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                         }`}
                       >
-                        <Building size={14} /> {b.name}
+                        <Building size={14} /> {b.id === 'MARG' ? 'الخزنة الرئيسية' : b.name}
                       </button>
                     ))}
                   </div>
@@ -1281,46 +1294,39 @@ export const Treasury: React.FC = () => {
           <div className="bg-white rounded-xl w-full max-w-md shadow-2xl overflow-hidden animate-fade-in border border-indigo-100">
             <div className="bg-indigo-600 p-4 text-white flex justify-between items-center">
               <h3 className="font-bold flex items-center gap-2 text-sm sm:text-base">
-                <ArrowLeftRight size={18}/> تحويل نقدية بين الإدارات
+                <ArrowLeftRight size={18}/> تحويل نقدية بين الخزن
               </h3>
               <button onClick={() => setShowCashTransferModal(false)}><X size={18}/></button>
             </div>
             <div className="p-6">
               <form onSubmit={handleExecuteCashTransfer} className="space-y-4">
-                {/* From / To Branch */}
+                {/* From / To Box */}
                 <div className="grid grid-cols-2 gap-3 bg-indigo-50/60 p-3 rounded-xl border border-indigo-100">
-                  <div>
-                    <label className="block text-xs font-bold text-indigo-900 mb-1">من إدارة (صرف)</label>
-                    <select
-                      className="w-full p-2 border border-indigo-200 rounded-lg text-xs font-bold bg-white"
-                      value={cashTransferFrom}
-                      onChange={e => {
-                        const from = e.target.value as BranchId;
-                        setCashTransferFrom(from);
-                        setCashTransferTo(from === 'MARG' ? 'NOZHA' : 'MARG');
-                      }}
-                    >
-                      <option value="MARG">إدارة المرج</option>
-                      <option value="NOZHA">إدارة النزهة</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-indigo-900 mb-1">إلى إدارة (إيداع)</label>
-                    <select
-                      className="w-full p-2 border border-indigo-200 rounded-lg text-xs font-bold bg-white"
-                      value={cashTransferTo}
-                      onChange={e => {
-                        const to = e.target.value as BranchId;
-                        setCashTransferTo(to);
-                        setCashTransferFrom(to === 'MARG' ? 'NOZHA' : 'MARG');
-                      }}
-                    >
-                      <option value="NOZHA">إدارة النزهة</option>
-                      <option value="MARG">إدارة المرج</option>
-                    </select>
-                  </div>
+                  {([['from', 'من خزنة (صرف)', cashTransferFrom], ['to', 'إلى خزنة (إيداع)', cashTransferTo]] as const).map(([k, label, val]) => (
+                    <div key={k}>
+                      <label className="block text-xs font-bold text-indigo-900 mb-1">{label}</label>
+                      <select
+                        className="w-full p-2 border border-indigo-200 rounded-lg text-xs font-bold bg-white"
+                        value={val}
+                        onChange={e => { const v = e.target.value as TreasuryBox; if (k === 'from') { setCashTransferFrom(v); if (v === cashTransferTo) setCashTransferTo(v === 'MAIN' ? 'MG' : 'MAIN'); } else { setCashTransferTo(v); if (v === cashTransferFrom) setCashTransferFrom(v === 'MAIN' ? 'MG' : 'MAIN'); } }}
+                      >
+                        <option value="MAIN">الخزنة الرئيسية</option>
+                        <option value="MG">خزنة المرج</option>
+                        <option value="WS">الخزنة الفرعية للمرج</option>
+                        <option value="NOZHA">خزنة النزهة</option>
+                      </select>
+                    </div>
+                  ))}
                 </div>
+                {(() => {
+                  const fromBal = Math.round((treasury as any[]).filter(t => boxOfTx(t) === cashTransferFrom && (t.paymentMethod || 'CASH') === cashTransferMethod).reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0) * 100) / 100;
+                  return (
+                    <div className="flex items-center justify-between text-xs font-bold bg-gray-50 border rounded-lg p-2">
+                      <span className="text-gray-600">المتاح في الخزنة المصروف منها ({PM_LIST.find(p => p.id === cashTransferMethod)?.label || cashTransferMethod}):</span>
+                      <button type="button" onClick={() => setCashTransferAmount(fromBal > 0 ? String(fromBal) : '')} className="font-mono text-indigo-700 underline" dir="ltr">{fromBal.toLocaleString()} ج.م — حوّل الكل</button>
+                    </div>
+                  );
+                })()}
 
                 {/* Amount */}
                 <div>

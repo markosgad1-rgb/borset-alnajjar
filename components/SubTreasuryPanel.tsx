@@ -16,9 +16,9 @@ const creationMs = (t: any): number => {
   return entryMs(t);
 };
 
-export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () => void }> = ({ onClose, onCloseDay }) => {
+export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () => void; subKey?: string; title?: string }> = ({ onClose, onCloseDay, subKey = 'WS', title = 'الخزنة الفرعية للمرج' }) => {
   const { treasury } = useERP() as any;
-  const subTxs = useMemo(() => (treasury as any[]).filter(t => !!t.subId), [treasury]);
+  const subTxs = useMemo(() => (treasury as any[]).filter(t => (t.subId || '') === subKey), [treasury, subKey]);
 
   const [search, setSearch] = useState('');
   const [from, setFrom] = useState('');
@@ -84,7 +84,7 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-5xl my-4" onClick={e => e.stopPropagation()}>
         <div className="flex flex-wrap items-center gap-2 p-4 border-b">
           <Building size={20} className="text-teal-600" />
-          <h3 className="font-black text-lg">الخزنة الفرعية (المرج)</h3>
+          <h3 className="font-black text-lg">{title}</h3>
           <span className="text-sm font-mono font-black text-teal-800 bg-teal-50 border border-teal-200 rounded-full px-3 py-0.5" dir="ltr">{fmt(total)} ج.م</span>
           {onCloseDay && <button type="button" onClick={onCloseDay} className="mr-auto flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg bg-amber-500 text-white"><Wallet size={14} />إقفال الخزنة الفرعية</button>}
           <button onClick={onClose} className={`${onCloseDay ? '' : 'mr-auto'} p-1.5 rounded-lg hover:bg-gray-100`}><X size={18} /></button>
@@ -134,7 +134,7 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
                 <th className="p-2">دائن (وارد)</th><th className="p-2">مدين (صادر)</th>
               </tr></thead>
               <tbody>
-                {rows.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-gray-400">مفيش حركات في الخزنة الفرعية</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-gray-400">مفيش حركات في {title}</td></tr>}
                 {rows.map(t => {
                   const ms = creationMs(t);
                   return (

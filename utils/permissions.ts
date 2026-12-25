@@ -25,6 +25,7 @@ export const PAGE_DEFS: Def[] = [
   pg('treasury', 'الخزنة', p => !!p.canViewTreasury),
   pg('reports', 'التقارير', p => !!p.canViewReports),
   pg('trash', 'سلة المهملات', p => !!(p.canDeleteInvoices || p.canDeleteCustomers || p.canDeleteSuppliers)),
+  pg('attendance', 'الحضور والانصراف', () => false),
   pg('activity', 'سجل النشاط', () => false),
   pg('assistant', 'المساعد الذكي (تنبيهات ومتابعة العملاء)', () => false),
 ];
@@ -45,6 +46,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
   ]},
   { title: 'عهدة الموزعين', items: [
     ac('route.viewAll', 'رؤية كل عُهد الموزعين والتسجيل عليها (لو مقفولة: المستخدم يشوف ويسجّل على العُهد المسجّلة باسمه بس)', open),
+    ac('route.salesReport', 'حصر مبيعات الموزعين بعدد الأطباق (لحساب العمولة)', () => false),
     ac('route.viewBranch', 'رؤية عُهد فرعه بس (بدون عُهد الفرع التاني) — لو «رؤية كل العُهد» مقفولة. الفرع بيتحدد من «الفرع المسموح» في المستخدم، ولو مش محدد بياخد فرع عُهده هو', () => false),
     ac('route.writeAll', 'التسجيل والتعديل في عُهد المستخدمين التانيين (لو مقفولة: المستخدم يشوفها بس ويسجّل في عهدته هو)', () => false),
     ac('route.editLoad', 'تعديل العهدة (الكميات والأسعار والفرع والمسؤول عن العهدة)', () => false),
@@ -92,6 +94,10 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('treasury.subChoose', 'اختيار الخزنة (رئيسية / فرعية) عند التحصيل في صفحة التحصيل', () => false),
     ac('treasury.subOnly', 'كل تحصيلات المستخدم تنزل في الخزنة الفرعية (خزنة المرج) بالإجبار', () => false),
     ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),
+  ]},
+  { title: 'الحضور والانصراف', items: [
+    ac('attendance.tasks', 'إضافة مهمة وتعديل موقعها/نطاقها وتحديد الموظفين (للمشرفين)', () => false),
+    ac('attendance.manage', 'تقرير الحضور والانصراف والبصمات المفعّلة (للمشرفين)', () => false),
   ]},
   { title: 'المساعد الذكي', items: [
     ac('assistant.usage', 'متابعة نشاط المستخدمين (مدة الاستخدام وعدد الفواتير)', () => false),

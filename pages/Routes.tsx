@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useERP } from '../context/ERPContext';
+import { useERP, boxOfTx, defaultBox, boxFields } from '../context/ERPContext';
 import { logOp } from '../utils/auditLog';
-import { isWholesale } from '../utils/customerType';
+import { isWholesale, customerKind } from '../utils/customerType';
 import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Trash2, Pencil, CheckCircle2, AlertTriangle, Users, Package, Wallet, Check, X, UserPlus } from 'lucide-react';
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas, routeAreasOf } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
+import { DistSalesReport } from './DistSalesReport';
 import { canDo, isFullAdmin } from '../utils/permissions';
 import type { RouteSettlementOptions } from '../utils/printTemplates';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
@@ -111,7 +112,7 @@ const NewRoute: React.FC<{ day: string; distNames: string[]; onClose: () => void
   };
 
 // ===================== شاشة الموزع =====================
-type NewCustData = { code: string; name: string; phone: string; branchId: BranchId; area: string; balance: number; reason: string; customerType: 'WHOLESALE' | 'RETAIL' };
+type NewCustData = { code: string; name: string; phone: string; branchId: BranchId; area: string; balance: number; reason: string; customerType: 'WHOLESALE' | 'MEDIUM' | 'RETAIL' };
 const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; initialCode: string; allCustomers: any[]; restricted: boolean; allowedAreas?: string[]; onClose: () => void; onSave: (d: NewCustData) => Promise<void> }> = ({ branchId, initialName, initialCode, allCustomers, restricted: restrictedProp, allowedAreas, onClose, onSave }) => {
   const lockArea = allowedAreas && allowedAreas.length ? allowedAreas : undefined;
   const restricted = restrictedProp || !!lockArea;
@@ -123,7 +124,7 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
   const [balStr, setBalStr] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [ctype, setCtype] = useState<'WHOLESALE' | 'RETAIL'>('RETAIL');
+  const [ctype, setCtype] = useState<'WHOLESALE' | 'MEDIUM' | 'RETAIL'>('RETAIL');
   const areas = useMemo(() => lockArea ? lockArea : getBranchAreas(br, allCustomers), [br, allCustomers, allowedAreas]);
   const bal = (() => { const n = parseFloat(balStr.replace(/,/g, '')); return isFinite(n) ? n : 0; })();
   const dup = name.trim() && allCustomers.some(c => !c.isDeleted && (c.branchId || 'MARG') === br && String(c.name).trim() === name.trim());
@@ -160,9 +161,9 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
             </select>
           </label>
           {br !== branchId && <div className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">⚠ الفرع مختلف عن فرع العهدة ({branchId === 'NOZHA' ? 'النزهة' : 'المرج'}). العميل هيتختار هنا، لكن مش هيظهر في قائمة عملاء العهدة بعد كده.</div>}
-          <div className="grid grid-cols-2 gap-2">
-            {([['RETAIL', 'قطاعي'], ['WHOLESALE', 'جملة']] as const).map(([k, l]) => (
-              <button key={k} type="button" onClick={() => setCtype(k)} className={`py-2 rounded-lg border-2 text-sm font-bold ${ctype === k ? (k === 'WHOLESALE' ? 'border-purple-600 bg-purple-50 text-purple-800' : 'border-brand-600 bg-brand-50 text-brand-800') : 'border-gray-200 text-gray-500 bg-white'}`}>{l}</button>
+          <div className="grid grid-cols-3 gap-2">
+            {([['RETAIL', 'قطاعي'], ['MEDIUM', 'متوسط'], ['WHOLESALE', 'جملة']] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setCtype(k)} className={`py-2 rounded-lg border-2 text-sm font-bold ${ctype === k ? (k === 'WHOLESALE' ? 'border-purple-600 bg-purple-50 text-purple-800' : k === 'MEDIUM' ? 'border-amber-600 bg-amber-50 text-amber-800' : 'border-brand-600 bg-brand-50 text-brand-800') : 'border-gray-200 text-gray-500 bg-white'}`}>{l}</button>
             ))}
           </div>
           <div>
@@ -628,7 +629,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const [payTo, setPayTo] = useState<'MAIN' | 'SUB'>('MAIN');
     const canPickTreasury = r.branchId === 'MARG' && canDo(erp.currentUser, 'treasury.subChoose');
     const payToEff: 'MAIN' | 'SUB' = canPickTreasury ? payTo : 'MAIN';
-    const payToLabel = r.branchId !== 'MARG' ? '' : payToEff === 'SUB' ? 'الخزنة الفرعية (كل الدفعات والتحصيلات)' : 'الخزنة الرئيسية (كل الدفعات والتحصيلات)';
+    const payToLabel = r.branchId !== 'MARG' ? '' : payToEff === 'SUB' ? 'الخزنة الفرعية (كل الدفعات والتحصيلات)' : 'خزنة المرج (كل الدفعات والتحصيلات)';
     const busyIds = useRef<Set<string>>(new Set());
     const approve = async (list: RouteSale[]) => {
       if (approving) return;
@@ -685,7 +686,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               if (hh) {
                 const toSub2 = r.branchId === 'MARG' && payToEff === 'SUB';
                 await L.addTreasuryTransaction({
-                  id: String(hh.paymentId), branchId: toSub2 ? 'MARG' : (((cu.branchId || 'MARG') !== r.branchId) ? r.branchId : (cu.branchId || 'MARG')), ...(toSub2 ? { subId: 'WS' } : {}),
+                  id: String(hh.paymentId), ...boxFields(toSub2 ? 'WS' : defaultBox((((cu.branchId || 'MARG') !== r.branchId) ? r.branchId : (cu.branchId || 'MARG')) as any, customerKind(cu)), 'MARG'),
                   type: 'INCOME', amount: Number(cur.paidAmount || 0), credit: Number(cur.paidAmount || 0), debit: 0, source: 'COLLECTION', paymentMethod: (cur.paymentMethod || 'CASH') as any,
                   description: `تحصيل من عميل: ${cur.customerName} (${cur.customerCode}) - عن طريق الموزع ${r.distributorName} [اعتماد عهدة]`, date: `${cur.date} ${new Date().toTimeString().split(' ')[0]}`, routeSaleId: cur.id
                 } as any);
@@ -693,7 +694,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             }
             else {
               const wantSub = r.branchId === 'MARG' && payToEff === 'SUB';
-              if (((fresh.branchId || 'MARG') !== r.branchId) || (!!fresh.subId !== wantSub)) fails.push(`${cur.customerName}: التحصيل نزل في خزنة ${(fresh.branchId || 'MARG') === 'NOZHA' ? 'النزهة' : 'المرج'}${fresh.subId ? ' (فرعية)' : ''} غير المتوقعة. صلّحه من الخزنة ← «مطابقة تحصيلات عميل معيّن»`);
+              if (boxOfTx(fresh) !== (wantSub ? 'WS' : defaultBox(r.branchId as any, customerKind((latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode))))) fails.push(`${cur.customerName}: التحصيل نزل في خزنة ${({ MAIN: 'الرئيسية', MG: 'المرج', WS: 'الفرعية للمرج', NOZHA: 'النزهة' } as any)[boxOfTx(fresh)]} غير المتوقعة. صلّحه من الخزنة ← «مطابقة تحصيلات عميل معيّن»`);
             }
             ok++;
             await new Promise(res2 => setTimeout(res2, 80));
@@ -732,7 +733,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             if (!hasTx()) {
               const toSub = r.branchId === 'MARG' && data.paySub;
               await L.addTreasuryTransaction({
-                id: data.treasuryId, branchId: r.branchId, ...(toSub ? { subId: 'WS' } : {}), invoiceNumber: finalId, date: cur.date,
+                id: data.treasuryId, ...boxFields(toSub ? 'WS' : defaultBox(r.branchId as any, customerKind((latest.current.rawCustomers as any[]).find(c => c.code === cur.customerCode))), r.branchId as any), invoiceNumber: finalId, date: cur.date,
                 credit: paidAmt, debit: 0, amount: paidAmt, type: 'INCOME', paymentMethod: (cur.paymentMethod || 'CASH') as any,
                 description: `تحصيل ${paidAmt >= cur.total ? 'كلي' : 'دفعة من'} فاتورة بيع #${finalId} - العميل (${cur.customerName}) [اعتماد عهدة]`
               } as any);
@@ -969,8 +970,8 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
             {canApprove && canWrite && drafts.length > 0 && canPickTreasury && (
               <label className="mr-auto flex items-center gap-1 text-[11px] font-bold text-gray-700">الدفعات والتحصيل تنزل في:
                 <select value={payTo} onChange={e => setPayTo(e.target.value as any)} disabled={approving} className="border rounded-lg px-2 py-1 text-xs bg-white">
-                  <option value="MAIN">الخزنة الرئيسية (الكل)</option>
-                  <option value="SUB">الخزنة الفرعية (الكل)</option>
+                  <option value="MAIN">تلقائي (حسب نوع العميل)</option>
+                  <option value="SUB">الخزنة الفرعية للمرج (الكل)</option>
                 </select>
               </label>
             )}
@@ -1086,6 +1087,7 @@ export const Routes: React.FC = () => {
   const [branchFilter, setBranchFilter] = useState<'' | 'MARG' | 'NOZHA'>('');
   const [routeId, setRouteId] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
+  const [showSalesRep, setShowSalesRep] = useState(false);
 
   // المستخدم اللي مقفول عليه "رؤية كل العُهد" مبيشوف ولا يسجّل غير على العُهد المسجّلة باسمه
   const seeAll = canDo(erp.currentUser, 'route.viewAll');
@@ -1177,7 +1179,8 @@ export const Routes: React.FC = () => {
             <option value="">كل الموزعين</option>
             {distNames.map(n => <option key={n} value={n}>{n}</option>)}
           </select>
-          <button onClick={() => setShowNew(true)} className="mr-auto flex items-center gap-1 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"><Plus size={16} />عهدة جديدة</button>
+          {(isFullAdmin(erp.currentUser) || canDo(erp.currentUser, 'route.salesReport')) && <button onClick={() => setShowSalesRep(true)} className="mr-auto flex items-center gap-1 px-3 py-2.5 rounded-lg border border-amber-400 bg-amber-50 text-amber-800 text-sm font-bold">📊 حصر مبيعات الموزعين</button>}
+          <button onClick={() => setShowNew(true)} className="flex items-center gap-1 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"><Plus size={16} />عهدة جديدة</button>
         </div>
         {viewMode === 'DAY' && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1228,6 +1231,7 @@ export const Routes: React.FC = () => {
     <div className="p-1" dir="rtl">
       {dupBanner}
       {route ? <RouteView key={route.id} r={route} onBack={() => setRouteId(null)} /> : renderList()}
+      {showSalesRep && <DistSalesReport routes={visibleRoutes} routeSales={routeSales as RouteSale[]} users={(erp.users || []) as any[]} onClose={() => setShowSalesRep(false)} />}
       {showNew && <NewRoute day={day} distNames={distNames} onClose={() => setShowNew(false)} onCreated={(id) => { setShowNew(false); setRouteId(id); }} />}
     </div>
   );
