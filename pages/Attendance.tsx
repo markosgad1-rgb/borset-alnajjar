@@ -10,7 +10,15 @@ import { Fingerprint, MapPin, Plus, Trash2, Crosshair, LogIn, LogOut, Pencil, X 
 // ===== الحضور والانصراف: مهمات لها موقع ونطاق بالمتر. الموظف يبصم (حضور/انصراف) بس لو جوه النطاق =====
 // التخزين: settings/attTasks (المهمات) · settings/attEnroll (البصمات المفعّلة) · settings/att_YYYY-MM (بصمات الشهر)
 
-interface AttTask { id: string; name: string; lat: number; lng: number; radius: number; userIds: string[]; active: boolean; notes?: string }
+type Period = 'OPEN' | 'DAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
+interface AttPlace { id: string; name: string; lat: number; lng: number; radius: number }
+interface AttTask { id: string; name: string; lat: number; lng: number; radius: number; userIds: string[]; active: boolean; notes?: string; placeId?: string; period?: Period; startDate?: string; endDate?: string }
+const PERIOD_LABEL: Record<Period, string> = { OPEN: 'مفتوحة (دايمًا)', DAY: 'يوم واحد', WEEK: 'أسبوع (7 أيام)', MONTH: 'شهر', CUSTOM: 'فترة محددة' };
+const addDaysStr = (day: string, n: number) => { const [y, m, d] = day.split('-').map(Number); const x = new Date(y, m - 1, d + n, 12); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const addMonthStr = (day: string) => { const [y, m, d] = day.split('-').map(Number); const x = new Date(y, m, d - 1, 12); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const periodEnd = (mode: Period, start: string, cur?: string) => mode === 'DAY' ? start : mode === 'WEEK' ? addDaysStr(start, 6) : mode === 'MONTH' ? addMonthStr(start) : mode === 'CUSTOM' ? (cur || start) : '';
+// المهمة سارية النهارده؟ (بتتحسب بيوم العمل 8ص→8ص)
+const inPeriod = (t: AttTask, day: string) => (!t.startDate || day >= t.startDate) && (!t.endDate || day <= t.endDate);
 interface Punch { id: string; taskId: string; taskName: string; userId: string; userName: string; type: 'IN' | 'OUT'; ts: number; lat: number; lng: number; acc: number; dist: number }
 interface Enroll { userId: string; credId: string; label: string; at: number }
 
@@ -56,6 +64,7 @@ export const Attendance: React.FC = () => {
   const canTasks = isFullAdmin(me) || canDo(me, 'attendance.tasks');
   const [tab, setTab] = useState<'mine' | 'tasks' | 'report' | 'enroll'>('mine');
   const [tasks, setTasks] = useState<AttTask[]>([]);
+  const [places, setPlaces] = useState<AttPlace[]>([]);
   const [enroll, setEnroll] = useState<Record<string, Enroll>>({});
   const [enrollLoaded, setEnrollLoaded] = useState(false);
   const [punchByMonth, setPunchByMonth] = useState<Record<string, Punch[]>>({});
@@ -81,7 +90,8 @@ export const Attendance: React.FC = () => {
   useEffect(() => {
     const u1 = onSnapshot(doc(db, 'settings', 'attTasks'), s => setTasks((s.exists() ? (s.data() as any).list : []) || []), () => { });
     const u2 = onSnapshot(doc(db, 'settings', 'attEnroll'), s => { setEnroll((s.exists() ? (s.data() as any).e : {}) || {}); setEnrollLoaded(true); }, () => setEnrollLoaded(true));
-    return () => { u1(); u2(); };
+    const u3 = onSnapshot(doc(db, 'settings', 'attPlaces'), s => setPlaces((s.exists() ? (s.data() as any).list : []) || []), () => { });
+    return () => { u1(); u2(); u3(); };
   }, []);
   useEffect(() => {
     const unsubs = monthKeys.map(k => onSnapshot(doc(db, 'settings', `att_${k}`), s => {
@@ -150,6 +160,7 @@ export const Attendance: React.FC = () => {
     setMsg(null); setBusy(task.id + type);
     try {
       const open = openIn(task.id, String(me.id));
+      if (type === 'IN' && !(task.active && inPeriod(task, bizDay(Date.now())))) throw new Error('المهمة دي مش سارية النهارده (خارج فترتها أو موقوفة).');
       if (type === 'IN' && open) throw new Error(`إنت مسجّل حضور بالفعل من ${fmtTime(open.ts)}. سجّل انصراف الأول.`);
       if (type === 'OUT' && !open) throw new Error('مفيش حضور مفتوح للمهمة دي. سجّل حضور الأول.');
       const pos = await getPos();
@@ -170,7 +181,45 @@ export const Attendance: React.FC = () => {
   };
 
   // ===== إدارة المهمات =====
-  const blank: AttTask = { id: '', name: '', lat: 0, lng: 0, radius: 100, userIds: [], active: true, notes: '' };
+  const blank: AttTask = { id: '', name: '', lat: 0, lng: 0, radius: 100, userIds: [], active: true, notes: '', period: 'OPEN', startDate: '', endDate: '' };
+  // ===== المواقع المسجّلة (فرع المرج، فرع النزهة...) =====
+  const blankPlace: AttPlace = { id: '', name: '', lat: 0, lng: 0, radius: 100 };
+  const [placeEdit, setPlaceEdit] = useState<AttPlace | null>(null);
+  const [placeInfo, setPlaceInfo] = useState('');
+  const savePlaces = async (list: AttPlace[]) => { if (!canTasks) return; await setDoc(doc(db, 'settings', 'attPlaces'), { list }); setPlaces(list); };
+  const placeMyLocation = async () => {
+    setPlaceInfo('بحدد موقعك...');
+    try { const p = await getPos(); setPlaceEdit(e => e ? { ...e, lat: Number(p.coords.latitude.toFixed(6)), lng: Number(p.coords.longitude.toFixed(6)) } : e); setPlaceInfo(`تم. دقة الموقع ${Math.round(p.coords.accuracy)} متر`); }
+    catch (e: any) { setPlaceInfo(e.message); }
+  };
+  const submitPlace = async () => {
+    if (!placeEdit) return;
+    if (!placeEdit.name.trim()) return alert('اكتب اسم الموقع.');
+    if (!placeEdit.lat && !placeEdit.lng) return alert('حدد الموقع (موقعي الحالي أو الإحداثيات).');
+    if (Math.abs(placeEdit.lat) > 90 || Math.abs(placeEdit.lng) > 180) return alert('الإحداثيات غير صحيحة.');
+    if (!(placeEdit.radius >= 10)) return alert('النطاق لازم يكون 10 متر على الأقل.');
+    const pl = { ...placeEdit, name: placeEdit.name.trim(), id: placeEdit.id || `P${Date.now()}` };
+    await savePlaces(placeEdit.id ? places.map(x => x.id === pl.id ? pl : x) : [...places, pl]);
+    // المهمات المربوطة بالموقع ده بتاخد الإحداثيات الجديدة
+    if (placeEdit.id && tasks.some(x => x.placeId === pl.id)) await saveTasks(tasks.map(x => x.placeId === pl.id ? { ...x, lat: pl.lat, lng: pl.lng, radius: pl.radius } : x));
+    setPlaceEdit(null); setPlaceInfo('');
+  };
+  const delPlace = async (p: AttPlace) => {
+    if (!window.confirm(`حذف الموقع «${p.name}»؟ المهمات اللي عليه بتفضل بإحداثياتها.`)) return;
+    await savePlaces(places.filter(x => x.id !== p.id));
+  };
+  const pickPlace = (id: string) => {
+    if (!edit) return;
+    const pl = places.find(x => x.id === id);
+    if (!pl) { setEdit({ ...edit, placeId: '' }); return; }
+    setEdit({ ...edit, placeId: pl.id, lat: pl.lat, lng: pl.lng, radius: pl.radius, name: edit.name.trim() ? edit.name : pl.name });
+  };
+  const setPeriod = (mode: Period, start?: string) => {
+    if (!edit) return;
+    const st = start ?? (edit.startDate || bizDay(Date.now()));
+    if (mode === 'OPEN') return setEdit({ ...edit, period: mode, startDate: '', endDate: '' });
+    setEdit({ ...edit, period: mode, startDate: st, endDate: periodEnd(mode, st, edit.endDate) });
+  };
   const [edit, setEdit] = useState<AttTask | null>(null);
   const [locInfo, setLocInfo] = useState('');
   const saveTasks = async (list: AttTask[]) => { if (!canTasks) return; await setDoc(doc(db, 'settings', 'attTasks'), { list }); setTasks(list); };
@@ -185,6 +234,10 @@ export const Attendance: React.FC = () => {
     if (!edit.lat && !edit.lng) return alert('حدد موقع المهمة (زرار «موقعي الحالي» أو اكتب الإحداثيات).');
     if (Math.abs(edit.lat) > 90 || Math.abs(edit.lng) > 180) return alert('الإحداثيات غير صحيحة.');
     if (!(edit.radius >= 10)) return alert('النطاق لازم يكون 10 متر على الأقل.');
+    if ((edit.period || 'OPEN') !== 'OPEN') {
+      if (!edit.startDate || !edit.endDate) return alert('حدد تاريخ البداية والنهاية.');
+      if (edit.endDate < edit.startDate) return alert('تاريخ النهاية قبل البداية.');
+    }
     if (!edit.userIds.length && !window.confirm('محدّدتش موظفين للمهمة دي. تحفظها كده؟')) return;
     const t = { ...edit, name: edit.name.trim(), id: edit.id || `T${Date.now()}` };
     await saveTasks(edit.id ? tasks.map(x => x.id === edit.id ? t : x) : [...tasks, t]);
@@ -224,7 +277,7 @@ export const Attendance: React.FC = () => {
     return Object.values(m);
   }, [sessions]);
 
-  const myTasks = tasks.filter(t => t.active && t.userIds.map(String).includes(String(me?.id)));
+  const myTasks = tasks.filter(t => t.userIds.map(String).includes(String(me?.id)) && ((t.active && inPeriod(t, bizDay(Date.now()))) || !!openIn(t.id, String(me?.id))));
   const myPunches = allPunches.filter(p => p.userId === String(me?.id)).slice(-8).reverse();
 
   const TabBtn = ({ id, label }: { id: typeof tab; label: string }) => (
@@ -285,6 +338,37 @@ export const Attendance: React.FC = () => {
 
       {tab === 'tasks' && canTasks && (
         <div className="space-y-4">
+          <div className="bg-white rounded-xl border p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-gray-800 flex items-center gap-2"><MapPin size={16} className="text-red-500" />المواقع المسجّلة (مرة واحدة وتفضل محفوظة)</div>
+              <button onClick={() => { setPlaceEdit({ ...blankPlace }); setPlaceInfo(''); }} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border-2 border-indigo-500 text-indigo-700 font-bold text-xs"><Plus size={14} />موقع جديد</button>
+            </div>
+            {placeEdit && (
+              <div className="border-2 border-indigo-200 rounded-lg p-3 space-y-3">
+                <div className="grid md:grid-cols-4 gap-3">
+                  <label className="text-xs font-bold text-gray-700 md:col-span-2">اسم الموقع<input className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.name} onChange={e => setPlaceEdit({ ...placeEdit, name: e.target.value })} placeholder="مثال: فرع المرج" /></label>
+                  <label className="text-xs font-bold text-gray-700">خط العرض<input type="number" step="any" dir="ltr" className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.lat || ''} onChange={e => setPlaceEdit({ ...placeEdit, lat: Number(e.target.value) })} /></label>
+                  <label className="text-xs font-bold text-gray-700">خط الطول<input type="number" step="any" dir="ltr" className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.lng || ''} onChange={e => setPlaceEdit({ ...placeEdit, lng: Number(e.target.value) })} /></label>
+                  <label className="text-xs font-bold text-gray-700">النطاق (متر)<input type="number" min={10} className="mt-1 w-full border rounded-lg p-2 font-normal text-sm" value={placeEdit.radius} onChange={e => setPlaceEdit({ ...placeEdit, radius: Number(e.target.value) })} /></label>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button onClick={placeMyLocation} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold"><Crosshair size={14} />موقعي الحالي</button>
+                  {placeInfo && <span className="text-xs text-gray-600">{placeInfo}</span>}
+                  <button onClick={submitPlace} className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-bold text-xs">حفظ الموقع</button>
+                  <button onClick={() => setPlaceEdit(null)} className="px-4 py-1.5 rounded-lg border text-xs font-bold">إلغاء</button>
+                </div>
+              </div>
+            )}
+            {places.length === 0 && !placeEdit && <div className="text-xs text-gray-400 font-bold">مفيش مواقع متسجّلة. ضيف فرع المرج وفرع النزهة وأي موقع بتتكرر عليه المهمات.</div>}
+            <div className="grid md:grid-cols-2 gap-2">
+              {places.map(p => (
+                <div key={p.id} className="border rounded-lg p-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0"><div className="font-bold text-sm text-gray-800">{p.name}</div><a target="_blank" rel="noreferrer" className="text-[11px] text-blue-700 underline" href={`https://www.google.com/maps?q=${p.lat},${p.lng}`}>{p.lat}, {p.lng}</a> <span className="text-[11px] text-gray-500">· {p.radius} متر</span></div>
+                  <div className="flex gap-1.5 shrink-0"><button onClick={() => { setPlaceEdit({ ...p }); setPlaceInfo(''); }} className="p-1.5 rounded-lg border"><Pencil size={14} /></button><button onClick={() => delPlace(p)} className="p-1.5 rounded-lg border text-red-600"><Trash2 size={14} /></button></div>
+                </div>
+              ))}
+            </div>
+          </div>
           <button onClick={() => { setEdit({ ...blank }); setLocInfo(''); }} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold text-sm"><Plus size={16} />مهمة جديدة</button>
           {edit && (
             <div className="bg-white rounded-xl border-2 border-indigo-200 p-5 space-y-4">
@@ -299,6 +383,23 @@ export const Attendance: React.FC = () => {
                 <button onClick={useMyLocation} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-bold"><Crosshair size={16} />موقعي الحالي</button>
                 {!!(edit.lat || edit.lng) && <a target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline font-bold" href={`https://www.google.com/maps?q=${edit.lat},${edit.lng}`}>افتح الموقع على الخرائط</a>}
                 {locInfo && <span className="text-xs text-gray-600">{locInfo}</span>}
+              </div>
+              <div className="grid md:grid-cols-2 gap-3 bg-indigo-50/50 border border-indigo-100 rounded-lg p-3">
+                <label className="text-sm font-bold text-gray-700">الموقع المسجّل
+                  <select className="mt-1 w-full border rounded-lg p-2.5 font-normal bg-white" value={edit.placeId || ''} onChange={e => pickPlace(e.target.value)}>
+                    <option value="">موقع مخصص (اكتب الإحداثيات تحت)</option>
+                    {places.map(p => <option key={p.id} value={p.id}>{p.name} ({p.radius} متر)</option>)}
+                  </select>
+                </label>
+                <label className="text-sm font-bold text-gray-700">مدة المهمة
+                  <select className="mt-1 w-full border rounded-lg p-2.5 font-normal bg-white" value={edit.period || 'OPEN'} onChange={e => setPeriod(e.target.value as Period)}>
+                    {(Object.keys(PERIOD_LABEL) as Period[]).map(k => <option key={k} value={k}>{PERIOD_LABEL[k]}</option>)}
+                  </select>
+                </label>
+                {(edit.period || 'OPEN') !== 'OPEN' && (<>
+                  <label className="text-sm font-bold text-gray-700">من تاريخ<input type="date" className="mt-1 w-full border rounded-lg p-2.5 font-normal bg-white" value={edit.startDate || ''} onChange={e => setPeriod(edit.period || 'DAY', e.target.value)} /></label>
+                  <label className="text-sm font-bold text-gray-700">لحد تاريخ (شامل)<input type="date" disabled={edit.period !== 'CUSTOM'} className="mt-1 w-full border rounded-lg p-2.5 font-normal bg-white disabled:bg-gray-100" value={edit.endDate || ''} onChange={e => setEdit({ ...edit, endDate: e.target.value })} /></label>
+                </>)}
               </div>
               <label className="text-sm font-bold text-gray-700 block">ملاحظات<input className="mt-1 w-full border rounded-lg p-2.5 font-normal" value={edit.notes || ''} onChange={e => setEdit({ ...edit, notes: e.target.value })} /></label>
               <div>
@@ -318,11 +419,12 @@ export const Attendance: React.FC = () => {
             {tasks.map(t => (
               <div key={t.id} className="bg-white rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="font-bold text-gray-800">{t.name} {!t.active && <span className="text-xs text-red-600">(موقوفة)</span>}</div>
+                  <div className="font-bold text-gray-800">{t.name} {!t.active && <span className="text-xs text-red-600">(موقوفة)</span>} {t.active && !inPeriod(t, bizDay(Date.now())) && <span className="text-xs text-orange-600">({t.startDate && bizDay(Date.now()) < t.startDate ? 'لسه ما بدأتش' : 'منتهية'})</span>}</div>
+                  <div className="text-xs text-indigo-700 font-bold">{PERIOD_LABEL[t.period || 'OPEN']}{t.startDate ? `: ${t.startDate} ← ${t.endDate}` : ''}{t.placeId && places.find(p => p.id === t.placeId) ? ` · ${places.find(p => p.id === t.placeId)!.name}` : ''}</div>
                   <div className="text-xs text-gray-500">النطاق {t.radius} متر · {t.userIds.length} موظف: {t.userIds.map(nameOf).join('، ') || '—'}</div>
                   <a target="_blank" rel="noreferrer" className="text-xs text-blue-700 underline" href={`https://www.google.com/maps?q=${t.lat},${t.lng}`}>{t.lat}, {t.lng}</a>
                 </div>
-                <div className="flex gap-2"><button onClick={() => { setEdit({ ...t }); setLocInfo(''); }} className="p-2 rounded-lg border"><Pencil size={16} /></button><button onClick={() => delTask(t)} className="p-2 rounded-lg border text-red-600"><Trash2 size={16} /></button></div>
+                <div className="flex gap-2"><button title="تكرار لفترة جديدة" onClick={() => { const mode = (t.period && t.period !== 'OPEN') ? t.period : 'DAY'; const st = t.endDate ? addDaysStr(t.endDate, 1) : bizDay(Date.now()); setEdit({ ...t, id: '', period: mode, startDate: st, endDate: periodEnd(mode, st, st) }); setLocInfo(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="px-2.5 rounded-lg border text-xs font-bold text-indigo-700">تكرار</button><button onClick={() => { setEdit({ ...t }); setLocInfo(''); }} className="p-2 rounded-lg border"><Pencil size={16} /></button><button onClick={() => delTask(t)} className="p-2 rounded-lg border text-red-600"><Trash2 size={16} /></button></div>
               </div>
             ))}
           </div>
