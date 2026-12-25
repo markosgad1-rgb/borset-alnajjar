@@ -60,7 +60,9 @@ export const Treasury: React.FC = () => {
   const sumBox = (f: (t: any) => boolean) => Math.round((treasury as any[]).filter(f).reduce((a, x) => a + (Number(x.credit) || 0) - (Number(x.debit) || 0), 0) * 100) / 100;
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [selectedBranchFilter, setSelectedBranchFilter] = useState<'ALL' | BranchId>('ALL');
+  const [selectedBranchFilter, setSbf] = useState<'ALL' | BranchId>('ALL');
+  const [mgLog, setMgLog] = useState(false); // فلتر سجل المعاملات على خزنة المرج (subId MG)
+  const setSelectedBranchFilter = (v: 'ALL' | BranchId) => { setSbf(v); setMgLog(false); };
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | PaymentMethod>('ALL');
   const [showAccountsPanel, setShowAccountsPanel] = useState(false);
   const [showGrat, setShowGrat] = useState(false);
@@ -78,6 +80,7 @@ export const Treasury: React.FC = () => {
   const nozhaShown = !visNozha ? 0 : currentTreasuryBalanceNozha;
   const totalShown = allBoxesVisible ? currentTreasuryBalance : sumBox(() => true);
   const [closeSub, setCloseSub] = useState(false);
+  const [closeSubKey, setCloseSubKey] = useState<'WS' | 'MG'>('WS'); // أي خزنة فرعية بتتقفل: الفرعية (WS) أو خزنة المرج (MG)
   const [showSubPanel, setShowSubPanel] = useState(false);
   const canGrat = canDo(currentUser, 'treasury.gratuity');
   const [searchText, setSearchText] = useState('');
@@ -246,7 +249,7 @@ export const Treasury: React.FC = () => {
     closeAccounts.forEach(a => { const v = parseNumberFromCommas(closeOpenings[a] || ''); if (v > 0) openings[a] = v; });
     setCloseBusy(true);
     try {
-      const r = await closeTreasuryDay({ sub: closeSub, scopeBranch: closeSub ? 'MARG' : closeBranch, accounts: closeAccounts, openings, openingBranch: closeSub ? 'MARG' : (closeBranch === 'ALL' ? closeOpenBranch : closeBranch), date: closeDate, notes: closeNotes.trim() || undefined });
+      const r = await closeTreasuryDay({ sub: closeSub, box: closeSub ? closeSubKey : undefined, scopeBranch: closeSub ? 'MARG' : closeBranch, accounts: closeAccounts, openings, openingBranch: closeSub ? 'MARG' : (closeBranch === 'ALL' ? closeOpenBranch : closeBranch), date: closeDate, notes: closeNotes.trim() || undefined });
       if (r && r.groupId && (r.closed + r.opened) > 0) {
         alert(`تم الإقفال: ${r.closed} حساب اتصفّر${r.opened ? `، و${r.opened} رصيد افتتاحي اتسجل` : ''}. السجلات والكشوفات زي ما هي.`);
         setShowCloseModal(false); setCloseOpenings({}); setCloseNotes('');
@@ -306,12 +309,12 @@ export const Treasury: React.FC = () => {
   };
   // أرصدة الحسابات حسب الفرع المختار (عرض فقط). على "كل الخزائن" بنستخدم نفس الأرصدة الأصلية بدون أي تغيير.
   const viewBalances = useMemo(() => {
-    if (selectedBranchFilter === 'ALL' && subTxs.length === 0 && mgTxs.length === 0) return balances;
+    if (selectedBranchFilter === 'ALL' && !mgLog && subTxs.length === 0 && mgTxs.length === 0) return balances;
     const sum = (pm: string) => (treasury as any[])
-      .filter(t => (selectedBranchFilter === 'ALL' || (t.branchId || 'MARG') === selectedBranchFilter) && !t.subId && ((t.paymentMethod || 'CASH') === pm))
+      .filter(t => (selectedBranchFilter === 'ALL' || (t.branchId || 'MARG') === selectedBranchFilter) && (mgLog ? t.subId === 'MG' : !t.subId) && ((t.paymentMethod || 'CASH') === pm))
       .reduce((a, t) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
     return { cash: sum('CASH'), bankMisr: sum('BANK_MISR'), bankAhly: sum('BANK_AHLY'), vfCashAyman: sum('VF_CASH_AYMAN'), vfCashKyrillos: sum('VF_CASH_KYRILLOS'), instaAyman: sum('INSTA_AYMAN'), instaKyrillos: sum('INSTA_KYRILLOS') };
-  }, [treasury, balances, selectedBranchFilter, subTxs, mgTxs]);
+  }, [treasury, balances, selectedBranchFilter, subTxs, mgTxs, mgLog]);
   const isIncomeTx = (t: any) => (t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE'));
 
   // Filter transactions by selected branch and payment method
@@ -320,7 +323,7 @@ export const Treasury: React.FC = () => {
       .filter(t => {
         const itemBranch = t.branchId || 'MARG';
         const branchMatch = selectedBranchFilter === 'ALL' || itemBranch === selectedBranchFilter;
-        if (t.subId) return false; // حركات الخزنة الفرعية بتظهر في تابتها بس
+        if (mgLog ? t.subId !== 'MG' : !!t.subId) return false; // الفرعية بتظهر في تابتها بس؛ خزنة المرج بتظهر على فلترها
         const normalizedMethod = t.paymentMethod || 'CASH';
         const methodMatch = selectedFilter === 'ALL' || normalizedMethod === selectedFilter;
         if (!(branchMatch && methodMatch)) return false;
@@ -370,7 +373,7 @@ export const Treasury: React.FC = () => {
         if (dateDiff !== 0) return dateDiff;
         return (b.id || '').localeCompare(a.id || '');
       });
-  }, [treasury, selectedBranchFilter, selectedFilter, searchText, dateFrom, dateTo, opFilter]);
+  }, [treasury, selectedBranchFilter, mgLog, selectedFilter, searchText, dateFrom, dateTo, opFilter]);
 
   // ---- العرض الافتراضي: من آخر إقفال لكل (فرع، حساب) — للعرض فقط، مفيش بيانات بتتغير ----
   const [showSinceClose, setShowSinceClose] = useState(true);
@@ -605,9 +608,9 @@ export const Treasury: React.FC = () => {
         </div>
       </div>
 
-      {showSubPanel && <SubTreasuryPanel onClose={() => setShowSubPanel(false)} onCloseDay={canDo(currentUser, 'treasury.close') ? () => { setShowSubPanel(false); setCloseSub(true); setCloseBranch('MARG'); setShowCloseModal(true); } : undefined} />}
+      {showSubPanel && <SubTreasuryPanel onClose={() => setShowSubPanel(false)} onCloseDay={canDo(currentUser, 'treasury.close') ? () => { setShowSubPanel(false); setCloseSub(true); setCloseSubKey('WS'); setCloseBranch('MARG'); setShowCloseModal(true); } : undefined} />}
       {showGrat && canGrat && <GratuityPanel onClose={() => setShowGrat(false)} />}
-      {showMgPanel && <SubTreasuryPanel subKey="MG" title="خزنة المرج" onClose={() => setShowMgPanel(false)} />}
+      {showMgPanel && <SubTreasuryPanel subKey="MG" title="خزنة المرج" onClose={() => setShowMgPanel(false)} onCloseDay={canDo(currentUser, 'treasury.close') ? () => { setShowMgPanel(false); setCloseSub(true); setCloseSubKey('MG'); setCloseBranch('MARG'); setShowCloseModal(true); } : undefined} />}
       {/* Primary Branch Treasury Balances */}
       <div className={`grid grid-cols-1 sm:grid-cols-2 ${(() => { const n = 1 + (visMain ? 1 : 0) + (visMg ? 1 : 0) + (visNozha ? 1 : 0) + (canGrat ? 1 : 0) + (showSub ? 1 : 0); return n >= 6 ? 'xl:grid-cols-6' : n === 5 ? 'xl:grid-cols-5' : n === 4 ? 'xl:grid-cols-4' : n === 3 ? 'xl:grid-cols-3' : 'xl:grid-cols-2'; })()} gap-3`}>
         {/* الخزنة الرئيسية (مشتريات ومصروفات ومرتبات) */}
@@ -769,10 +772,19 @@ export const Treasury: React.FC = () => {
                 type="button"
                 onClick={() => setSelectedBranchFilter('MARG')}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${
-                  selectedBranchFilter === 'MARG' ? 'bg-blue-600 text-white shadow-xs' : 'text-blue-700 hover:text-blue-900'
+                  selectedBranchFilter === 'MARG' && !mgLog ? 'bg-blue-600 text-white shadow-xs' : 'text-blue-700 hover:text-blue-900'
                 }`}
               >
                 <Building size={12} /> الخزنة الرئيسية
+              </button>}
+              {visMg && <button 
+                type="button"
+                onClick={() => { setSbf('MARG'); setMgLog(true); }}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${
+                  mgLog ? 'bg-sky-600 text-white shadow-xs' : 'text-sky-700 hover:text-sky-900'
+                }`}
+              >
+                <Building size={12} /> خزنة المرج
               </button>}
               {visNozha && <button 
                 type="button"
@@ -1103,12 +1115,13 @@ export const Treasury: React.FC = () => {
               <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5 leading-relaxed">
                 الإقفال بيسجّل حركة تصفّر رصيد الحساب من غير ما يمسح أي سجل. العملاء والموردين والفواتير والكشوفات والتحصيلات والتحويلات كلها زي ما هي. وتقدر تتراجع عنه.
               </p>
-              {showSub && (
+              {(showSub || visMg) && (
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">الخزنة</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => setCloseSub(false)} className={`p-2 rounded-lg text-xs font-bold border ${!closeSub ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-gray-700 border-gray-200'}`}>الخزنة الرئيسية</button>
-                    <button type="button" onClick={() => { setCloseSub(true); setCloseBranch('MARG'); }} className={`p-2 rounded-lg text-xs font-bold border ${closeSub ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-200'}`}>الخزنة الفرعية (المرج)</button>
+                  <div className="grid grid-cols-3 gap-2">
+                    {visMain && <button type="button" onClick={() => setCloseSub(false)} className={`p-2 rounded-lg text-xs font-bold border ${!closeSub ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-gray-700 border-gray-200'}`}>الخزنة الرئيسية</button>}
+                    {visMg && <button type="button" onClick={() => { setCloseSub(true); setCloseSubKey('MG'); setCloseBranch('MARG'); }} className={`p-2 rounded-lg text-xs font-bold border ${closeSub && closeSubKey === 'MG' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-gray-700 border-gray-200'}`}>خزنة المرج</button>}
+                    {showSub && <button type="button" onClick={() => { setCloseSub(true); setCloseSubKey('WS'); setCloseBranch('MARG'); }} className={`p-2 rounded-lg text-xs font-bold border ${closeSub && closeSubKey === 'WS' ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700 border-gray-200'}`}>الخزنة الفرعية (المرج)</button>}
                   </div>
                 </div>
               )}
@@ -1136,7 +1149,7 @@ export const Treasury: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-700 mb-1">الرصيد الحالي ورصيد بداية اليوم (اختياري - سيبه فاضي يبدأ من صفر)</label>
                 <div className="space-y-1.5">
                   {PM_LIST.filter(x => closeAccounts.includes(x.id)).map(x => {
-                    const cur = treasury.filter((t: any) => (closeBranch === 'ALL' || (t.branchId || 'MARG') === closeBranch) && (closeSub ? t.subId === 'WS' : !t.subId) && (t.paymentMethod || 'CASH') === x.id).reduce((a: number, t: any) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
+                    const cur = treasury.filter((t: any) => (closeBranch === 'ALL' || (t.branchId || 'MARG') === closeBranch) && (closeSub ? t.subId === closeSubKey : !t.subId) && (t.paymentMethod || 'CASH') === x.id).reduce((a: number, t: any) => a + (Number(t.credit) || 0) - (Number(t.debit) || 0), 0);
                     return (
                       <div key={x.id} className="flex items-center gap-2 text-xs">
                         <span className="w-28 font-bold text-gray-700">{x.label}</span>
