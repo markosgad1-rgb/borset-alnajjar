@@ -1,12 +1,42 @@
 
 import React, { useState } from 'react';
 import { useERP } from '../context/ERPContext';
-import { Receipt, Save } from 'lucide-react';
+import { Receipt, Save, Pencil, X } from 'lucide-react';
 import { canDo, isFullAdmin } from '../utils/permissions';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 
 export const Expenses: React.FC = () => {
-  const { addExpense, treasury, userScope, currentUser } = useERP();
+  const { addExpense, editExpense, treasury, userScope, currentUser } = useERP() as any;
+  const canEditExp = canDo(currentUser, 'expenses.edit');
+  const [showCount, setShowCount] = useState(10);
+  const [editing, setEditing] = useState<any>(null);
+  const [edForm, setEdForm] = useState({ name: '', notes: '', amount: '', date: '' });
+  const [edBusy, setEdBusy] = useState(false);
+  const parseDesc = (d: string) => {
+    const body = String(d || '').replace(/^مصروفات:\s*/, '').trim();
+    const m = body.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+    return m ? { name: m[1].trim(), notes: m[2].trim() } : { name: body, notes: '' };
+  };
+  const openEdit = (exp: any) => {
+    const p = parseDesc(exp.description);
+    setEditing(exp);
+    setEdForm({ name: p.name, notes: p.notes, amount: formatWithCommas(String(exp.debit)), date: (String(exp.date || '').match(/\d{4}-\d{2}-\d{2}/) || [''])[0] });
+  };
+  const saveEdit = async () => {
+    if (!editing || edBusy) return;
+    const amt = parseNumberFromCommas(edForm.amount);
+    if (!(amt > 0)) return alert('اكتب مبلغ صحيح.');
+    if (!edForm.name.trim()) return alert('اكتب بيان المصروف.');
+    const diff = amt - Number(editing.debit);
+    const closedAfter = (treasury as any[]).some(c => c.source === 'DAY_CLOSE' && (c.branchId || 'MARG') === (editing.branchId || 'MARG') && (c.subId || '') === (editing.subId || '') && String(c.date) > String(editing.date));
+    const msg = `تعديل المصروف من ${Number(editing.debit).toLocaleString()} إلى ${amt.toLocaleString()} ج.م؟\nرصيد الخزنة هيتغيّر بـ ${(-diff).toLocaleString()} ج.م.${closedAfter ? '\n\n⚠ الخزنة دي اتقفلت بعد المصروف ده. التعديل هيغيّر رصيدها الحالي بنفس الفرق، فراجع الإقفال بعده.' : ''}`;
+    if (!window.confirm(msg)) return;
+    setEdBusy(true);
+    try {
+      const r = await editExpense(editing.id, { name: edForm.name, amount: amt, date: edForm.date, notes: edForm.notes });
+      if (r && r.success) { setEditing(null); } else alert((r && r.message) || 'تعذّر التعديل');
+    } finally { setEdBusy(false); }
+  };
   // الخزنة اللي المصروف هيتخصم منها: مرج / مرج فرعية / نزهة. المقيّد بفرع بيتقفل على فرعه
   const canSub = canDo(currentUser, 'treasury.subChoose') && !(userScope.restricted && userScope.branch !== 'MARG');
   const lockedBranch = userScope.restricted ? (userScope.branch as string) : '';
@@ -52,8 +82,8 @@ export const Expenses: React.FC = () => {
 
   // Filter only expenses from treasury records (Outgoing + Description contains 'مصروفات')
   const recentExpenses = treasury
-    .filter(t => t.debit > 0 && t.description.includes('مصروفات'))
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    .filter((t: any) => t.debit > 0 && t.description.includes('مصروفات'))
+    .sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
@@ -165,26 +195,45 @@ export const Expenses: React.FC = () => {
                 <th className="p-4">التاريخ</th>
                 <th className="p-4">البيان</th>
                 <th className="p-4 text-red-600">القيمة</th>
+                {canEditExp && <th className="p-4">تعديل</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {recentExpenses.length > 0 ? (
-                recentExpenses.slice(0, 10).map((exp) => (
+                recentExpenses.slice(0, showCount).map((exp: any) => (
                   <tr key={exp.id} className="hover:bg-gray-50">
                     <td className="p-4 text-gray-600">{exp.date}</td>
                     <td className="p-4 font-medium text-gray-800">{exp.description} <span className="text-[11px] text-gray-500 font-normal">· {(exp.branchId || 'MARG') === 'NOZHA' ? 'خزنة النزهة' : (exp as any).subId === 'WS' ? 'الفرعية للمرج' : (exp as any).subId === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'}</span></td>
                     <td className="p-4 font-bold text-red-600">{exp.debit.toLocaleString()} ج.م</td>
+                    {canEditExp && <td className="p-4"><button type="button" onClick={() => openEdit(exp)} className="p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100" title="تعديل المصروف"><Pencil size={16} /></button></td>}
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={3} className="p-8 text-center text-gray-400">لا توجد مصروفات مسجلة</td>
+                  <td colSpan={canEditExp ? 4 : 3} className="p-8 text-center text-gray-400">لا توجد مصروفات مسجلة</td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        {recentExpenses.length > showCount && (
+          <div className="p-3 text-center border-t border-gray-100"><button type="button" onClick={() => setShowCount(c => c + 40)} className="text-sm font-bold text-brand-700 hover:underline">عرض أكتر ({recentExpenses.length - showCount} مصروف تاني)</button></div>
+        )}
       </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !edBusy && setEditing(null)}>
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-5 space-y-3" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between"><h3 className="font-black text-gray-800">تعديل مصروف</h3><button type="button" onClick={() => setEditing(null)} className="p-1 text-gray-500"><X size={18} /></button></div>
+            <label className="block text-xs font-bold text-gray-700">البيان<input className="mt-1 w-full border rounded-lg p-2.5 text-sm" value={edForm.name} onChange={e => setEdForm({ ...edForm, name: e.target.value })} /></label>
+            <label className="block text-xs font-bold text-gray-700">المبلغ (ج.م)<input inputMode="decimal" className="mt-1 w-full border rounded-lg p-2.5 text-sm font-mono" dir="ltr" value={edForm.amount} onChange={e => handleNumericChangeWithCommas(e.target.value, (v: string) => setEdForm({ ...edForm, amount: v }))} /></label>
+            <label className="block text-xs font-bold text-gray-700">التاريخ<input type="date" className="mt-1 w-full border rounded-lg p-2.5 text-sm" value={edForm.date} onChange={e => setEdForm({ ...edForm, date: e.target.value })} /></label>
+            <label className="block text-xs font-bold text-gray-700">ملاحظات<input className="mt-1 w-full border rounded-lg p-2.5 text-sm" value={edForm.notes} onChange={e => setEdForm({ ...edForm, notes: e.target.value })} /></label>
+            <div className="text-[11px] text-gray-500">الخزنة ثابتة ({(editing.branchId || 'MARG') === 'NOZHA' ? 'النزهة' : editing.subId === 'WS' ? 'الفرعية للمرج' : editing.subId === 'MG' ? 'خزنة المرج' : 'الرئيسية'}). التعديل بيغيّر حركة الخزنة نفسها.</div>
+            <button type="button" disabled={edBusy} onClick={saveEdit} className="w-full py-3 rounded-lg bg-blue-600 text-white font-bold disabled:opacity-60">{edBusy ? 'جاري الحفظ...' : 'حفظ التعديل'}</button>
+          </div>
+        </div>
+      )}
 
     </div>
   );
