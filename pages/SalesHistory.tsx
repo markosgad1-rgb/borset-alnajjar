@@ -977,6 +977,10 @@ export const SalesHistory: React.FC = () => {
                          </span>
                        )}
                      </div>
+                     <div className="grid grid-cols-2 gap-2 mb-2">
+                       <button type="button" onClick={() => setEditPaidAmount('0')} className={`py-1.5 rounded-lg border text-xs font-bold ${parseNumberFromCommas(editPaidAmount) === 0 ? 'border-red-500 bg-red-50 text-red-700 ring-2 ring-red-200' : 'border-gray-200 bg-white text-gray-600'}`}>آجل بالكامل</button>
+                       <button type="button" onClick={() => setEditPaidAmount(formatWithCommas(editNet))} className={`py-1.5 rounded-lg border text-xs font-bold ${parseNumberFromCommas(editPaidAmount) === editNet && editNet > 0 ? 'border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-300' : 'border-gray-200 bg-white text-gray-600'}`}>نقداً بالكامل ({editNet.toLocaleString()})</button>
+                     </div>
                      <input 
                        type="text" 
                        dir="ltr"
