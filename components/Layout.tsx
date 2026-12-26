@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { canViewPage, canDo } from '../utils/permissions';
+import { canViewPage, canDo, isFullAdmin } from '../utils/permissions';
 import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, X, Banknote, ArrowRightLeft, ArrowRight, Truck, Briefcase, LogOut, Shield, Wifi, WifiOff, History, Receipt, Database, BarChart3, AlertTriangle, Clock, Trash2, Activity, MonitorSmartphone, Sparkles, RefreshCw, ClipboardList, Fingerprint } from 'lucide-react';
 import { PageView, UserPermissions } from '../types';
 import { useERP } from '../context/ERPContext';
@@ -520,7 +520,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
 
       <VoiceAssistant onNavigate={onNavigate} />
 
-      {canManageBackup && <AutoBackupBanner />}
+      {isFullAdmin(currentUser) && <AutoBackupBanner />}
       {/* Backup & Restore Modal */}
       <BackupModal 
         isOpen={isBackupModalOpen} 

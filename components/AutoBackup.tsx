@@ -13,6 +13,12 @@ const useAutoBackup = (enabled: boolean) => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const running = useRef(false);
+  // رسالة النجاح (من غير تحذيرات) بتختفي لوحدها بعد 8 ثواني؛ التحذيرات والأخطاء بتفضل لحد ما تتقفل
+  useEffect(() => {
+    if (!msg || !msg.ok) return;
+    const id = setTimeout(() => setMsg(null), 8000);
+    return () => clearTimeout(id);
+  }, [msg]);
 
   const refresh = useCallback(async () => {
     setLast(getLastBackup());
@@ -54,14 +60,14 @@ const useAutoBackup = (enabled: boolean) => {
     try { await pickBackupFolder(); await refresh(); await run({ askPermission: true }); }
     catch (e: any) { if (e?.name !== 'AbortError') setMsg({ ok: false, text: 'تعذّر اختيار الفولدر: ' + (e?.message || e) }); }
   };
-  return { dir, last, busy, msg, run, choose, due: isBackupDueToday() };
+  return { dir, last, busy, msg, setMsg, run, choose, due: isBackupDueToday() };
 };
 
 const fmtAt = (iso?: string) => { try { return iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : ''; } catch { return ''; } };
 
 // تنبيه صغير بيظهر بس لما النسخة اليومية محتاجة خطوة منك
 export const AutoBackupBanner: React.FC = () => {
-  const { dir, busy, msg, run, choose, due } = useAutoBackup(true);
+  const { dir, busy, msg, setMsg, run, choose, due } = useAutoBackup(true);
   const [hide, setHide] = useState(false);
   const needs = due && dir !== 'granted' && !busy;
   if (hide && !msg) return null;
@@ -69,7 +75,7 @@ export const AutoBackupBanner: React.FC = () => {
   return (
     <div className="fixed bottom-20 left-3 z-[60] max-w-sm bg-white border border-amber-300 shadow-xl rounded-xl p-3 text-sm space-y-2" dir="rtl">
       {busy && <div className="font-bold text-amber-700 flex items-center gap-2"><Database size={16} className="animate-pulse" /> جاري أخذ النسخة الاحتياطية الكاملة...</div>}
-      {msg && <div className={`font-bold flex items-start gap-2 ${msg.ok ? 'text-emerald-700' : 'text-amber-700'}`}>{msg.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}<span>{msg.text}</span></div>}
+      {msg && <div className={`font-bold flex items-start gap-2 ${msg.ok ? 'text-emerald-700' : 'text-amber-700'}`}>{msg.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}<span>{msg.text}</span>{!msg.ok && <button type="button" onClick={() => setMsg(null)} className="ml-auto text-gray-500 font-black px-1">×</button>}</div>}
       {needs && (
         <>
           <div className="font-bold text-gray-800">نسخة النهارده لسه ما اتاخدتش</div>

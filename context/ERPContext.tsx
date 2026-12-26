@@ -6690,7 +6690,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     instaKyrillos: sumTr(scopedTreasury.filter(t => t.paymentMethod === 'INSTA_KYRILLOS')),
   } : balances;
 
-  latestApiRef.current = { addInvoice: sInvoice, addCollection: sCollection, deleteInvoice: gDeleteInvoice, deleteTransfer: gDeleteTransfer, rawInvoices: invoices, rawCustomers: customers, treasury, routeSales };
+  latestApiRef.current = { ensureTreasuryOnServer, addInvoice: sInvoice, addCollection: sCollection, deleteInvoice: gDeleteInvoice, deleteTransfer: gDeleteTransfer, rawInvoices: invoices, rawCustomers: customers, treasury, routeSales };
 
   return (
     <ERPContext.Provider value={{
