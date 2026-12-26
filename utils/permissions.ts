@@ -26,6 +26,7 @@ export const PAGE_DEFS: Def[] = [
   pg('reports', 'التقارير', p => !!p.canViewReports),
   pg('trash', 'سلة المهملات', p => !!(p.canDeleteInvoices || p.canDeleteCustomers || p.canDeleteSuppliers)),
   pg('attendance', 'الحضور والانصراف', () => false),
+  pg('retail', 'القطاعي (شاشة الكاشير)', () => false),
   pg('activity', 'سجل النشاط', () => false),
   pg('assistant', 'المساعد الذكي (تنبيهات ومتابعة العملاء)', () => false),
 ];
@@ -53,6 +54,10 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('route.reopen', 'إعادة فتح عهدة متسلّمة (العهدة المتسلّمة مقفولة: مفيش بيع ولا تعديل لحد ما تتفتح)', () => false),
     ac('route.delete', 'حذف عهدة موزع (حتى لو فيها فواتير غير معتمدة)', () => false),
     ac('route.approve', 'اعتماد فواتير الموزعين (ترحيلها لحسابات العملاء والمخزن والخزنة)', () => false),
+  ]},
+  { title: 'القطاعي', items: [
+    ac('retail.manage', 'إدارة القطاعي: المخزن والأسعار والخزنة وقفل الوردية وتقرير اليوم (من غيرها: شاشة البيع بس)', () => false),
+    ac('retail.void', 'إلغاء إيصال قطاعي أو حركة خزنة قطاعي', () => false),
   ]},
   { title: 'المشتريات', items: [
     ac('purchase.edit', 'تعديل فاتورة مشتريات (وتسعير المعلّق)', p => !!p.canEditPurchases),
