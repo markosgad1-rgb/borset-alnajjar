@@ -8,14 +8,14 @@ import { printDistSales, shareDistSalesViaWhatsApp, getDistSalesPdfFileName } fr
 
 // حصر مبيعات الموزعين (عدد الأطباق) لحساب العمولة. للعرض فقط: مفيش أي حساب أو رصيد بيتغير.
 const norm = (s: any) => String(s ?? '').toLowerCase().replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, '');
-const COLS: { id: string; label: string; key: string }[] = [
+const CORE_COLS: { id: string; label: string; key: string }[] = [
   { id: 'w', label: 'أبيض', key: norm('ابيض كبير') },
   { id: 'r', label: 'أحمر', key: norm('احمر كبير') },
   { id: 'b', label: 'بلدي', key: norm('بلدي كبير') },
   { id: 'm', label: 'أبيض وسط', key: norm('ابيض وسط') },
   { id: 'p', label: 'أبيض مغلف', key: norm('ابيض مغلف') },
 ];
-const OTHER = 'o';
+const OTHER = 'o'; // مبقاش بيتستخدم: كل صنف بيتباع ليه عمود لوحده
 const GRATUITY = ['116'];
 const pad = (n: number) => String(n).padStart(2, '0');
 const ds = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -33,7 +33,7 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
   const [branch, setBranch] = useState<'' | 'MARG' | 'NOZHA'>('');
   const [basis, setBasis] = useState<'APPROVED' | 'ALL'>('APPROVED');
   const [rate, setRate] = useState<string>(() => { try { return localStorage.getItem('dist_comm_rate') || ''; } catch { return ''; } });
-  const [counted, setCounted] = useState<Record<string, boolean>>({ w: true, r: true, b: true, m: true, p: true, [OTHER]: false });
+  const [counted, setCounted] = useState<Record<string, boolean>>({}); // الافتراضي: كل الأصناف داخلة في الحصر (الإكرامية 116 بس برّه)
   const [open, setOpen] = useState<string>('');
   const [sharing, setSharing] = useState(false);
   const { companyLogo } = useERP() as any;
@@ -50,7 +50,8 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
 
   const routeById = useMemo(() => new Map(routes.map(r => [r.id, r])), [routes]);
 
-  const rows = useMemo(() => {
+  const [rows, extraCols] = useMemo((): [any[], { id: string; label: string; key: string }[]] => {
+    const labels = new Map<string, string>();
     // الحصر باسم المستخدم (صاحب العهدة) مهما كان اسم العهدة أو المنطقة
     const userName = (uname: string) => users.find((u: any) => String(u.username) === uname)?.fullName || '';
     type Acc = { name: string; branch: string; qty: Record<string, number>; pending: number; days: Record<string, Record<string, number>>; invoices: number };
@@ -70,25 +71,32 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
       let a = map.get(id);
       if (!a) { a = { name, branch: r.branchId, qty: {}, pending: 0, days: {}, invoices: 0 }; map.set(id, a); }
       else if (a.branch !== r.branchId) a.branch = 'BOTH';
-      let plates = 0; const perCol: Record<string, number> = {};
+      let plates = 0; const perCol: Record<string, number> = {}; const perLabel = new Map<string, string>();
       for (const it of s.items || []) {
         if (GRATUITY.includes(String(it.itemCode ?? '').trim())) continue;
         const q = Number(it.quantity) || 0; if (!q) continue;
-        const c = COLS.find(x => x.key === norm(it.itemName));
-        const cid = c ? c.id : OTHER;
+        const nk = norm(it.itemName);
+        const c = CORE_COLS.find(x => x.key === nk);
+        const cid = c ? c.id : `i:${String(it.itemCode ?? '').trim() || nk}`;
+        if (!c) perLabel.set(cid, String(it.itemName || it.itemCode || '—'));
         perCol[cid] = (perCol[cid] || 0) + q; plates += q;
       }
       if (!isApproved) { a.pending = r2(a.pending + plates); if (basis === 'APPROVED') continue; }
       a.invoices++;
+      perLabel.forEach((lb, id2) => { if (!labels.has(id2)) labels.set(id2, lb); });
       for (const [cid, q] of Object.entries(perCol)) {
         a.qty[cid] = r2((a.qty[cid] || 0) + q);
         const d = (a.days[k] ||= {}); d[cid] = r2((d[cid] || 0) + q);
       }
     }
-    return Array.from(map.values()).filter(a => a.invoices > 0 || a.pending > 0).sort((x, y) => x.name.localeCompare(y.name, 'ar'));
+    const extra = Array.from(labels.entries()).map(([id2, label]) => ({ id: id2, label, key: id2 })).sort((x, y) => x.label.localeCompare(y.label, 'ar'));
+    return [Array.from(map.values()).filter(a => a.invoices > 0 || a.pending > 0).sort((x, y) => x.name.localeCompare(y.name, 'ar')), extra];
   }, [routeSales, routeById, from, to, branch, basis, users]);
 
-  const countedOf = (qty: Record<string, number>) => Object.entries(qty).reduce((t, [c, q]) => t + (counted[c] ? q : 0), 0);
+  // الأعمدة: الخمسة الأساسية دايمًا + أي صنف تاني اتباع في الفترة (كل صنف عمود لوحده)
+  const COLS = useMemo(() => [...CORE_COLS, ...extraCols], [extraCols]);
+  const isCounted = (c: string) => counted[c] !== false;
+  const countedOf = (qty: Record<string, number>) => Object.entries(qty).reduce((t, [c, q]) => t + (isCounted(c) ? q : 0), 0);
   const rateN = parseFloat(rate) || 0;
   const colTotal = (cid: string) => r2(rows.reduce((t, a) => t + (a.qty[cid] || 0), 0));
   const grandCounted = r2(rows.reduce((t, a) => t + countedOf(a.qty), 0));
@@ -98,11 +106,11 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
     periodLabel: from === to ? from : `من ${from} إلى ${to}`,
     branchLabel: branch === 'MARG' ? 'عهد المرج' : branch === 'NOZHA' ? 'عهد النزهة' : 'كل الفروع',
     basisLabel: basis === 'APPROVED' ? 'المعتمد بس' : 'المعتمد + غير المعتمد',
-    countedLabel: [...COLS, { id: OTHER, label: 'أصناف أخرى', key: '' }].filter(c => counted[c.id]).map(c => c.label).join(' + ') || '—',
+    countedLabel: COLS.filter(c => isCounted(c.id)).map(c => c.label).join(' + ') || '—',
     rate: rateN,
     colLabels: COLS.map(c => c.label),
-    rows: rows.map(a => { const cnt = countedOf(a.qty); return { name: a.name, branch: brLabel(a.branch), cols: COLS.map(c => a.qty[c.id] || 0), other: a.qty[OTHER] || 0, counted: r2(cnt), commission: r2(cnt * rateN), pending: basis === 'APPROVED' ? a.pending : 0 }; }),
-    totals: { cols: COLS.map(c => colTotal(c.id)), other: colTotal(OTHER), counted: grandCounted, commission: r2(grandCounted * rateN) },
+    rows: rows.map(a => { const cnt = countedOf(a.qty); return { name: a.name, branch: brLabel(a.branch), cols: COLS.map(c => a.qty[c.id] || 0), other: 0, counted: r2(cnt), commission: r2(cnt * rateN), pending: basis === 'APPROVED' ? a.pending : 0 }; }),
+    totals: { cols: COLS.map(c => colTotal(c.id)), other: 0, counted: grandCounted, commission: r2(grandCounted * rateN) },
   });
   const doShare = async () => {
     if (sharing) return; setSharing(true);
@@ -146,8 +154,8 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs bg-gray-50 border rounded-lg p-2">
             <span className="font-bold text-gray-600">الأصناف اللي تدخل في العمولة:</span>
-            {[...COLS, { id: OTHER, label: 'أصناف أخرى', key: '' }].map(c => (
-              <label key={c.id} className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={!!counted[c.id]} onChange={e => setCounted(m => ({ ...m, [c.id]: e.target.checked }))} />{c.label}</label>
+            {COLS.map(c => (
+              <label key={c.id} className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={isCounted(c.id)} onChange={e => setCounted(m => ({ ...m, [c.id]: e.target.checked }))} />{c.label}</label>
             ))}
           </div>
 
@@ -157,13 +165,12 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
                 <tr>
                   <th className="p-2.5">الموزع</th>
                   {COLS.map(c => <th key={c.id} className="p-2.5 text-center">{c.label}</th>)}
-                  <th className="p-2.5 text-center">أخرى</th>
                   <th className="p-2.5 text-center bg-emerald-50 text-emerald-800">أطباق محسوبة</th>
                   <th className="p-2.5 text-center bg-amber-50 text-amber-800">العمولة (ج)</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {rows.length === 0 && <tr><td colSpan={COLS.length + 4} className="p-8 text-center text-gray-400 font-bold">مفيش مبيعات للموزعين في الفترة دي.</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={COLS.length + 3} className="p-8 text-center text-gray-400 font-bold">مفيش مبيعات للموزعين في الفترة دي.</td></tr>}
                 {rows.map(a => {
                   const id = norm(a.name); const cnt = countedOf(a.qty); const isOpen = open === id;
                   const dayKeys = Object.keys(a.days).sort().reverse();
@@ -172,17 +179,15 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
                       <tr className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpen(isOpen ? '' : id)}>
                         <td className="p-2.5 font-bold whitespace-nowrap">{isOpen ? <ChevronUp size={14} className="inline ml-1" /> : <ChevronDown size={14} className="inline ml-1" />}{a.name} <span className="text-[11px] text-gray-400 font-normal">· {a.branch === 'BOTH' ? 'المرج والنزهة' : a.branch === 'NOZHA' ? 'النزهة' : 'المرج'}</span>{a.pending > 0 && basis === 'APPROVED' && <span className="block text-[11px] text-amber-600 font-normal">+ {fmt(a.pending)} طبق لسه غير معتمد (مش محسوب)</span>}</td>
                         {COLS.map(c => <td key={c.id} className="p-2.5 text-center">{a.qty[c.id] ? fmt(a.qty[c.id]) : '—'}</td>)}
-                        <td className="p-2.5 text-center">{a.qty[OTHER] ? fmt(a.qty[OTHER]) : '—'}</td>
                         <td className="p-2.5 text-center font-bold text-emerald-800 bg-emerald-50/50">{fmt(cnt)}</td>
                         <td className="p-2.5 text-center font-bold text-amber-800 bg-amber-50/50">{rateN ? fmt(cnt * rateN) : '—'}</td>
                       </tr>
                       {isOpen && dayKeys.map(k => {
-                        const d = a.days[k]; const dc = Object.entries(d).reduce((t, [c, q]) => t + (counted[c] ? q : 0), 0);
+                        const d: Record<string, number> = a.days[k]; const dc = Object.entries(d).reduce((t, [c, q]) => t + (isCounted(c) ? q : 0), 0);
                         return (
                           <tr key={k} className="bg-gray-50/70 text-xs text-gray-600">
                             <td className="p-2 pr-8">{k}</td>
                             {COLS.map(c => <td key={c.id} className="p-2 text-center">{d[c.id] ? fmt(d[c.id]) : '—'}</td>)}
-                            <td className="p-2 text-center">{d[OTHER] ? fmt(d[OTHER]) : '—'}</td>
                             <td className="p-2 text-center font-bold">{fmt(dc)}</td>
                             <td className="p-2 text-center">{rateN ? fmt(dc * rateN) : '—'}</td>
                           </tr>
@@ -197,7 +202,6 @@ export const DistSalesReport: React.FC<{ routes: DistRoute[]; routeSales: RouteS
                   <tr>
                     <td className="p-2.5">الإجمالي</td>
                     {COLS.map(c => <td key={c.id} className="p-2.5 text-center">{fmt(colTotal(c.id))}</td>)}
-                    <td className="p-2.5 text-center">{fmt(colTotal(OTHER))}</td>
                     <td className="p-2.5 text-center text-emerald-800">{fmt(grandCounted)}</td>
                     <td className="p-2.5 text-center text-amber-800">{rateN ? fmt(grandCounted * rateN) : '—'}</td>
                   </tr>

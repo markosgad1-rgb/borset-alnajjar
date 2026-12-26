@@ -5,6 +5,7 @@ import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, 
 import { PageView, UserPermissions } from '../types';
 import { useERP } from '../context/ERPContext';
 import { BackupModal } from './BackupModal';
+import { AutoBackupBanner } from './AutoBackup';
 import { VoiceAssistant } from './VoiceAssistant';
 import { useBackHandler } from '../utils/backNavigation';
 import { useNetworkStatus, usePendingWrites, usePersistenceOk } from '../utils/useNetworkStatus';
@@ -519,6 +520,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
 
       <VoiceAssistant onNavigate={onNavigate} />
 
+      {canManageBackup && <AutoBackupBanner />}
       {/* Backup & Restore Modal */}
       <BackupModal 
         isOpen={isBackupModalOpen} 

@@ -1,3 +1,5 @@
+import { AutoBackupPanel } from './AutoBackup';
+import { buildFullBackup, downloadBlob } from '../utils/fullBackup';
 import React, { useState, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
 import { SystemBackup } from '../types';
@@ -56,13 +58,16 @@ export const BackupModal: React.FC<BackupModalProps> = ({ isOpen, onClose }) => 
 
   if (!isOpen || !canManageBackup) return null;
 
-  const handleExport = () => {
+  const handleExport = async () => {
     if (!canManageBackup) {
       alert('ليس لديك صلاحية تصدير النسخ الاحتياطي.');
       return;
     }
     try {
-      exportBackupData();
+      // نسخة كاملة بتتقرا من السيرفر (كل الكولكشنز + الإعدادات والحضور وعهد الموزعين)
+      const r = await buildFullBackup({ exportedBy: (currentUser as any)?.fullName || (currentUser as any)?.username });
+      downloadBlob(r.json, r.fileName);
+      if (r.warnings.length) alert('تم تحميل النسخة، لكن:\n' + r.warnings.join('\n'));
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 4000);
     } catch (e: any) {
@@ -490,7 +495,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({ isOpen, onClose }) => 
           {/* TAB 2: EXPORT / DOWNLOAD BACKUP */}
           {activeTab === 'EXPORT' && (
             <div className="space-y-4">
-              
+              <AutoBackupPanel />
               <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 sm:p-4 text-xs text-blue-900 leading-relaxed">
                 <p className="font-bold mb-1 flex items-center gap-1.5 text-blue-950">
                   <Database size={15} className="text-blue-600" /> حفظ نسخة آمنة من جميع بياناتك:
