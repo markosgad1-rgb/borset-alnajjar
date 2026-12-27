@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { buildRouteLookup, groupRouteRows } from '../utils/routeGroups';
 import { X, Banknote, Printer, MessageCircle, FileDown } from 'lucide-react';
 import { CashDrawerPrintOptions } from '../utils/printTemplates';
 import { printCashDrawer, shareCashDrawerPdfViaWhatsApp, downloadCashDrawerPdf, getCashDrawerPdfFileName } from '../utils/whatsapp';
@@ -64,13 +65,15 @@ interface DetailState { method: string; branch: BranchTab; scope: 'DAY' | 'BAL' 
 interface Props {
   treasury: any[];
   invoices: any[];
+  routes?: any[];
+  routeSales?: any[];
   initialBranch?: BranchTab;
   companyLogo?: string;
   onClose: () => void;
   onShowInLog: (method: string, branch: BranchTab, from: string, to: string) => void;
 }
 
-export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onClose, onShowInLog, initialBranch, companyLogo }) => {
+export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, routes, routeSales, onClose, onShowInLog, initialBranch, companyLogo }) => {
   useBackHandler(onClose, true, 'treasury-accounts-panel');
   const [branch, setBranch] = useState<BranchTab>(initialBranch || 'ALL');
   const [day, setDay] = useState(() => currentBusinessDay());
@@ -158,6 +161,9 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
     if (!q) return detailRows;
     return detailRows.filter(t => `${partyOf(t)} ${t.invoiceNumber || ''} ${t.description || ''}`.toLowerCase().includes(q));
   }, [detailRows, detailQ]);
+  const [openG, setOpenG] = useState<Set<string>>(new Set());
+  const routeLk = useMemo(() => buildRouteLookup(routes, routeSales), [routes, routeSales]);
+  const detailGrouped = useMemo(() => groupRouteRows(detailShown, routeLk, true), [detailShown, routeLk]);
   const detailByType = useMemo(() => {
     const m = new Map<string, { inc: number; out: number; n: number }>();
     detailShown.forEach(t => {
@@ -495,17 +501,37 @@ export const TreasuryAccountsPanel: React.FC<Props> = ({ treasury, invoices, onC
                         <tr><th className="p-2">الوقت</th><th className="p-2">النوع</th><th className="p-2">العميل / الطرف</th><th className="p-2">رقم الفاتورة</th><th className="p-2">البيان</th><th className="p-2 text-center text-green-700">وارد</th><th className="p-2 text-center text-red-600">صادر</th></tr>
                       </thead>
                       <tbody className="divide-y">
-                        {detailShown.map(t => (
-                          <tr key={t.id}>
-                            <td className="p-2 whitespace-nowrap font-mono text-[11px]">{String(t.date || '').slice(0, 16)}</td>
-                            <td className="p-2 whitespace-nowrap font-bold">{typeLabel(t)}</td>
-                            <td className="p-2 whitespace-nowrap">{partyOf(t) || '-'}</td>
-                            <td className="p-2 whitespace-nowrap font-mono text-brand-700">{t.invoiceNumber ? `#${String(t.invoiceNumber).replace(/^#/, '')}` : '-'}</td>
-                            <td className="p-2 min-w-[180px] text-gray-600">{t.description}</td>
-                            <td className="p-2 text-center font-mono text-green-700" dir="ltr">{num(t.credit) ? fmt(num(t.credit)) : '-'}</td>
-                            <td className="p-2 text-center font-mono text-red-600" dir="ltr">{num(t.debit) ? fmt(num(t.debit)) : '-'}</td>
-                          </tr>
-                        ))}
+                        {detailGrouped.map(row => {
+                          const renderRow = (t: any, nested: boolean, rn?: string) => (
+                            <tr key={t.id} className={nested ? 'bg-amber-100 border-r-[10px] border-amber-500' : ''}>
+                              <td className="p-2 whitespace-nowrap font-mono text-[11px]">{String(t.date || '').slice(0, 16)}</td>
+                              <td className="p-2 whitespace-nowrap font-bold">{typeLabel(t)}</td>
+                              <td className="p-2 whitespace-nowrap">{partyOf(t) || '-'}</td>
+                              <td className="p-2 whitespace-nowrap font-mono text-brand-700">{t.invoiceNumber ? `#${String(t.invoiceNumber).replace(/^#/, '')}` : '-'}</td>
+                              <td className="p-2 min-w-[180px] text-gray-600">{nested && <span className="bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded ml-1">ضمن عهدة {rn}</span>}{t.description}</td>
+                              <td className="p-2 text-center font-mono text-green-700" dir="ltr">{num(t.credit) ? fmt(num(t.credit)) : '-'}</td>
+                              <td className="p-2 text-center font-mono text-red-600" dir="ltr">{num(t.debit) ? fmt(num(t.debit)) : '-'}</td>
+                            </tr>
+                          );
+                          if (row.kind === 'row') return renderRow(row.t, false);
+                          const open = openG.has(row.key); const rn = row.route?.distributorName || '';
+                          const toggle = () => setOpenG(prev => { const n = new Set(prev); if (n.has(row.key)) n.delete(row.key); else n.add(row.key); return n; });
+                          return (
+                            <React.Fragment key={'g_' + row.key}>
+                              <tr className="bg-amber-50 hover:bg-amber-100 cursor-pointer" onClick={toggle}>
+                                <td className="p-2 whitespace-nowrap font-mono text-[11px]">{String(row.first.date || '').slice(0, 16)}</td>
+                                <td className="p-2 whitespace-nowrap font-bold"><span className="bg-amber-200 text-amber-900 text-[10px] font-black px-1.5 py-0.5 rounded border border-amber-300">عهدة</span></td>
+                                <td className="p-2 whitespace-nowrap font-black">{rn}</td>
+                                <td className="p-2 whitespace-nowrap text-gray-500">{row.members.length} عملية</td>
+                                <td className="p-2 text-[11px] font-bold text-amber-800">{open ? '▲ إخفاء التفاصيل' : '▼ اضغط للتفاصيل'}</td>
+                                <td className="p-2 text-center font-mono font-black text-green-700" dir="ltr">{row.credit ? fmt(row.credit) : '-'}</td>
+                                <td className="p-2 text-center font-mono font-black text-red-600" dir="ltr">{row.debit ? fmt(row.debit) : '-'}</td>
+                              </tr>
+                              {open && row.members.map((m: any) => renderRow(m, true, rn))}
+                              {open && <tr className="bg-amber-200"><td colSpan={5} className="p-1.5 text-xs font-black text-amber-900 border-r-[10px] border-amber-500">▲ نهاية عهدة {rn} ({row.members.length} عملية)</td><td className="p-1.5 text-center font-mono font-black text-green-800" dir="ltr">{row.credit ? fmt(row.credit) : '-'}</td><td className="p-1.5 text-center font-mono font-black text-red-700" dir="ltr">{row.debit ? fmt(row.debit) : '-'}</td></tr>}
+                            </React.Fragment>
+                          );
+                        })}
                         {detailShown.length === 0 && <tr><td colSpan={7} className="p-4 text-center text-gray-400 font-bold">مفيش حركات</td></tr>}
                       </tbody>
                     </table>

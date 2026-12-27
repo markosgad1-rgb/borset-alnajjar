@@ -1,5 +1,6 @@
 import { inBusinessRange, businessWindowLabel, entryMs, currentBusinessDay } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { buildRouteLookup, groupRouteRows } from '../utils/routeGroups';
 import { customerKind } from '../utils/customerType';
 import { useERP, boxFields, boxOfTx, TreasuryBox } from '../context/ERPContext';
 import { 
@@ -412,20 +413,11 @@ export const Treasury: React.FC = () => {
   // ===== تجميع حركات عهد الموزعين في سطر واحد (عرض بس — مفيش أي تغيير في الأرصدة ولا في الحركات نفسها) =====
   const [groupRoutes, setGroupRoutes] = useState(true);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
-  const routeLookup = useMemo(() => {
-    const rsById = new Map<string, any>(); const rsByInv = new Map<string, any>();
-    ((__routeSales || []) as any[]).forEach(s => { rsById.set(String(s.id), s); if (s.invoiceId) rsByInv.set(String(s.invoiceId), s); });
-    const rById = new Map<string, any>(); ((__routes || []) as any[]).forEach(r => rById.set(String(r.id), r));
-    return { rsById, rsByInv, rById };
-  }, [__routes, __routeSales]);
-  const routeOfTx = (t: any): any | null => {
-    const rs = (t.routeSaleId && routeLookup.rsById.get(String(t.routeSaleId))) || (t.invoiceNumber && routeLookup.rsByInv.get(String(t.invoiceNumber))) || null;
-    return rs ? (routeLookup.rById.get(String(rs.routeId)) || null) : null;
-  };
-  const renderTxRow = (t: any, nested: boolean) => {
+  const routeLookup = useMemo(() => buildRouteLookup(__routes, __routeSales), [__routes, __routeSales]);
+  const renderTxRow = (t: any, nested: boolean, routeName?: string) => {
     const bId = t.branchId || 'MARG';
     return (
-                    <tr key={t.id} className={`hover:bg-gray-50 transition-colors ${nested ? 'bg-amber-50/30 border-r-4 border-amber-300' : ''}`}>
+                    <tr key={t.id} className={`hover:bg-gray-50 transition-colors ${nested ? 'bg-amber-100 border-r-[10px] border-amber-500' : ''}`}>
                       <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{t.date}{(() => { if (/\d{2}:\d{2}/.test(String(t.date || ''))) return null; const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = typeof t.timestamp === 'number' ? t.timestamp : (m ? Number(m[1]) : 0); return n > 1.4e12 && n < 4e12 ? <div className="text-[10px] text-gray-400">{new Date(n).toLocaleTimeString('en-GB')}</div> : null; })()}</td>
                       <td className="p-3.5">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
@@ -448,6 +440,7 @@ export const Treasury: React.FC = () => {
                               تحصيل
                             </span>
                           ) : null}
+                          {nested && <span className="bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded shrink-0">ضمن عهدة {routeName}</span>}
                           <span>{t.description}</span>
                         </div>
                       </td>
@@ -465,23 +458,7 @@ export const Treasury: React.FC = () => {
     );
   };
 
-  const logRows = useMemo(() => {
-    if (!groupRoutes) return sortedTransactions.map((t: any) => ({ kind: 'row' as const, t }));
-    const groups = new Map<string, any[]>();
-    const keyOf = (t: any) => { const r = routeOfTx(t); return r ? `${r.id}|${t.branchId || 'MARG'}|${t.subId || ''}|${t.paymentMethod || 'CASH'}` : null; };
-    sortedTransactions.forEach((t: any) => { const k = keyOf(t); if (k) { const a = groups.get(k) || []; a.push(t); groups.set(k, a); } });
-    const out: any[] = []; const done = new Set<string>();
-    sortedTransactions.forEach((t: any) => {
-      const k = keyOf(t);
-      if (!k || (groups.get(k) || []).length < 2) { out.push({ kind: 'row', t }); return; }
-      if (done.has(k)) return; done.add(k);
-      const members = groups.get(k)!; const r = routeOfTx(t);
-      const credit = members.reduce((a, x) => a + (Number(x.credit) || (x.type === 'INCOME' ? Number(x.amount) || 0 : 0)), 0);
-      const debit = members.reduce((a, x) => a + (Number(x.debit) || (x.type === 'EXPENSE' ? Number(x.amount) || 0 : 0)), 0);
-      out.push({ kind: 'group', key: k, first: t, members, route: r, credit, debit });
-    });
-    return out;
-  }, [sortedTransactions, groupRoutes, routeLookup]);
+  const logRows = useMemo(() => groupRouteRows(sortedTransactions as any[], routeLookup, groupRoutes), [sortedTransactions, groupRoutes, routeLookup]);
   const hiddenBeforeClose = allSortedTransactions.length - sortedTransactions.length;
 
   const shownTotals = useMemo(() => {
@@ -1128,7 +1105,8 @@ export const Treasury: React.FC = () => {
                           <td className="p-3.5 font-black text-green-700 font-mono">{g.credit > 0 ? `${g.credit.toLocaleString()} ج.م` : '-'}</td>
                           <td className="p-3.5 font-black text-red-600 font-mono">{g.debit > 0 ? `${g.debit.toLocaleString()} ج.م` : '-'}</td>
                         </tr>
-                        {open && g.members.map((m: any) => renderTxRow(m, true))}
+                        {open && g.members.map((m: any) => renderTxRow(m, true, g.route?.distributorName || ''))}
+                        {open && <tr className="bg-amber-200"><td colSpan={4} className="p-2 text-xs font-black text-amber-900 border-r-[10px] border-amber-500">▲ نهاية عهدة {g.route?.distributorName || ''} ({g.members.length} عملية)</td><td className="p-2 font-black text-green-800 font-mono">{g.credit > 0 ? `${g.credit.toLocaleString()} ج.م` : '-'}</td><td className="p-2 font-black text-red-700 font-mono">{g.debit > 0 ? `${g.debit.toLocaleString()} ج.م` : '-'}</td></tr>}
                       </React.Fragment>
                     );
                   }
@@ -1146,6 +1124,8 @@ export const Treasury: React.FC = () => {
           companyLogo={companyLogo || undefined}
           treasury={treasury as any[]}
           invoices={invoices as any[]}
+          routes={__routes as any[]}
+          routeSales={__routeSales as any[]}
           initialBranch={selectedBranchFilter as any}
           onClose={() => setShowAccountsPanel(false)}
           onShowInLog={(method, branch, from, to) => {
