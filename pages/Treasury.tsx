@@ -49,7 +49,7 @@ export const Treasury: React.FC = () => {
     gratuityStart,
     customers: allCustomersForCheck
   } = useERP();
-  const { userScope } = useERP() as any;
+  const { userScope, routes: __routes, routeSales: __routeSales } = useERP() as any;
   // الخزن اللي المستخدم يقدر يشوفها (صلاحيات الخزن). باقي الصفحة بتشتغل على الحركات المسموحة بس
   const visMain = canViewBox(currentUser, 'MAIN');
   const visMg = canViewBox(currentUser, 'MG');
@@ -408,6 +408,80 @@ export const Treasury: React.FC = () => {
       return creationMs(t) >= cut.ms;
     });
   }, [allSortedTransactions, sinceCloseActive, closeCuts]);
+
+  // ===== تجميع حركات عهد الموزعين في سطر واحد (عرض بس — مفيش أي تغيير في الأرصدة ولا في الحركات نفسها) =====
+  const [groupRoutes, setGroupRoutes] = useState(true);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const routeLookup = useMemo(() => {
+    const rsById = new Map<string, any>(); const rsByInv = new Map<string, any>();
+    ((__routeSales || []) as any[]).forEach(s => { rsById.set(String(s.id), s); if (s.invoiceId) rsByInv.set(String(s.invoiceId), s); });
+    const rById = new Map<string, any>(); ((__routes || []) as any[]).forEach(r => rById.set(String(r.id), r));
+    return { rsById, rsByInv, rById };
+  }, [__routes, __routeSales]);
+  const routeOfTx = (t: any): any | null => {
+    const rs = (t.routeSaleId && routeLookup.rsById.get(String(t.routeSaleId))) || (t.invoiceNumber && routeLookup.rsByInv.get(String(t.invoiceNumber))) || null;
+    return rs ? (routeLookup.rById.get(String(rs.routeId)) || null) : null;
+  };
+  const renderTxRow = (t: any, nested: boolean) => {
+    const bId = t.branchId || 'MARG';
+    return (
+                    <tr key={t.id} className={`hover:bg-gray-50 transition-colors ${nested ? 'bg-amber-50/30 border-r-4 border-amber-300' : ''}`}>
+                      <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{t.date}{(() => { if (/\d{2}:\d{2}/.test(String(t.date || ''))) return null; const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = typeof t.timestamp === 'number' ? t.timestamp : (m ? Number(m[1]) : 0); return n > 1.4e12 && n < 4e12 ? <div className="text-[10px] text-gray-400">{new Date(n).toLocaleTimeString('en-GB')}</div> : null; })()}</td>
+                      <td className="p-3.5">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
+                          bId === 'NOZHA'
+                            ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                            : 'bg-blue-100 text-blue-800 border border-blue-200'
+                        }`}>
+                          <Building size={11} /> {bId === 'NOZHA' ? 'النزهة' : 'الرئيسية'}
+                        </span>
+                      </td>
+                      <td className="p-3.5">
+                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded border ${getMethodColor(t.paymentMethod)}`}>
+                            {getMethodLabel(t.paymentMethod)}
+                        </span>
+                      </td>
+                      <td className="p-3.5 text-gray-800 font-medium">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {t.source === 'COLLECTION' || t.description?.includes('تحصيل') ? (
+                            <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
+                              تحصيل
+                            </span>
+                          ) : null}
+                          <span>{t.description}</span>
+                        </div>
+                      </td>
+                      <td className="p-3.5 font-bold text-green-600 font-mono">
+                        {(t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE')) 
+                          ? `${(t.credit || t.amount || 0).toLocaleString()} ج.م` 
+                          : '-'}
+                      </td>
+                      <td className="p-3.5 font-bold text-red-500 font-mono">
+                        {(t.debit > 0 || t.type === 'EXPENSE') 
+                          ? `${(t.debit || (t.type === 'EXPENSE' ? t.amount : 0) || 0).toLocaleString()} ج.م` 
+                          : '-'}
+                      </td>
+                    </tr>
+    );
+  };
+
+  const logRows = useMemo(() => {
+    if (!groupRoutes) return sortedTransactions.map((t: any) => ({ kind: 'row' as const, t }));
+    const groups = new Map<string, any[]>();
+    const keyOf = (t: any) => { const r = routeOfTx(t); return r ? `${r.id}|${t.branchId || 'MARG'}|${t.subId || ''}|${t.paymentMethod || 'CASH'}` : null; };
+    sortedTransactions.forEach((t: any) => { const k = keyOf(t); if (k) { const a = groups.get(k) || []; a.push(t); groups.set(k, a); } });
+    const out: any[] = []; const done = new Set<string>();
+    sortedTransactions.forEach((t: any) => {
+      const k = keyOf(t);
+      if (!k || (groups.get(k) || []).length < 2) { out.push({ kind: 'row', t }); return; }
+      if (done.has(k)) return; done.add(k);
+      const members = groups.get(k)!; const r = routeOfTx(t);
+      const credit = members.reduce((a, x) => a + (Number(x.credit) || (x.type === 'INCOME' ? Number(x.amount) || 0 : 0)), 0);
+      const debit = members.reduce((a, x) => a + (Number(x.debit) || (x.type === 'EXPENSE' ? Number(x.amount) || 0 : 0)), 0);
+      out.push({ kind: 'group', key: k, first: t, members, route: r, credit, debit });
+    });
+    return out;
+  }, [sortedTransactions, groupRoutes, routeLookup]);
   const hiddenBeforeClose = allSortedTransactions.length - sortedTransactions.length;
 
   const shownTotals = useMemo(() => {
@@ -1021,6 +1095,7 @@ export const Treasury: React.FC = () => {
           </div>
         </div>
 
+        <div className="px-3 pt-2 flex items-center gap-2 text-xs"><label className="flex items-center gap-1.5 font-bold text-gray-700 cursor-pointer"><input type="checkbox" checked={groupRoutes} onChange={e => setGroupRoutes(e.target.checked)} /> تجميع عمليات عهد الموزعين في سطر واحد (اضغط على السطر للتفاصيل)</label></div>
         <div className="overflow-x-auto">
           {sortedTransactions.length === 0 ? (
             <div className="p-8 text-center text-gray-400">
@@ -1039,47 +1114,25 @@ export const Treasury: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {sortedTransactions.map((t) => {
-                  const bId = t.branchId || 'MARG';
-                  return (
-                    <tr key={t.id} className="hover:bg-gray-50 transition-colors">
-                      <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{t.date}{(() => { if (/\d{2}:\d{2}/.test(String(t.date || ''))) return null; const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = typeof t.timestamp === 'number' ? t.timestamp : (m ? Number(m[1]) : 0); return n > 1.4e12 && n < 4e12 ? <div className="text-[10px] text-gray-400">{new Date(n).toLocaleTimeString('en-GB')}</div> : null; })()}</td>
-                      <td className="p-3.5">
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
-                          bId === 'NOZHA'
-                            ? 'bg-purple-100 text-purple-800 border border-purple-200'
-                            : 'bg-blue-100 text-blue-800 border border-blue-200'
-                        }`}>
-                          <Building size={11} /> {bId === 'NOZHA' ? 'النزهة' : 'الرئيسية'}
-                        </span>
-                      </td>
-                      <td className="p-3.5">
-                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded border ${getMethodColor(t.paymentMethod)}`}>
-                            {getMethodLabel(t.paymentMethod)}
-                        </span>
-                      </td>
-                      <td className="p-3.5 text-gray-800 font-medium">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {t.source === 'COLLECTION' || t.description?.includes('تحصيل') ? (
-                            <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
-                              تحصيل
-                            </span>
-                          ) : null}
-                          <span>{t.description}</span>
-                        </div>
-                      </td>
-                      <td className="p-3.5 font-bold text-green-600 font-mono">
-                        {(t.credit > 0 || t.type === 'INCOME' || (t.amount && t.amount > 0 && t.type !== 'EXPENSE')) 
-                          ? `${(t.credit || t.amount || 0).toLocaleString()} ج.م` 
-                          : '-'}
-                      </td>
-                      <td className="p-3.5 font-bold text-red-500 font-mono">
-                        {(t.debit > 0 || t.type === 'EXPENSE') 
-                          ? `${(t.debit || (t.type === 'EXPENSE' ? t.amount : 0) || 0).toLocaleString()} ج.م` 
-                          : '-'}
-                      </td>
-                    </tr>
-                  );
+                {logRows.map((row: any) => {
+                  if (row.kind === 'group') {
+                    const g = row; const t0 = g.first; const bId = t0.branchId || 'MARG'; const open = openGroups.has(g.key);
+                    const toggle = () => setOpenGroups(prev => { const n = new Set(prev); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n; });
+                    return (
+                      <React.Fragment key={'g_' + g.key}>
+                        <tr className="bg-amber-50/70 hover:bg-amber-100/70 cursor-pointer transition-colors" onClick={toggle}>
+                          <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{String(t0.date || '').slice(0, 10)}</td>
+                          <td className="p-3.5"><span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${bId === 'NOZHA' ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-blue-100 text-blue-800 border border-blue-200'}`}><Building size={11} /> {bId === 'NOZHA' ? 'النزهة' : 'الرئيسية'}</span></td>
+                          <td className="p-3.5"><span className={`text-[11px] font-bold px-2 py-0.5 rounded border ${getMethodColor(t0.paymentMethod)}`}>{getMethodLabel(t0.paymentMethod)}</span></td>
+                          <td className="p-3.5 text-gray-800 font-bold"><span className="bg-amber-200 text-amber-900 text-[10px] font-black px-1.5 py-0.5 rounded border border-amber-300 ml-1.5">عهدة</span>{g.route?.distributorName || ''} — {g.members.length} عملية <span className="text-[11px] text-amber-800 font-bold mr-1">{open ? '▲ إخفاء التفاصيل' : '▼ اضغط للتفاصيل'}</span></td>
+                          <td className="p-3.5 font-black text-green-700 font-mono">{g.credit > 0 ? `${g.credit.toLocaleString()} ج.م` : '-'}</td>
+                          <td className="p-3.5 font-black text-red-600 font-mono">{g.debit > 0 ? `${g.debit.toLocaleString()} ج.م` : '-'}</td>
+                        </tr>
+                        {open && g.members.map((m: any) => renderTxRow(m, true))}
+                      </React.Fragment>
+                    );
+                  }
+                  return renderTxRow(row.t, false);
                 })}
               </tbody>
             </table>

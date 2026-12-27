@@ -22,8 +22,11 @@ export const TreasuryBoxSelect: React.FC<{
   restricted: boolean;    // مستخدم مقيَّد على فرع
   restrictedBranch?: string | null;
   forcedSub?: boolean;
+  forced?: 'MG' | 'WS' | null;   // خزنة إجبارية للمستخدم (عملاء المرج)
   className?: string;
-}> = ({ value, onChange, user, canSub, restricted, restrictedBranch, forcedSub, className }) => {
+}> = ({ value, onChange, user, canSub, restricted, restrictedBranch, forcedSub, forced, className }) => {
+  if (forced === 'MG') return <div className="text-sm font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-3">بينزل في خزنة المرج تلقائيًا (عملاء المرج).</div>;
+  if (forced === 'WS') return <div className="text-sm font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-3">بينزل في الخزنة الفرعية للمرج تلقائيًا (عملاء المرج).</div>;
   if (forcedSub) return <div className="text-sm font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-3">بينزل في الخزنة الفرعية للمرج تلقائيًا.</div>;
   const list = boxChoiceList(user, canSub, restricted, restrictedBranch);
   if (restricted && !canSub) return null;

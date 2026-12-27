@@ -1,5 +1,5 @@
 import { EditEntryModal } from '../components/EditEntryModal';
-import { canDo as __canDoEdit, isFullAdmin as __isAdminC } from '../utils/permissions';
+import { canDo as __canDoEdit, isFullAdmin as __isAdminC, forcedBoxOf } from '../utils/permissions';
 import { businessKey, currentBusinessDay, inBusinessRange, businessWindowLabel } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useERP } from '../context/ERPContext';
@@ -17,6 +17,7 @@ export const Collections: React.FC = () => {
   // اختيار الخزنة (رئيسية / فرعية) لمن عنده الصلاحية. اللي عليه «بالإجبار» بيتسجّل في الفرعية تلقائي
   const canChooseSub = __canDoEdit(__meC, 'treasury.subChoose');
   const forcedSub = !__isAdminC(__meC) && __canDoEdit(__meC, 'treasury.subOnly');
+  const forcedBox = forcedBoxOf(__meC);
   const [colBoxSel, setColBoxSel] = useState<BoxChoice>('');
   const { notify, dialog } = useDialog();
   const canEditEntry = __canDoEdit(__meC, 'treasury.editEntry');
@@ -275,7 +276,7 @@ export const Collections: React.FC = () => {
     }
     {
       const cW = customerPool.find(c => c.code.toLowerCase() === formData.customerCode.trim().toLowerCase());
-      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !forcedSub && !colBoxSel && (!userScope.restricted || canChooseSub) && boxChoiceList(__meC, canChooseSub, !!userScope.restricted, userScope.branch).length > 1) {
+      if (cW && isWholesale(cW) && (cW.branchId || 'MARG') === 'MARG' && !crossBranch && !forcedSub && !forcedBox && !colBoxSel && (!userScope.restricted || canChooseSub) && boxChoiceList(__meC, canChooseSub, !!userScope.restricted, userScope.branch).length > 1) {
         notify('ده عميل جملة: اختار الخزنة اللي هتستلم التحصيل.');
         return;
       }
@@ -291,7 +292,7 @@ export const Collections: React.FC = () => {
         paymentMethod: formData.paymentMethod,
         notes: formData.notes?.trim() || undefined,
         ...(crossBranch ? { crossBranch: true, branchId: selectedBranch } : {}),
-        ...(!forcedSub && colBoxSel ? { box: colBoxSel } : {})
+        ...(!forcedSub && !forcedBox && colBoxSel ? { box: colBoxSel } : {})
       });
 
       // Immediate Form Reset
@@ -551,8 +552,8 @@ export const Collections: React.FC = () => {
 
             <div className="pt-4 border-t">
               <label className="block text-sm font-bold text-gray-700 mb-2">الخزنة اللي هيتسجّل فيها التحصيل</label>
-              <TreasuryBoxSelect user={__meC} value={colBoxSel} onChange={setColBoxSel} canSub={canChooseSub} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} forcedSub={forcedSub} />
-              {!forcedSub && <p className="text-[11px] text-gray-500 mt-1">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · عميل النزهة ← خزنة النزهة.</p>}
+              <TreasuryBoxSelect user={__meC} value={colBoxSel} onChange={setColBoxSel} canSub={canChooseSub} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} forcedSub={forcedSub} forced={forcedBox} />
+              {!forcedSub && !forcedBox && <p className="text-[11px] text-gray-500 mt-1">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · عميل النزهة ← خزنة النزهة.</p>}
             </div>
 
             {/* Payment Details Section */}

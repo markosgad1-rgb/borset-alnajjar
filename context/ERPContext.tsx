@@ -24,7 +24,7 @@ import { getDocsFromServer as fsGetDocsFromServer, getDocFromServer as fsGetDocF
 import { logEvent, setAuditUser, runAsSystem, logOp, quietOps, opMoney, opPm, opBranch, opChange, opItemLines, opItemDiff } from '../utils/auditLog';
 import { checkDevice, watchDevice, startHeartbeat } from '../utils/deviceGuard';
 import { planForeignRepair, RepairInput } from '../utils/invoiceRepair';
-import { canDo, getPermLabel, canFeature, isFullAdmin, boxDenied, canTreasuryAct } from '../utils/permissions';
+import { canDo, getPermLabel, canFeature, isFullAdmin, boxDenied, canTreasuryAct, forcedBoxOf } from '../utils/permissions';
 import { customerKind } from '../utils/customerType';
 import { businessKey, currentBusinessDay } from '../utils/businessDay';
 import { invoiceTotalQty } from '../utils/invoiceQty';
@@ -3034,7 +3034,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       return want === 'MAIN' ? defaultBox(branchId, customerKind(currentCustomer)) : want;
     })();
-    const invBoxFinal: TreasuryBox = (invoiceData as any).skipBoxClamp ? invBox : clampBox(currentUser, invBox, branchId, customerKind(currentCustomer));
+    const __forcedI = forcedBoxOf(currentUser);
+    const invBoxPre: TreasuryBox = (__forcedI && branchId === 'MARG' && !(scX.restricted && scX.branch !== 'MARG')) ? __forcedI : invBox;
+    const invBoxFinal: TreasuryBox = (invoiceData as any).skipBoxClamp ? invBoxPre : clampBox(currentUser, invBoxPre, branchId, customerKind(currentCustomer));
     const area = crossOk
       ? ((scX.restricted && scX.areas.length ? scX.areas[0] : '') || invoiceData.area || defaultAreaOf(branchId))
       : (invoiceData.area || currentCustomer?.area || defaultAreaOf(branchId));
@@ -4253,7 +4255,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const forceSub = !!data.subForce || (!data.forceMain && ((!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly') && colTargetBranch === 'MARG') || (!!data.sub && canDo(currentUser, 'treasury.subChoose')) || (data.box === 'WS' && canDo(currentUser, 'treasury.subChoose'))));
     const scC = getUserScope(currentUser);
     // الخزنة النهائية: الفرعية لو مفروضة، وإلا المختارة (النزهة للمقيَّد على المرج ممنوعة)، وإلا الافتراضي حسب فرع التحصيل
-    const colBox: TreasuryBox = forceSub ? 'WS' : (() => {
+    const __forcedC = forcedBoxOf(currentUser);
+    // خزنة إجبارية = خزنة المرج: تحصيل عملاء المرج بس ينزل خزنة المرج (التحصيل من عهدة الموزع بيتحكم فيه الاعتماد نفسه)
+    const forceMg = !forceSub && __forcedC === 'MG' && colTargetBranch === 'MARG';
+    const colBox: TreasuryBox = forceSub ? 'WS' : forceMg ? 'MG' : (() => {
       const rawBox = (() => {
       const tb: BranchId = (colBranchOverride || customer?.branchId || 'MARG') as BranchId;
       let b: TreasuryBox = (data.box && data.box !== 'MAIN' && data.box !== 'WS') ? data.box : defaultBox(tb, customerKind(customer));
@@ -4368,6 +4373,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const scT2 = getUserScope(currentUser);
             let b: TreasuryBox = (data.box && data.box !== 'MAIN') ? data.box : defaultBox(branchId, customerKind(c));
             if (b === 'WS' && !canDo(currentUser, 'treasury.subChoose') && !(!isFullAdmin(currentUser) && canDo(currentUser, 'treasury.subOnly'))) b = defaultBox(branchId, customerKind(c));
+            { const fb = forcedBoxOf(currentUser); if (fb && branchId === 'MARG' && !(scT2.restricted && scT2.branch !== 'MARG')) b = fb; }
             if (scT2.restricted) b = scT2.branch === 'NOZHA' ? 'NOZHA' : (b === 'NOZHA' ? 'MG' : b);
             b = clampBox(currentUser, b, branchId, customerKind(c));
             const f = boxFields(b, branchId); branchId = f.branchId; boxSub = f.subId;

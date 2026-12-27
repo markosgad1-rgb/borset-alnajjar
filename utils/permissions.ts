@@ -105,7 +105,8 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('treasury.gratuity', 'إكرامية العمال (بند 116): رؤية الرصيد والتفاصيل وصرفها ومسح الرصيد', () => false),
     ac('treasury.subView', 'رؤية الخزنة الفرعية (الكارت ورصيدها وحركاتها) في صفحة الخزنة', () => false),
     ac('treasury.subChoose', 'اختيار الخزنة (رئيسية / فرعية) عند التحصيل في صفحة التحصيل', () => false),
-    ac('treasury.subOnly', 'كل تحصيلات المستخدم تنزل في الخزنة الفرعية (خزنة المرج) بالإجبار', () => false),
+    ac('treasury.subOnly', 'خزنة إجبارية: كل تحصيلات ودفعات واعتمادات المستخدم (عملاء المرج) تنزل في الخزنة الفرعية للمرج', () => false),
+    ac('treasury.mgOnly', 'خزنة إجبارية: كل تحصيلات ودفعات واعتمادات المستخدم (عملاء المرج) تنزل في خزنة المرج', () => false),
     ac('treasury.close', 'إقفال الخزنة وبدء يوم جديد برصيد افتتاحي (من غير مسح سجلات)', () => false),
   ]},
   { title: 'الحضور والانصراف', items: [
@@ -165,6 +166,14 @@ export const canDo = (user: Partial<User> | null | undefined, key: string): bool
   if (!user) return false;
   if (isFullAdmin(user)) return true;
   return permValue(user.permissions, key);
+};
+
+/** الخزنة الإجبارية للمستخدم (عملاء المرج بس): 'WS' = الفرعية، 'MG' = خزنة المرج، null = بدون إجبار. الأدمن مبيتجبرش. لو الاتنين متعلّمين الفرعية هي الأقوى (زي السلوك القديم). */
+export const forcedBoxOf = (user: Partial<User> | null | undefined): 'MG' | 'WS' | null => {
+  if (!user || isFullAdmin(user)) return null;
+  if (permValue(user.permissions, 'treasury.subOnly')) return 'WS';
+  if (permValue(user.permissions, 'treasury.mgOnly')) return 'MG';
+  return null;
 };
 
 /** مزايا اختيارية: مفيش أحد غير الأدمن الأساسي بيشوفها إلا لو اتفعّلت له صراحةً */

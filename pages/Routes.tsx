@@ -6,7 +6,7 @@ import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Tras
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas, routeAreasOf } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
 import { DistSalesReport } from './DistSalesReport';
-import { canDo, isFullAdmin } from '../utils/permissions';
+import { canDo, isFullAdmin, forcedBoxOf } from '../utils/permissions';
 import type { RouteSettlementOptions } from '../utils/printTemplates';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { printRouteSettlement, shareRouteSettlementViaWhatsApp, downloadRouteSettlementPdf, getRouteSettlementFileName } from '../utils/whatsapp';
@@ -628,7 +628,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     // الخزنة اللي هيتحصّل فيها عند الاعتماد (عهد المرج بس): الافتراضي = الرئيسية لكل الفلوس
     const [payTo, setPayTo] = useState<'MAIN' | 'SUB' | 'MG'>('MAIN');
     const canPickTreasury = r.branchId === 'MARG' && canDo(erp.currentUser, 'treasury.subChoose');
-    const payToEff: 'MAIN' | 'SUB' | 'MG' = canPickTreasury ? payTo : 'MAIN';
+    // خزنة إجبارية للمستخدم (من صلاحياته): بتتفرض على اعتماد عهد المرج ومبتتغيّرش من هنا
+    const forcedPay = r.branchId === 'MARG' ? forcedBoxOf(erp.currentUser) : null;
+    const payToEff: 'MAIN' | 'SUB' | 'MG' = forcedPay ? (forcedPay === 'WS' ? 'SUB' : 'MG') : (canPickTreasury ? payTo : 'MAIN');
     const payToLabel = r.branchId !== 'MARG' ? '' : payToEff === 'SUB' ? 'الخزنة الفرعية للمرج (كل الدفعات والتحصيلات)' : payToEff === 'MG' ? 'خزنة المرج (كل الدفعات والتحصيلات)' : 'تلقائي حسب نوع العميل';
     const busyIds = useRef<Set<string>>(new Set());
     const approve = async (list: RouteSale[]) => {
@@ -978,7 +980,10 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-brand-50">
             <ClipboardList size={16} />
             <span className="font-bold text-brand-900 text-sm">فواتير {r.distributorName} ({sales.length}) — غير معتمدة {drafts.length} · معتمدة {sales.length - drafts.length}</span>
-            {canApprove && canWrite && drafts.length > 0 && canPickTreasury && (
+            {canApprove && canWrite && drafts.length > 0 && forcedPay && (
+              <span className="mr-auto text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg px-2 py-1">الدفعات والتحصيل بتنزل في: {forcedPay === 'WS' ? 'الخزنة الفرعية للمرج' : 'خزنة المرج'} (إجباري)</span>
+            )}
+            {canApprove && canWrite && drafts.length > 0 && canPickTreasury && !forcedPay && (
               <label className="mr-auto flex items-center gap-1 text-[11px] font-bold text-gray-700">الدفعات والتحصيل تنزل في:
                 <select value={payTo} onChange={e => setPayTo(e.target.value as any)} disabled={approving} className="border rounded-lg px-2 py-1 text-xs bg-white">
                   <option value="MAIN">تلقائي (حسب نوع العميل)</option>
@@ -988,7 +993,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
               </label>
             )}
             {canApprove && canWrite && drafts.length > 0 && (
-              <button onClick={() => approve(drafts)} disabled={approving} className={`${canPickTreasury ? "" : "mr-auto "}flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold`}><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل الفواتير (${drafts.length})`}</button>
+              <button onClick={() => approve(drafts)} disabled={approving} className={`${(canPickTreasury || forcedPay) ? "" : "mr-auto "}flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold`}><CheckCircle2 size={14} />{approving ? progress : `اعتماد كل الفواتير (${drafts.length})`}</button>
             )}
             {!canApprove && drafts.length > 0 && <span className="mr-auto text-[11px] text-gray-500">الاعتماد من المدير</span>}
           </div>
