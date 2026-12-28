@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, Building, Wallet } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
 import { entryMs, inBusinessRange } from '../utils/businessDay';
+import { buildRouteLookup, groupRouteRows } from '../utils/routeGroups';
 
 const PM: Record<string, string> = {
   CASH: 'خزنة كاش', BANK_AHLY: 'البنك الأهلي', BANK_MISR: 'بنك مصر', VF_CASH_AYMAN: 'فودافون أيمن',
@@ -17,7 +18,7 @@ const creationMs = (t: any): number => {
 };
 
 export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () => void; subKey?: string; title?: string }> = ({ onClose, onCloseDay, subKey = 'WS', title = 'الخزنة الفرعية للمرج' }) => {
-  const { treasury } = useERP() as any;
+  const { treasury, routes: __rts, routeSales: __rss } = useERP() as any;
   const subTxs = useMemo(() => (treasury as any[]).filter(t => (t.subId || '') === subKey), [treasury, subKey]);
 
   const [search, setSearch] = useState('');
@@ -26,6 +27,9 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
   const [pmFilter, setPmFilter] = useState<'ALL' | string>('ALL');
   const [op, setOp] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [sinceClose, setSinceClose] = useState(true);
+  const [groupR, setGroupR] = useState(true);
+  const [openG, setOpenG] = useState<Set<string>>(new Set());
+  const routeLk = useMemo(() => buildRouteLookup(__rts, __rss), [__rts, __rss]);
 
   const balances = useMemo(() => {
     const m: Record<string, number> = {};
@@ -79,6 +83,8 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
     return { inc, out };
   }, [rows]);
 
+  const grouped = useMemo(() => groupRouteRows(rows as any[], routeLk, groupR), [rows, routeLk, groupR]);
+
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-y-auto p-3" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-5xl my-4" onClick={e => e.stopPropagation()}>
@@ -121,6 +127,7 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
             <div className="text-xs"><button type="button" onClick={() => setSinceClose(true)} className="font-bold underline text-teal-700">الرجوع للعرض من آخر إقفال</button></div>
           )}
 
+          <div className="flex items-center"><label className="flex items-center gap-1.5 text-xs font-bold text-gray-700 cursor-pointer"><input type="checkbox" checked={groupR} onChange={e => setGroupR(e.target.checked)} /> تجميع عمليات عهد الموزعين في سطر واحد (اضغط على السطر للتفاصيل)</label></div>
           <div className="flex flex-wrap gap-3 text-xs font-bold">
             <span className="text-gray-600">المعروض: {rows.length} حركة</span>
             <span className="text-emerald-700">إجمالي الوارد: {fmt(totals.inc)} ج.م</span>
@@ -135,16 +142,35 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
               </tr></thead>
               <tbody>
                 {rows.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-gray-400">مفيش حركات في {title}</td></tr>}
-                {rows.map(t => {
+                {grouped.map(row => {
+                  const renderRow = (t: any, nested: boolean, rn?: string) => {
                   const ms = creationMs(t);
                   return (
-                    <tr key={t.id} className="border-t align-top">
+                    <tr key={t.id} className={`border-t align-top ${nested ? 'bg-amber-100 border-r-[10px] border-r-amber-500' : ''}`}>
                       <td className="p-2 font-mono text-xs whitespace-nowrap">{String(t.date || '').slice(0, 10)}<div className="text-[10px] text-gray-400">{ms ? new Date(ms).toLocaleTimeString('en-GB') : ''}</div></td>
                       <td className="p-2 text-xs whitespace-nowrap"><span className="bg-gray-100 rounded-full px-2 py-0.5">{PM[t.paymentMethod || 'CASH'] || t.paymentMethod}</span></td>
-                      <td className="p-2 text-xs">{t.description}</td>
+                      <td className="p-2 text-xs">{nested && <span className="bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded ml-1">ضمن عهدة {rn}</span>}{t.description}</td>
                       <td className="p-2 text-center font-mono font-bold text-emerald-700">{Number(t.credit) > 0 ? fmt(t.credit) : '-'}</td>
                       <td className="p-2 text-center font-mono font-bold text-red-600">{Number(t.debit) > 0 ? fmt(t.debit) : '-'}</td>
                     </tr>
+                  );
+                  };
+                  if (row.kind === 'row') return renderRow(row.t, false);
+                  const open = openG.has(row.key); const rn = row.route?.distributorName || '';
+                  const toggle = () => setOpenG(prev => { const n = new Set(prev); if (n.has(row.key)) n.delete(row.key); else n.add(row.key); return n; });
+                  const t0 = row.first; const ms0 = creationMs(t0);
+                  return (
+                    <React.Fragment key={'g_' + row.key}>
+                      <tr className="border-t align-top bg-amber-50 hover:bg-amber-100 cursor-pointer" onClick={toggle}>
+                        <td className="p-2 font-mono text-xs whitespace-nowrap">{String(t0.date || '').slice(0, 10)}<div className="text-[10px] text-gray-400">{ms0 ? new Date(ms0).toLocaleTimeString('en-GB') : ''}</div></td>
+                        <td className="p-2 text-xs whitespace-nowrap"><span className="bg-gray-100 rounded-full px-2 py-0.5">{PM[t0.paymentMethod || 'CASH'] || t0.paymentMethod}</span></td>
+                        <td className="p-2 text-xs font-bold"><span className="bg-amber-200 text-amber-900 text-[10px] font-black px-1.5 py-0.5 rounded border border-amber-300 ml-1">عهدة</span>{rn} — {row.members.length} عملية <span className="text-[11px] text-amber-800 mr-1">{open ? '▲ إخفاء التفاصيل' : '▼ اضغط للتفاصيل'}</span></td>
+                        <td className="p-2 text-center font-mono font-black text-emerald-700">{row.credit > 0 ? fmt(row.credit) : '-'}</td>
+                        <td className="p-2 text-center font-mono font-black text-red-600">{row.debit > 0 ? fmt(row.debit) : '-'}</td>
+                      </tr>
+                      {open && row.members.map((m: any) => renderRow(m, true, rn))}
+                      {open && <tr className="bg-amber-200"><td colSpan={3} className="p-1.5 text-xs font-black text-amber-900 border-r-[10px] border-r-amber-500">▲ نهاية عهدة {rn} ({row.members.length} عملية)</td><td className="p-1.5 text-center font-mono font-black text-emerald-800">{row.credit > 0 ? fmt(row.credit) : '-'}</td><td className="p-1.5 text-center font-mono font-black text-red-700">{row.debit > 0 ? fmt(row.debit) : '-'}</td></tr>}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
