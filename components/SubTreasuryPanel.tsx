@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Building, Wallet } from 'lucide-react';
 import { useERP } from '../context/ERPContext';
-import { entryMs, inBusinessRange } from '../utils/businessDay';
+import { entryMs, inBusinessRange, currentBusinessDayStartMs } from '../utils/businessDay';
 import { buildRouteLookup, groupRouteRows } from '../utils/routeGroups';
 
 const PM: Record<string, string> = {
@@ -50,9 +50,10 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
   }, [subTxs]);
   const hasCuts = Object.keys(cuts).length > 0;
   const filtering = !!(search.trim() || from || to || op !== 'ALL');
-  const useCut = sinceClose && hasCuts && !filtering;
+  const useCut = sinceClose && !filtering;
 
   const isIn = (t: any) => Number(t.credit) > 0;
+  const dayStartMs = useMemo(() => currentBusinessDayStartMs(), []);
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = subTxs.filter(t => {
@@ -62,12 +63,11 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
       if (op === 'OUT' && isIn(t)) return false;
       if (q && !`${t.description || ''} ${t.invoiceNumber || ''} ${t.credit || ''} ${t.debit || ''}`.toLowerCase().includes(q)) return false;
       if (useCut) {
+        // العرض الافتراضي: يوم العمل الحالي (من 8 ص) أو من آخر إقفال لو حصل النهاردة — للعرض فقط
         const cut = cuts[t.paymentMethod || 'CASH'];
-        if (cut) {
-          if (t.source === 'DAY_CLOSE') return false;
-          if (t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
-          return creationMs(t) >= cut.ms;
-        }
+        if (cut && t.source === 'DAY_CLOSE') return false;
+        if (cut && cut.ms >= dayStartMs && t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
+        return creationMs(t) >= Math.max(dayStartMs, cut ? cut.ms : 0);
       }
       return true;
     });
@@ -119,12 +119,12 @@ export const SubTreasuryPanel: React.FC<{ onClose: () => void; onCloseDay?: () =
 
           {useCut && (
             <div className="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 text-amber-900">
-              السجل معروض من آخر إقفال للخزنة الفرعية. الحركات الأقدم مخفية من العرض بس والأرصدة مش متأثرة.
+              السجل معروض ليوم العمل الحالي فقط (من 8 ص)، أو من آخر إقفال لو حصل النهاردة. الحركات الأقدم مخفية من العرض بس والأرصدة مش متأثرة. لعرض أيام تانية اختر من/إلى تاريخ.
               <button type="button" onClick={() => setSinceClose(false)} className="font-bold underline mr-2">عرض كل السجل</button>
             </div>
           )}
-          {!useCut && hasCuts && !filtering && (
-            <div className="text-xs"><button type="button" onClick={() => setSinceClose(true)} className="font-bold underline text-teal-700">الرجوع للعرض من آخر إقفال</button></div>
+          {!useCut && !filtering && (
+            <div className="text-xs"><button type="button" onClick={() => setSinceClose(true)} className="font-bold underline text-teal-700">الرجوع لعرض اليوم الحالي</button></div>
           )}
 
           <div className="flex items-center"><label className="flex items-center gap-1.5 text-xs font-bold text-gray-700 cursor-pointer"><input type="checkbox" checked={groupR} onChange={e => setGroupR(e.target.checked)} /> تجميع عمليات عهد الموزعين في سطر واحد (اضغط على السطر للتفاصيل)</label></div>

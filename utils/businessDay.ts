@@ -73,6 +73,12 @@ export function currentBusinessDay(): string {
   return localDateStr(new Date(Date.now() - BUSINESS_DAY_START_HOUR * 3600 * 1000));
 }
 
+/** بداية يوم العمل الحالي بالمللي ثانية (الساعة 8 صباحاً) — للعرض الافتراضي فقط */
+export function currentBusinessDayStartMs(): number {
+  const [y, m, d] = currentBusinessDay().split('-').map(Number);
+  return new Date(y, m - 1, d, BUSINESS_DAY_START_HOUR, 0, 0, 0).getTime();
+}
+
 /** هل الحركة داخل الفترة من/إلى (كل واحدة اختيارية)؟ */
 export function inBusinessRange(item: any, from?: string, to?: string): boolean {
   if (!from && !to) return true;

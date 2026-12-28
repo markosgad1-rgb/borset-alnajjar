@@ -1,4 +1,4 @@
-import { inBusinessRange, businessWindowLabel, entryMs, currentBusinessDay } from '../utils/businessDay';
+import { inBusinessRange, businessWindowLabel, entryMs, currentBusinessDay, currentBusinessDayStartMs } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { buildRouteLookup, groupRouteRows } from '../utils/routeGroups';
 import { customerKind } from '../utils/customerType';
@@ -398,15 +398,16 @@ export const Treasury: React.FC = () => {
   }, [treasury]);
   const hasCloseCuts = Object.keys(closeCuts).length > 0;
   useEffect(() => { setShowSinceClose(true); }, [lastClose?.groupId]);
-  const sinceCloseActive = showSinceClose && hasCloseCuts && !searchText.trim() && !dateFrom && !dateTo && opFilter === 'ALL';
+  const sinceCloseActive = showSinceClose && !searchText.trim() && !dateFrom && !dateTo && opFilter === 'ALL';
   const sortedTransactions = useMemo(() => {
     if (!sinceCloseActive) return allSortedTransactions;
+    // العرض الافتراضي: يوم العمل الحالي بس (من 8 ص)، أو من آخر إقفال لو الإقفال حصل النهاردة — للعرض فقط
+    const dayStart = currentBusinessDayStartMs();
     return allSortedTransactions.filter((t: any) => {
       const cut = closeCuts[`${t.branchId || 'MARG'}|${t.paymentMethod || 'CASH'}|${t.subId === 'WS' ? 'S' : t.subId === 'MG' ? 'G' : 'M'}`];
-      if (!cut) return true;
-      if (t.source === 'DAY_CLOSE') return false; // حركة الإقفال نفسها بتتخفي من العرض الافتراضي (بتظهر في «عرض كل السجل») عشان السجل يبدأ فاضي بعد الإقفال
-      if (t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
-      return creationMs(t) >= cut.ms;
+      if (cut && t.source === 'DAY_CLOSE') return false; // حركة الإقفال نفسها بتتخفي من العرض الافتراضي (بتظهر في «عرض كل السجل»)
+      if (cut && cut.ms >= dayStart && t.source === 'DAY_OPEN' && t.groupId === cut.groupId) return true;
+      return creationMs(t) >= Math.max(dayStart, cut ? cut.ms : 0);
     });
   }, [allSortedTransactions, sinceCloseActive, closeCuts]);
 
@@ -886,19 +887,19 @@ export const Treasury: React.FC = () => {
           </div>
           {sinceCloseActive && hiddenBeforeClose > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">
-              <span>السجل معروض من آخر إقفال لكل حساب. فيه {hiddenBeforeClose} حركة أقدم (ومعاها حركات الإقفال) مخفية من العرض فقط، والأرصدة مش متأثرة.</span>
+              <span>السجل معروض ليوم العمل الحالي فقط (من 8 ص)، أو من آخر إقفال لو حصل النهاردة. فيه {hiddenBeforeClose} حركة أقدم مخفية من العرض فقط، والأرصدة مش متأثرة.</span>
               <button type="button" onClick={() => setShowSinceClose(false)} className="font-bold underline">عرض كل السجل</button>
-              <span className="text-amber-700">أو اختر تاريخ / ابحث وهتظهر لك الحركات القديمة.</span>
+              <span className="text-amber-700">أو اختر من/إلى تاريخ / ابحث وهتظهر لك الأيام القديمة.</span>
             </div>
           )}
-          {!showSinceClose && hasCloseCuts && !searchText.trim() && !dateFrom && !dateTo && opFilter === 'ALL' && (
+          {!showSinceClose && !searchText.trim() && !dateFrom && !dateTo && opFilter === 'ALL' && (
             <div className="flex items-center gap-2 text-xs text-gray-600">
               <span>معروض كل السجل.</span>
-              <button type="button" onClick={() => setShowSinceClose(true)} className="font-bold underline">الرجوع للعرض من آخر إقفال</button>
+              <button type="button" onClick={() => setShowSinceClose(true)} className="font-bold underline">الرجوع لعرض اليوم الحالي</button>
             </div>
           )}
           <div className="flex flex-wrap gap-3 text-xs font-bold">
-            <span className="text-gray-500">المعروض: {sortedTransactions.length} حركة{sinceCloseActive && hiddenBeforeClose > 0 ? ' (من آخر إقفال)' : ''}</span>
+            <span className="text-gray-500">المعروض: {sortedTransactions.length} حركة{sinceCloseActive && hiddenBeforeClose > 0 ? ' (اليوم الحالي)' : ''}</span>
             <span className="text-gray-300 text-[10px]">ترتيب v95</span>
             <span className="text-green-700">إجمالي الوارد: {shownTotals.inc.toLocaleString()} ج.م</span>
             <span className="text-red-600">إجمالي الصادر: {shownTotals.out.toLocaleString()} ج.م</span>
