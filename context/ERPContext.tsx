@@ -466,6 +466,13 @@ const tsFromTreasuryId = (id: any): number => {
   return n > 1.4e12 && n < 4e12 ? n : 0;
 };
 
+/** وصف حركة المورد في كشف حسابه حسب طريقة الدفع: كاش → «دفعة كاش» / «استلام كاش»، وأي حساب تاني → «تحويل بنك مصر» / «استلام تحويل بنك مصر» ... */
+const supplierHistDescFor = (isPay: boolean, pm: any, notes?: string): string => {
+  const n = notes && String(notes).trim() ? ` (${String(notes).trim()})` : '';
+  if (pm === 'CASH' || !pm) return `${isPay ? 'دفعة كاش' : 'استلام كاش'}${n}`;
+  return `${isPay ? 'تحويل' : 'استلام تحويل'} ${opPm(pm)}${n}`;
+};
+
 export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Mode Flag
   const isOnline = !!db;
@@ -4412,12 +4419,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           // IN: refund from supplier increases liability to us (-amount)
           const change = type === 'OUT' ? amount : -amount;
           const newBalance = (s ? s.balance : 0) + change;
-          // طريقة الدفع بتتكتب في كشف المورد (كاش / بنك مصر / فودافون كاش...) عشان نعرف الدفعة كانت إزاي
-          const __pmTag = paymentMethod === 'CASH' ? 'كاش' : opPm(paymentMethod);
-          const __supTail = [__pmTag, notes && notes.trim() ? notes.trim() : ''].filter(Boolean).join(' - ');
-          const supplierHistDesc = type === 'OUT'
-              ? (__supTail ? `دفعة (${__supTail})` : 'دفعة')
-              : (__supTail ? `استلام من مورد (${__supTail})` : 'استلام من مورد');
+          // كشف المورد: الوصف بيتكتب بطريقة الدفع (دفعة كاش / تحويل بنك مصر / تحويل فودافون كاش...)
+          const supplierHistDesc = supplierHistDescFor(type === 'OUT', paymentMethod, notes);
 
           if (s) {
               const newHistory = [...(s.history || []), { 
@@ -4637,11 +4640,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             newHistDesc = notesNew ? `${base} (${notesNew})` : dflt;
           }
         }
-        // كشف المورد: لو الوصف عادي (دفعة / استلام من مورد) نحدّث طريقة الدفع فيه لو اتغيّرت
-        if (entityType === 'SUPPLIER' && !partner && pn.ok && /^(دفعة|استلام من مورد)( \(.*\))?$/.test(String(h.description || ''))) {
-          const baseS = incoming ? 'استلام من مورد' : 'دفعة';
-          const tailS = [patch.paymentMethod === 'CASH' ? 'كاش' : opPm(patch.paymentMethod), notesNew].filter(Boolean).join(' - ');
-          newHistDesc = tailS ? `${baseS} (${tailS})` : baseS;
+        // كشف المورد: لو الوصف عادي (دفعة / تحويل / استلام) نحدّثه بطريقة الدفع الجديدة
+        if (entityType === 'SUPPLIER' && !partner && pn.ok && /^(دفعة|استلام|تحويل)( |$)/.test(String(h.description || ''))) {
+          newHistDesc = supplierHistDescFor(!incoming, patch.paymentMethod, notesNew);
         }
         plans.push({ t, entityType, code: entityCode, ent, idx, delta: chg(newAmt) - chg(oldAmt), newChange: chg(newAmt), incoming, oldAmt, fullDate, histDate, newDesc, newHistDesc });
       }
