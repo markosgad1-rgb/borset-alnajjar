@@ -4412,9 +4412,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           // IN: refund from supplier increases liability to us (-amount)
           const change = type === 'OUT' ? amount : -amount;
           const newBalance = (s ? s.balance : 0) + change;
+          // طريقة الدفع بتتكتب في كشف المورد (كاش / بنك مصر / فودافون كاش...) عشان نعرف الدفعة كانت إزاي
+          const __pmTag = paymentMethod === 'CASH' ? 'كاش' : opPm(paymentMethod);
+          const __supTail = [__pmTag, notes && notes.trim() ? notes.trim() : ''].filter(Boolean).join(' - ');
           const supplierHistDesc = type === 'OUT'
-              ? (notes && notes.trim() ? `دفعة (${notes.trim()})` : 'دفعة')
-              : (notes && notes.trim() ? `استلام من مورد (${notes.trim()})` : 'استلام من مورد');
+              ? (__supTail ? `دفعة (${__supTail})` : 'دفعة')
+              : (__supTail ? `استلام من مورد (${__supTail})` : 'استلام من مورد');
 
           if (s) {
               const newHistory = [...(s.history || []), { 
@@ -4633,6 +4636,12 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const dflt = entityType === 'EMPLOYEE' ? (incoming ? 'استرداد سلفة' : 'صرف راتب / سلفة') : base;
             newHistDesc = notesNew ? `${base} (${notesNew})` : dflt;
           }
+        }
+        // كشف المورد: لو الوصف عادي (دفعة / استلام من مورد) نحدّث طريقة الدفع فيه لو اتغيّرت
+        if (entityType === 'SUPPLIER' && !partner && pn.ok && /^(دفعة|استلام من مورد)( \(.*\))?$/.test(String(h.description || ''))) {
+          const baseS = incoming ? 'استلام من مورد' : 'دفعة';
+          const tailS = [patch.paymentMethod === 'CASH' ? 'كاش' : opPm(patch.paymentMethod), notesNew].filter(Boolean).join(' - ');
+          newHistDesc = tailS ? `${baseS} (${tailS})` : baseS;
         }
         plans.push({ t, entityType, code: entityCode, ent, idx, delta: chg(newAmt) - chg(oldAmt), newChange: chg(newAmt), incoming, oldAmt, fullDate, histDate, newDesc, newHistDesc });
       }
