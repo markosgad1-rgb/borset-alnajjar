@@ -4,7 +4,7 @@ import { db } from '../firebaseConfig';
 import { setDoc } from '../utils/firestoreOffline';
 import { businessKey, currentBusinessDay } from '../utils/businessDay';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
-import { CreditCard, Camera, Trash2, ChevronRight, ChevronLeft, Plus, X, Download, CalendarX, Palmtree, MinusCircle, Banknote } from 'lucide-react';
+import { HandCoins, CreditCard, Camera, Trash2, ChevronRight, ChevronLeft, Plus, X, Download, CalendarX, Palmtree, MinusCircle, Banknote } from 'lucide-react';
 
 // ===== شيت الموظف: صور البطاقة + مرتب الشهر (غياب / أجازات / خصومات / مسحوبات) =====
 // مهم: ده شيت منفصل — مبيعدّلش رصيد الموظف ولا الخزنة ولا أي حسابات. التخزين في collections جديدة:
@@ -21,7 +21,16 @@ const monthLabel = (m: string) => { const [y, mo] = m.split('-').map(Number); re
 interface AbsRow { id: string; date: string; days: number; note?: string }
 interface LeaveRow { id: string; date: string; days: number; paid: boolean; note?: string }
 interface MoneyRow { id: string; date: string; amount: number; note?: string }
+interface Loan { id: string; date: string; amount: number; months: number; start: string; note?: string; linkedId?: string }
 interface MonthDoc { absences: AbsRow[]; leaves: LeaveRow[]; deductions: MoneyRow[]; withdrawals: MoneyRow[] }
+const monthIdx = (m: string) => { const [y, mo] = m.split('-').map(Number); return y * 12 + (mo - 1); };
+/** قسط السلفة في شهر معين (null لو الشهر برا مدة السلفة). آخر قسط بياخد الباقي عشان المجموع يطلع مظبوط */
+const installmentOf = (l: Loan, month: string): { no: number; amount: number } | null => {
+  const k = monthIdx(month) - monthIdx(l.start);
+  if (k < 0 || k >= l.months) return null;
+  const base = Math.round((l.amount / l.months) * 100) / 100;
+  return { no: k + 1, amount: k === l.months - 1 ? Math.round((l.amount - base * (l.months - 1)) * 100) / 100 : base };
+};
 const EMPTY: MonthDoc = { absences: [], leaves: [], deductions: [], withdrawals: [] };
 
 // ضغط الصورة قبل الحفظ (عشان تفضل خفيفة على Firestore)
@@ -178,8 +187,50 @@ export const EmployeeSheet: React.FC<{ emp: any; canEdit: boolean; canDocs: bool
   };
   const remove = (list: keyof MonthDoc, id: string) => persist({ ...data, [list]: (data[list] as any[]).filter(r => r.id !== id) } as MonthDoc);
 
+  // ---------- السلف (أقساط بتتخصم تلقائي كل شهر) ----------
+  const [loans, setLoans] = useState<Loan[]>([]);
+  useEffect(() => {
+    setLoans([]);
+    const un = onSnapshot(doc(db, 'employeeLoans', key), (s: any) => { const d: any = s.exists() ? s.data() : {}; setLoans(Array.isArray(d.loans) ? d.loans : []); }, () => {});
+    return () => un();
+  }, [key]);
+  const saveLoans = async (next: Loan[]) => {
+    if (!canEdit) return;
+    setErr('');
+    const prev = loans; setLoans(next);
+    try { await setDoc(doc(db, 'employeeLoans', key), { key, code: emp.code, loans: next, updatedAt: Date.now() }); }
+    catch { setLoans(prev); setErr('تعذّر حفظ السلفة، حاول تاني.'); }
+  };
+  const [showLoanForm, setShowLoanForm] = useState(false);
+  const [lDate, setLDate] = useState('');
+  const [lAmount, setLAmount] = useState('');
+  const [lMonths, setLMonths] = useState('3');
+  const [lStart, setLStart] = useState('');
+  const [lNote, setLNote] = useState('');
+  const [lLink, setLLink] = useState('');
+  const linkedIds = useMemo(() => new Set(loans.map(l => l.linkedId).filter(Boolean) as string[]), [loans]);
+  const histId = (h: any) => String(h.id || h.paymentId || h.transferId || '');
+  const linkable = useMemo(() => (emp.history || []).filter((h: any) => Number(h.amount) > 0 && histId(h) && !linkedIds.has(histId(h))).slice(-15).reverse(), [emp.history, linkedIds]);
+  const openLoanForm = () => { const d = currentBusinessDay(); setLDate(d); setLAmount(''); setLMonths('3'); setLStart(shiftMonth(d.slice(0, 7), 1)); setLNote(''); setLLink(''); setShowLoanForm(true); };
+  const pickLink = (id: string) => {
+    setLLink(id);
+    const h: any = (emp.history || []).find((x: any) => histId(x) === id);
+    if (h) { setLAmount(formatWithCommas(Number(h.amount))); const d = String(businessKey(h)); setLDate(d); setLStart(shiftMonth(d.slice(0, 7), 1)); }
+  };
+  const submitLoan = async () => {
+    const amount = parseNumberFromCommas(lAmount); const months = Math.floor(Number(lMonths));
+    if (!(amount > 0)) { setErr('اكتب مبلغ السلفة.'); return; }
+    if (!(months >= 1 && months <= 60)) { setErr('اكتب مدة السلفة بالشهور (1 إلى 60).'); return; }
+    if (!/^\d{4}-\d{2}$/.test(lStart)) { setErr('اختار الشهر اللي يبدأ منه الخصم.'); return; }
+    await saveLoans([...loans, { id: uidOf(), date: lDate || currentBusinessDay(), amount, months, start: lStart, ...(lNote.trim() ? { note: lNote.trim() } : {}), ...(lLink ? { linkedId: lLink } : {}) }]);
+    setShowLoanForm(false);
+  };
+  const dueLoans = loans.map(l => ({ l, inst: installmentOf(l, month) })).filter(x => x.inst) as { l: Loan; inst: { no: number; amount: number } }[];
+  const loanAmt = dueLoans.reduce((s, x) => s + x.inst.amount, 0);
+  const paidSoFar = (l: Loan) => { let s = 0; for (let i = 0; i < l.months; i++) { const m = shiftMonth(l.start, i); if (monthIdx(m) <= monthIdx(month)) s += installmentOf(l, m)!.amount; } return Math.round(s * 100) / 100; };
+
   // مسحوبات تلقائية من كشف حساب الموظف (التحويلات) — قراءة فقط
-  const autoWd = useMemo(() => (emp.history || []).filter((h: any) => Number(h.amount) !== 0 && String(businessKey(h)).slice(0, 7) === month), [emp.history, month]);
+  const autoWd = useMemo(() => (emp.history || []).filter((h: any) => Number(h.amount) !== 0 && String(businessKey(h)).slice(0, 7) === month && !linkedIds.has(histId(h))), [emp.history, month, linkedIds]);
   const autoTotal = autoWd.reduce((s: number, h: any) => s + (Number(h.amount) || 0), 0);
 
   const absDays = data.absences.reduce((s, r) => s + (Number(r.days) || 0), 0);
@@ -190,8 +241,8 @@ export const EmployeeSheet: React.FC<{ emp: any; canEdit: boolean; canDocs: bool
   const dedAmt = data.deductions.reduce((s, r) => s + (Number(r.amount) || 0), 0);
   const manualWd = data.withdrawals.reduce((s, r) => s + (Number(r.amount) || 0), 0);
   const wdTotal = autoTotal + manualWd;
-  const net = salary - absAmt - unpaidAmt - dedAmt - wdTotal;
-  const earned = salary - absAmt - unpaidAmt - dedAmt; // المستحق بعد الخصومات قبل المسحوبات
+  const net = salary - absAmt - unpaidAmt - dedAmt - loanAmt - wdTotal;
+  const earned = salary - absAmt - unpaidAmt - dedAmt - loanAmt; // المستحق بعد الخصومات والأقساط قبل المسحوبات
 
   const kindTitle = { abs: 'تسجيل غياب', leave: 'تسجيل أجازة', ded: 'تسجيل خصم', wd: 'تسجيل مسحوب يدوي' } as const;
   const Sec: React.FC<{ title: string; icon: React.ReactNode; tone: string; k: 'abs' | 'leave' | 'ded' | 'wd'; children: React.ReactNode; total?: string }> = ({ title, icon, tone, k, children, total }) => (
@@ -245,7 +296,7 @@ export const EmployeeSheet: React.FC<{ emp: any; canEdit: boolean; canDocs: bool
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
           <div className="bg-blue-50 rounded-lg p-2"><p className="text-[11px] text-gray-500">الراتب الشهري</p><p className="font-black text-blue-800 font-mono" dir="ltr">{fmt(salary)}</p></div>
           <div className="bg-gray-50 rounded-lg p-2"><p className="text-[11px] text-gray-500">قيمة اليوم (÷ {DAYS_IN_MONTH_FOR_RATE})</p><p className="font-black text-gray-800 font-mono" dir="ltr">{fmt(dayRate)}</p></div>
-          <div className="bg-red-50 rounded-lg p-2"><p className="text-[11px] text-gray-500">إجمالي الخصم (غياب + خصومات)</p><p className="font-black text-red-700 font-mono" dir="ltr">{fmt(absAmt + unpaidAmt + dedAmt)}</p></div>
+          <div className="bg-red-50 rounded-lg p-2"><p className="text-[11px] text-gray-500">إجمالي الخصم (غياب + خصومات + أقساط)</p><p className="font-black text-red-700 font-mono" dir="ltr">{fmt(absAmt + unpaidAmt + dedAmt + loanAmt)}</p></div>
           <div className="bg-amber-50 rounded-lg p-2"><p className="text-[11px] text-gray-500">إجمالي المسحوب</p><p className="font-black text-amber-700 font-mono" dir="ltr">{fmt(wdTotal)}</p></div>
         </div>
 
@@ -290,12 +341,66 @@ export const EmployeeSheet: React.FC<{ emp: any; canEdit: boolean; canDocs: bool
           </Sec>
         </div>
 
+        {/* السلف */}
+        <div className="rounded-xl border border-violet-200 bg-violet-50/40 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white/60">
+            <h5 className="font-bold text-sm flex items-center gap-1.5"><HandCoins size={15} className="text-violet-600" /> السلف (بتتخصم أقساط كل شهر تلقائي)</h5>
+            <div className="flex items-center gap-2">
+              {loanAmt > 0 && <span className="text-xs font-black font-mono" dir="ltr">قسط الشهر: −{fmt(loanAmt)}</span>}
+              {canEdit && <button type="button" onClick={openLoanForm} className="flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-lg bg-white border hover:bg-gray-50"><Plus size={13} /> سلفة جديدة</button>}
+            </div>
+          </div>
+          {showLoanForm && (
+            <div className="mx-3 mb-2 rounded-xl border-2 border-violet-200 bg-white p-3 space-y-2">
+              <div className="flex items-center justify-between"><h5 className="font-bold text-sm text-violet-800">تسجيل سلفة</h5><button type="button" onClick={() => setShowLoanForm(false)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button></div>
+              {linkable.length > 0 && (
+                <div><label className="block text-[11px] text-gray-500 mb-0.5">ربطها بصرف اتسجل في التحويلات (اختياري — عشان ما تتحسبش مرتين: مسحوب وقسط)</label>
+                  <select value={lLink} onChange={e => e.target.value ? pickLink(e.target.value) : setLLink('')} className="w-full p-2 border rounded-lg text-sm bg-white">
+                    <option value="">من غير ربط (سلفة اتدفعت بره)</option>
+                    {linkable.map((h: any) => <option key={histId(h)} value={histId(h)}>{String(h.date).slice(0, 10)} · {h.description} · {fmt(Number(h.amount))}</option>)}
+                  </select></div>
+              )}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 items-end">
+                <div><label className="block text-[11px] text-gray-500 mb-0.5">مبلغ السلفة (ج.م)</label><input type="text" dir="ltr" placeholder="0" value={lAmount} onChange={e => handleNumericChangeWithCommas(e.target.value, setLAmount)} className="w-full p-2 border rounded-lg text-sm bg-white font-mono font-bold text-center" /></div>
+                <div><label className="block text-[11px] text-gray-500 mb-0.5">المدة (شهور)</label><input type="number" min="1" max="60" step="1" value={lMonths} onChange={e => setLMonths(e.target.value)} className="w-full p-2 border rounded-lg text-sm bg-white font-mono" dir="ltr" /></div>
+                <div><label className="block text-[11px] text-gray-500 mb-0.5">يبدأ الخصم من شهر</label><input type="month" value={lStart} onChange={e => setLStart(e.target.value)} className="w-full p-2 border rounded-lg text-sm bg-white" /></div>
+                <div><label className="block text-[11px] text-gray-500 mb-0.5">تاريخ السلفة</label><input type="date" value={lDate} onChange={e => setLDate(e.target.value)} className="w-full p-2 border rounded-lg text-sm bg-white" /></div>
+                <div className="col-span-2 md:col-span-4"><label className="block text-[11px] text-gray-500 mb-0.5">ملاحظة (اختياري)</label><input type="text" value={lNote} onChange={e => setLNote(e.target.value)} className="w-full p-2 border rounded-lg text-sm bg-white" placeholder="سبب السلفة" /></div>
+              </div>
+              {parseNumberFromCommas(lAmount) > 0 && Number(lMonths) >= 1 && <p className="text-xs text-violet-700">القسط الشهري: {fmt(parseNumberFromCommas(lAmount) / Math.floor(Number(lMonths)))} ج.م × {Math.floor(Number(lMonths))} شهر</p>}
+              <div className="flex gap-2"><button type="button" onClick={submitLoan} className="px-4 py-1.5 rounded-lg bg-violet-600 text-white text-sm font-bold hover:bg-violet-700">حفظ السلفة</button><button type="button" onClick={() => setShowLoanForm(false)} className="px-4 py-1.5 rounded-lg border bg-white text-sm text-gray-600">إلغاء</button></div>
+            </div>
+          )}
+          <div className="px-3 pb-2 text-sm divide-y divide-black/5">
+            {loans.length === 0 ? <p className="py-2 text-xs text-gray-400">مفيش سلف مسجلة</p> : loans.map(l => {
+              const inst = installmentOf(l, month); const paid = paidSoFar(l); const left = Math.round((l.amount - paid) * 100) / 100;
+              const endM = shiftMonth(l.start, l.months - 1);
+              return (
+                <div key={l.id} className="flex items-center justify-between gap-2 py-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-gray-800">سلفة {fmt(l.amount)} ج.م <span className="text-xs font-normal text-gray-500">· {l.date}{l.note ? ` · ${l.note}` : ''}</span>{l.linkedId && <span className="mr-2 text-[10px] font-bold bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">مربوطة بتحويل</span>}</p>
+                    <p className="text-[11px] text-gray-500">{l.months} شهر · من {monthLabel(l.start)} لحد {monthLabel(endM)} · القسط {fmt(l.amount / l.months)}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-left">
+                    <div>
+                      {inst ? <p className="text-xs font-bold text-violet-700">قسط {inst.no} من {l.months}: −{fmt(inst.amount)}</p> : <p className="text-xs text-gray-400">{monthIdx(month) < monthIdx(l.start) ? 'لسه ما بدأتش' : 'خلصت'}</p>}
+                      <p className={`text-[11px] font-bold ${left <= 0 ? 'text-emerald-600' : 'text-gray-500'}`}>{left <= 0 ? 'اتسددت بالكامل' : `الباقي بعد الشهر ده: ${fmt(left)}`}</p>
+                    </div>
+                    {canEdit && <button type="button" onClick={() => saveLoans(loans.filter(x => x.id !== l.id))} className="text-red-400 hover:text-red-600 p-1" title="حذف السلفة"><Trash2 size={14} /></button>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* الحساب النهائي */}
         <div className="rounded-xl bg-gray-900 text-white p-4 text-sm space-y-1.5">
           <div className="flex justify-between"><span className="text-gray-300">الراتب الشهري</span><span className="font-mono" dir="ltr">{fmt(salary)}</span></div>
           <div className="flex justify-between text-red-300"><span>غياب ({absDays} يوم)</span><span className="font-mono" dir="ltr">−{fmt(absAmt)}</span></div>
           <div className="flex justify-between text-red-300"><span>أجازات بدون مرتب ({unpaidLeaveDays} يوم)</span><span className="font-mono" dir="ltr">−{fmt(unpaidAmt)}</span></div>
           <div className="flex justify-between text-orange-300"><span>خصومات</span><span className="font-mono" dir="ltr">−{fmt(dedAmt)}</span></div>
+          <div className="flex justify-between text-orange-300"><span>أقساط السلف ({dueLoans.length})</span><span className="font-mono" dir="ltr">−{fmt(loanAmt)}</span></div>
           <div className="flex justify-between border-t border-white/20 pt-1.5"><span className="text-gray-300">المستحق بعد الخصم</span><span className="font-mono font-bold" dir="ltr">{fmt(earned)}</span></div>
           <div className="flex justify-between text-amber-300"><span>المسحوب (تحويلات {fmt(autoTotal)} + يدوي {fmt(manualWd)})</span><span className="font-mono" dir="ltr">−{fmt(wdTotal)}</span></div>
           <div className="flex justify-between items-center border-t border-white/30 pt-2 text-base"><span className="font-black">{net >= 0 ? 'المتبقي له من المرتب' : 'زيادة مسحوبة عن المرتب (عليه)'}</span><span className={`font-black font-mono text-xl ${net >= 0 ? 'text-emerald-300' : 'text-red-300'}`} dir="ltr">{fmt(Math.abs(net))} ج.م</span></div>
