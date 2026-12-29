@@ -288,6 +288,9 @@ interface ERPContextType {
   clearTreasury: () => Promise<boolean>;
   findDuplicateTreasury: () => { key: string; keep: TreasuryTransaction; extras: TreasuryTransaction[] }[];
   removeTreasuryTransactions: (ids: string[]) => Promise<number>;
+  adminDeleteTreasuryEntry: (id: string) => Promise<{ success: boolean; message?: string }>;
+  restoreTreasuryTrash: (id: string) => Promise<{ success: boolean; message?: string }>;
+  treasuryTrash: any[];
   closeTreasuryDay: (data: { sub?: boolean; box?: 'WS' | 'MG'; scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => Promise<{ closed: number; opened: number; groupId: string }>;
   undoTreasuryClose: (groupId: string) => Promise<number>;
   adjustTreasuryClose: (id: string, newAmount: number) => Promise<boolean>;
@@ -515,6 +518,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const syncedRef = useRef<{ s: boolean; p: boolean; t: boolean }>({ s: false, p: false, t: false });
   const bypassPayDayLock = useRef(false); // حذف دفعة فاتورة صراحةً من كشف الحساب (مش تعديل عادي)
   const healedRef = useRef<Set<string>>(new Set());
+  const deletedTreasuryPidsRef = useRef<Set<string>>(new Set());
+  const [treasuryTrash, setTreasuryTrash] = useState<any[]>([]);
   // عدد عمليات حفظ فواتير لسه شغالة في الخلفية (تحديث العميل/الخزنة/المخزن)
   const pendingInvoiceWrites = useRef(0);
   useEffect(() => {
@@ -789,6 +794,14 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setLedgerTrash(snap.docs.map((d: any) => ({ ...(d.data() as LedgerTrashItem), id: d.id })).sort((a: LedgerTrashItem, b: LedgerTrashItem) => String(b.deletedAt).localeCompare(String(a.deletedAt))));
         }, () => {}));
 
+        unsubs.push(onSnapshot(collection(db, 'treasuryTrash'), (snap: any) => {
+          setTreasuryTrash(snap.docs.map((d: any) => ({ ...(d.data() as any), id: d.id })).sort((a: any, b: any) => String(b.deletedAt).localeCompare(String(a.deletedAt))));
+        }, () => {}));
+        // حركات خزنة مسحها الأدمن يدوي (عشان الإصلاح التلقائي لدفعات المشتريات ما يرجّعهاش)
+        unsubs.push(onSnapshot(collection(db, 'treasuryDeleted'), (snap: any) => {
+          deletedTreasuryPidsRef.current = new Set(snap.docs.map((d: any) => String((d.data() as any).pId || '')).filter(Boolean));
+        }, () => {}));
+
         // عهدة الموزعين ومسوداتهم (منفصلة تماماً عن الفواتير والحسابات لحد الاعتماد)
         unsubs.push(onSnapshot(collection(db, 'routes'), (snap: any) => {
           setRoutes(snap.docs.map((d: any) => ({ ...(d.data() as DistRoute), id: d.id })).sort((a: DistRoute, b: DistRoute) => String(b.createdAt).localeCompare(String(a.createdAt))));
@@ -960,7 +973,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             (t.description && t.description.includes(pId) && (t.description.includes('سداد دفعة') || t.description.includes('مشتريات') || t.description.includes('فاتورة')))
           );
 
-          if (!hasTreasuryTx && !healedRef.current.has(pId)) {
+          if (!hasTreasuryTx && !healedRef.current.has(pId) && !deletedTreasuryPidsRef.current.has(pId)) {
             healedRef.current.add(pId);
             const pMethod: PaymentMethod = p.paymentMethod || 'CASH';
             const tId = `T_PUR_${pId}_HEAL`; // رقم ثابت: لو اتنفذت مرتين تكتب فوق نفس الحركة بدل ما تكرّرها
@@ -5258,6 +5271,51 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return n;
   };
 
+  // مسح حركة من الخزنة بس (للمدير العام): من غير ما يلمس العملاء/الموردين/الفواتير/الكشوف. لضبط رصيد الخزنة.
+  const adminDeleteTreasuryEntry = async (id: string): Promise<{ success: boolean; message?: string }> => {
+    if (!isFullAdmin(currentUser)) return { success: false, message: 'المسح من الخزنة للمدير العام بس.' };
+    if (!isOnline) return { success: false, message: 'لازم تكون أونلاين.' };
+    const t: any = treasury.find(x => String(x.id) === String(id));
+    if (!t) return { success: false, message: 'الحركة مش موجودة.' };
+    try {
+      logOp('delete', `مسح حركة من الخزنة فقط (ضبط رصيد): ${t.description || ''}`, [
+        `التاريخ: ${t.date}`, `البيان: ${t.description || ''}`, `دائن: ${opMoney(t.credit || 0)} / مدين: ${opMoney(t.debit || 0)}`,
+        `الخزنة: ${t.subId === 'WS' ? 'المرج (فرعية)' : t.subId === 'MG' ? 'خزنة المرج' : opBranch(t.branchId || 'MARG')}`,
+        'ملحوظة: المسح من سجل الخزنة بس، من غير أي تأثير على العملاء أو الموردين أو الفواتير'
+      ]);
+      // نسخة كاملة من الحركة في سلة الخزنة عشان تتسترجع بأمان
+      await setDoc(doc(db, 'treasuryTrash', String(t.id)), cleanDoc({ deletedAt: new Date().toISOString(), by: currentUser?.username || '', entry: t }));
+      // لو الحركة دفعة مشتريات: نسجّل إنها اتمسحت يدوي عشان الإصلاح التلقائي ما يرجّعهاش
+      const m = String(t.id || '').match(/^T_PUR_(.+?)_(\d{10,}|HEAL)$/);
+      const pid = m ? m[1] : (t.invoiceNumber ? String(t.invoiceNumber).replace(/^#/, '') : '');
+      if (pid && String(t.id || '').startsWith('T_PUR_')) {
+        await setDoc(doc(db, 'treasuryDeleted', String(t.id)), cleanDoc({ pId: pid, id: t.id, deletedAt: new Date().toISOString(), by: currentUser?.username || '' }));
+        deletedTreasuryPidsRef.current.add(pid);
+      }
+      await deleteDoc(doc(db, 'treasury', String(t.id)));
+      setTreasury(prev => prev.filter(x => String(x.id) !== String(t.id)));
+      return { success: true };
+    } catch (e) { handleFirebaseError(e); return { success: false, message: 'تعذّر المسح.' }; }
+  };
+
+  // استرجاع حركة اتمسحت من الخزنة (للمدير العام): بترجع بنفس بياناتها بالظبط
+  const restoreTreasuryTrash = async (id: string): Promise<{ success: boolean; message?: string }> => {
+    if (!isFullAdmin(currentUser)) return { success: false, message: 'الاسترجاع للمدير العام بس.' };
+    if (!isOnline) return { success: false, message: 'لازم تكون أونلاين.' };
+    const item: any = treasuryTrash.find(x => String(x.id) === String(id));
+    if (!item || !item.entry) return { success: false, message: 'الحركة مش موجودة في السلة.' };
+    const e: any = item.entry;
+    if (treasury.some(x => String(x.id) === String(e.id))) return { success: false, message: 'الحركة دي موجودة بالفعل في الخزنة.' };
+    try {
+      logOp('create', `استرجاع حركة للخزنة: ${e.description || ''}`, [`التاريخ: ${e.date}`, `دائن: ${opMoney(e.credit || 0)} / مدين: ${opMoney(e.debit || 0)}`]);
+      await setDoc(doc(db, 'treasury', String(e.id)), cleanDoc(e));
+      setTreasury(prev => prev.some(x => String(x.id) === String(e.id)) ? prev : [...prev, e]);
+      await deleteDoc(doc(db, 'treasuryTrash', String(id))).catch(() => {});
+      await deleteDoc(doc(db, 'treasuryDeleted', String(e.id))).catch(() => {});
+      return { success: true };
+    } catch (err) { handleFirebaseError(err); return { success: false, message: 'تعذّر الاسترجاع.' }; }
+  };
+
   // إقفال اليوم: بيسجّل حركة "إقفال" لكل حساب رصيده مش صفر (بالعكس) فالرصيد يبقى صفر، من غير ما يمسح أي سجل.
   // وبعدها (اختياري) حركة "رصيد افتتاحي" لبداية اليوم. الحركتين معلّمين source DAY_CLOSE / DAY_OPEN عشان مايدخلوش في إجمالي الوارد/الصادر.
   const closeTreasuryDay = async (data: { sub?: boolean; box?: 'WS' | 'MG'; scopeBranch: 'ALL' | BranchId; accounts: PaymentMethod[]; openings: Partial<Record<PaymentMethod, number>>; openingBranch: BranchId; date: string; notes?: string }) => {
@@ -6731,7 +6789,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
       routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, purgeRouteSale,
       resyncNow, lastSyncAt, latestApi: latestApiRef, repairForeignInvoice,
-      seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
+      seedDatabase, getSupplierStatementTransactions, calculateSupplierBalance, getSupplierBalance, printInvoice, printPurchaseInvoice, printLedger, printConsolidatedLedger, exportLedgerToExcel, exportAllCustomersToExcel, exportAllSuppliersToExcel, clearLedger: gClearLedgerX, archiveCustomerStatement: gArchiveStmt, undoArchiveCustomerStatement: gUndoArchiveStmt, archiveSupplierStatement: gArchiveSup, undoArchiveSupplierStatement: gUndoArchiveSup, cleanCorruptedSupplierOpeningBalance, clearTreasury: gClearTreasury, findDuplicateTreasury, removeTreasuryTransactions: gRemoveTreasuryTx, adminDeleteTreasuryEntry, restoreTreasuryTrash, treasuryTrash, closeTreasuryDay: gCloseTreasuryDay, undoTreasuryClose: gUndoTreasuryClose, adjustTreasuryClose: gAdjustTreasuryClose, updateSystemLogo,
       exportBackupData, restoreBackupData: gRestoreBackup,
       currentTreasuryBalance: userScope.restricted ? sumTr(scopedTreasury) : currentTreasuryBalance,
       currentTreasuryBalanceMarg: userScope.restricted && userScope.branch !== 'MARG' ? 0 : currentTreasuryBalanceMarg,

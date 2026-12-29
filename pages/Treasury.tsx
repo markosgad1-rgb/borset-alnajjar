@@ -1,3 +1,4 @@
+import { isFullAdmin } from '../utils/permissions';
 import { inBusinessRange, businessWindowLabel, entryMs, currentBusinessDay, currentBusinessDayStartMs } from '../utils/businessDay';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { buildRouteLookup, groupRouteRows } from '../utils/routeGroups';
@@ -48,6 +49,9 @@ export const Treasury: React.FC = () => {
     closeTreasuryDay,
     undoTreasuryClose,
     adjustTreasuryClose,
+    adminDeleteTreasuryEntry,
+    restoreTreasuryTrash,
+    treasuryTrash,
     companyLogo,
     invoices,
     addTreasuryTransaction,
@@ -474,11 +478,29 @@ export const Treasury: React.FC = () => {
   const [groupRoutes, setGroupRoutes] = useState(true);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const routeLookup = useMemo(() => buildRouteLookup(__routes, __routeSales), [__routes, __routeSales]);
+  // وضع ضبط الرصيد (للمدير العام بس): مسح حركة من سجل الخزنة فقط، من غير أي تأثير على العملاء/الموردين/الفواتير
+  const [delMode, setDelMode] = useState(false);
+  const [showTrash, setShowTrash] = useState(false);
+  const [trashBusy, setTrashBusy] = useState('');
+  const restoreOne = async (id: string, desc: string) => {
+    if (trashBusy) return;
+    if (!window.confirm(`استرجاع الحركة دي للخزنة؟\n${desc}\nرصيد الخزنة هيتغيّر.`)) return;
+    setTrashBusy(id);
+    try { const res = await restoreTreasuryTrash(id); if (!res.success) alert(res.message || 'تعذّر الاسترجاع'); } finally { setTrashBusy(''); }
+  };
+  const isAdminDel = isFullAdmin(currentUser);
+  const delEntry = async (t: any) => {
+    const amt = Number(t.credit || t.debit || t.amount || 0);
+    const kind = Number(t.credit || 0) > 0 ? 'وارد' : 'صادر';
+    if (!window.confirm(`مسح الحركة دي من سجل الخزنة بس؟\n\n${t.date}\n${t.description || ''}\n${kind}: ${amt.toLocaleString()} ج.م\n\nرصيد الخزنة هيتغيّر. مفيش أي تأثير على العملاء أو الموردين أو الفواتير أو الكشوف، والمسح مش بيترجع.`)) return;
+    const res = await adminDeleteTreasuryEntry(String(t.id));
+    if (!res.success) alert(res.message || 'تعذّر المسح');
+  };
   const renderTxRow = (t: any, nested: boolean, routeName?: string) => {
     const bId = t.branchId || 'MARG';
     return (
                     <tr key={t.id} className={`hover:bg-gray-50 transition-colors ${nested ? 'bg-amber-100 border-r-[10px] border-amber-500' : ''}`}>
-                      <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{t.date}{(() => { if (/\d{2}:\d{2}/.test(String(t.date || ''))) return null; const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = typeof t.timestamp === 'number' ? t.timestamp : (m ? Number(m[1]) : 0); return n > 1.4e12 && n < 4e12 ? <div className="text-[10px] text-gray-400">{new Date(n).toLocaleTimeString('en-GB')}</div> : null; })()}</td>
+                      <td className="p-3.5 text-gray-600 whitespace-nowrap font-mono">{delMode && isAdminDel && <button type="button" onClick={() => delEntry(t)} className="ml-2 inline-flex p-1 rounded bg-red-50 text-red-600 hover:bg-red-100 align-middle" title="مسح من الخزنة فقط"><Trash2 size={14} /></button>}{t.date}{(() => { if (/\d{2}:\d{2}/.test(String(t.date || ''))) return null; const m = String(t.id || '').match(/(\d{13})(?!\d)/); const n = typeof t.timestamp === 'number' ? t.timestamp : (m ? Number(m[1]) : 0); return n > 1.4e12 && n < 4e12 ? <div className="text-[10px] text-gray-400">{new Date(n).toLocaleTimeString('en-GB')}</div> : null; })()}</td>
                       <td className="p-3.5">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
                           bId === 'NOZHA'
@@ -1143,6 +1165,35 @@ export const Treasury: React.FC = () => {
           </div>
         </div>
 
+        {isAdminDel && (
+          <div className="px-3 pt-2 flex items-center gap-2 flex-wrap text-xs">
+            <button type="button" onClick={() => setDelMode(v => !v)} className={`px-3 py-1.5 rounded-lg border font-bold ${delMode ? 'bg-red-600 text-white border-red-600' : 'bg-white text-red-700 border-red-300 hover:bg-red-50'}`}>{delMode ? 'إيقاف وضع ضبط الرصيد' : 'ضبط الرصيد (مسح حركات من الخزنة فقط)'}</button>
+            <button type="button" onClick={() => setShowTrash(true)} className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-gray-700 font-bold hover:bg-gray-50">سلة محذوفات الخزنة ({(treasuryTrash || []).length})</button>
+            {delMode && <span className="text-red-700 font-bold">وضع المدير: زرار المسح ظاهر جنب كل حركة. المسح من الخزنة بس ومش بيأثر على العملاء/الموردين/الفواتير.</span>}
+          </div>
+        )}
+        {showTrash && isAdminDel && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setShowTrash(false)}>
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-4 space-y-3" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between"><h3 className="font-black text-gray-800">سلة محذوفات الخزنة</h3><button type="button" onClick={() => setShowTrash(false)} className="px-2 text-gray-500 font-black">✕</button></div>
+              <p className="text-[11px] text-gray-500">الحركات اللي مسحتها بوضع «ضبط الرصيد». الاسترجاع بيرجّعها للخزنة بنفس بياناتها، ومش بيلمس العملاء أو الموردين أو الفواتير.</p>
+              {(treasuryTrash || []).length === 0 ? <div className="p-6 text-center text-gray-400 text-sm">السلة فاضية</div> : (treasuryTrash || []).map((it: any) => {
+                const e = it.entry || {};
+                const inc = Number(e.credit || 0) > 0;
+                const amt = Number(e.credit || e.debit || e.amount || 0);
+                return (
+                  <div key={it.id} className="border rounded-lg p-3 flex items-center gap-3">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-gray-800 break-words">{e.description || '—'}</div>
+                      <div className="text-[11px] text-gray-500">{e.date} · {inc ? 'وارد' : 'صادر'} <span className={inc ? 'text-green-700 font-bold' : 'text-red-600 font-bold'}>{amt.toLocaleString()} ج.م</span> · اتمسحت {String(it.deletedAt || '').slice(0, 16).replace('T', ' ')}</div>
+                    </div>
+                    <button type="button" disabled={!!trashBusy} onClick={() => restoreOne(String(it.id), String(e.description || ''))} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50">{trashBusy === it.id ? '...' : 'استرجاع'}</button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="px-3 pt-2 flex items-center gap-2 text-xs"><label className="flex items-center gap-1.5 font-bold text-gray-700 cursor-pointer"><input type="checkbox" checked={groupRoutes} onChange={e => setGroupRoutes(e.target.checked)} /> تجميع عمليات عهد الموزعين في سطر واحد (اضغط على السطر للتفاصيل)</label></div>
         <div className="overflow-x-auto">
           {sortedTransactions.length === 0 ? (
