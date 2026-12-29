@@ -290,16 +290,26 @@ export const Sales: React.FC = () => {
       return;
     }
 
-    // 3. Check if exact unique match by name among active customers
-    const matchesByName = availableCustomers.filter(c => c.name.trim().toLowerCase() === trimmed.toLowerCase());
-    if (matchesByName.length === 1) {
-      selectCustomer(matchesByName[0]);
-    } else if (matchesByName.length === 0) {
-      const allActiveByName = customerPool.filter(c => c.name.trim().toLowerCase() === trimmed.toLowerCase());
-      if (allActiveByName.length === 1) {
-        selectCustomer(allActiveByName[0]);
+    // 3. الاسم المطابق مبقاش بيتختار تلقائي وقت الكتابة (كان بيقفل البحث لو فيه عملاء بأسماء أطول زي «عادل - الشارع الجديد»).
+    //    الاختيار بيتم بالضغط على النتيجة، أو Enter، أو لما تسيب الخانة (blur) لو الاسم مطابق لعميل واحد بس.
+    //    ولو كان فيه عميل مختار والنص اتغيّر، بنلغي الاختيار القديم عشان الفاتورة ماتتسجلش على عميل غلط.
+    if (customerCode) {
+      const cur = customerPool.find(c => c.code === customerCode);
+      if (!cur || formatCustomerLabel(cur) !== val) {
+        setCustomerCode('');
+        setCustomerName('');
+        setCustomerBalance(0);
       }
     }
+  };
+
+  const pickExactByName = () => {
+    if (customerCode) return;
+    const q = customerSearchText.trim().toLowerCase();
+    if (!q) return;
+    const inScope = availableCustomers.filter(c => c.name.trim().toLowerCase() === q);
+    const pool = inScope.length ? inScope : customerPool.filter(c => c.name.trim().toLowerCase() === q);
+    if (pool.length === 1) selectCustomer(pool[0]);
   };
 
   // Filter suggestions for dropdown based on search query (code or name or area)
@@ -347,7 +357,7 @@ export const Sales: React.FC = () => {
 
   // Handle Item Selection (By Name)
   const handleItemName = (name: string) => {
-    const product = products.find(p => p.name === name);
+    const product = products.find(p => p.name === name) || (name.trim() ? products.find(p => normAr(p.name) === normAr(name)) : undefined);
     if (product) {
       const stock = selectedBranch === 'NOZHA'
         ? (product.quantityNozha !== undefined ? product.quantityNozha : 0)
@@ -366,30 +376,68 @@ export const Sales: React.FC = () => {
         quantityRef.current?.select();
       }, 50);
     } else {
-      setCurrentItem(prev => ({ ...prev, itemName: name }));
+      // نص جزئي: نلغي كود الصنف القديم عشان مايفضلش صنف قديم متعلّق باسم مكتوب بالغلط
+      setCurrentItem(prev => ({ ...prev, itemName: name, itemCode: '' }));
+      setCurrentStock(0);
     }
   };
 
   // Add Item to Cart
+  // تطبيع الاسم للمقارنة (همزات/ة/ى/مسافات) — عشان الصنف يتعرف حتى لو الكتابة اختلفت حرف
+  const normAr = (x: any) => String(x ?? '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+  const productStock = (p: any) => selectedBranch === 'NOZHA'
+    ? (p.quantityNozha !== undefined ? p.quantityNozha : 0)
+    : (p.quantityMarg !== undefined ? p.quantityMarg : p.quantity);
+  /** يحدد الصنف من اللي مكتوب: كود مطابق، أو اسم مطابق، أو نتيجة واحدة بس تحتوي النص */
+  const resolveProduct = (text: string) => {
+    const q = normAr(text);
+    if (!q) return null;
+    const byCode = products.filter(p => normAr(p.code) === q);
+    if (byCode.length === 1) return byCode[0];
+    const exact = products.filter(p => normAr(p.name) === q);
+    if (exact.length >= 1) return exact[0];
+    const part = products.filter(p => normAr(p.name).includes(q) || normAr(p.code).includes(q));
+    return part.length === 1 ? part[0] : null;
+  };
+  /** Enter في خانة الكود/الاسم: يحدد الصنف ويروح للكمية، ولو مش قادر يحدده يفضل مكانه (بدل ما يعدّي من غير صنف) */
+  const confirmItemEnter = (text: string) => {
+    if (currentItem.itemCode && currentItem.itemName) { quantityRef.current?.focus(); quantityRef.current?.select(); return; }
+    const p = resolveProduct(text);
+    if (p) { handleItemName(p.name); return; }
+    alert(text.trim() ? 'مش لاقي صنف واحد بالاسم ده. اختار من القايمة.' : 'اكتب اسم الصنف الأول.');
+  };
+
   const addToCart = () => {
-    if (!currentItem.itemCode || !currentItem.itemName) {
-      alert("الرجاء اختيار صنف صحيح");
-      itemCodeRef.current?.focus();
+    // لو الصنف مكتوب (اسم أو كود) بس ما اتختارش من القايمة، نحاول نحدده من النص (مطابق أو نتيجة واحدة) بدل ما نرفض
+    let item = currentItem;
+    let stock: number = currentStock;
+    if (!item.itemCode || !item.itemName) {
+      const p = resolveProduct(String(item.itemName || item.itemCode || ''));
+      if (p) {
+        item = { ...item, itemCode: p.code, itemName: p.name, price: item.price || (p.price ? p.price : '') };
+        stock = productStock(p);
+        setCurrentItem(item);
+        setCurrentStock(stock);
+      }
+    }
+    if (!item.itemCode || !item.itemName) {
+      alert("الرجاء اختيار صنف صحيح (اكتب الاسم واختاره من القايمة)");
+      itemNameRef.current?.focus();
       return;
     }
-    const qty = typeof currentItem.quantity === 'number' ? currentItem.quantity : (currentItem.quantity ? Number(currentItem.quantity) : 0);
+    const qty = typeof item.quantity === 'number' ? item.quantity : (item.quantity ? Number(item.quantity) : 0);
     if (qty <= 0) {
       alert("الرجاء إدخال الكمية المطلوبة");
       quantityRef.current?.focus();
       return;
     }
-    if (qty > currentStock) {
+    if (qty > stock) {
       alert("الكمية المطلوبة غير متوفرة بالمخزن");
       quantityRef.current?.focus();
       return;
     }
 
-    const rawPrice = currentItem.price;
+    const rawPrice = item.price;
     const itemPrice = typeof rawPrice === 'number' ? rawPrice : (rawPrice ? Number(rawPrice) : 0);
     if (itemPrice <= 0) {
       alert("الرجاء إدخال سعر الصنف");
@@ -397,14 +445,14 @@ export const Sales: React.FC = () => {
       return;
     }
 
-    const existingItemIndex = cartItems.findIndex(i => i.itemCode === currentItem.itemCode);
+    const existingItemIndex = cartItems.findIndex(i => i.itemCode === item.itemCode);
     if (existingItemIndex >= 0) {
       const updatedCart = [...cartItems];
       updatedCart[existingItemIndex].quantity += qty;
       updatedCart[existingItemIndex].price = itemPrice;
       updatedCart[existingItemIndex].total = updatedCart[existingItemIndex].quantity * itemPrice;
       
-      if (updatedCart[existingItemIndex].quantity > currentStock) {
+      if (updatedCart[existingItemIndex].quantity > stock) {
          alert("مجموع الكمية في الفاتورة يتعدى رصيد المخزن");
          return;
       }
@@ -412,8 +460,8 @@ export const Sales: React.FC = () => {
       setCartItems(updatedCart);
     } else {
       setCartItems(prev => [...prev, {
-        itemCode: currentItem.itemCode,
-        itemName: currentItem.itemName,
+        itemCode: item.itemCode,
+        itemName: item.itemName,
         quantity: qty,
         price: itemPrice,
         total: qty * itemPrice
@@ -841,6 +889,14 @@ export const Sales: React.FC = () => {
                       value={customerSearchText}
                       onChange={e => handleCustomerSearchChange(e.target.value)}
                       onFocus={() => setIsCustomerDropdownOpen(true)}
+                      onBlur={() => { setTimeout(pickExactByName, 250); }}
+                      onKeyDown={e => {
+                        if (e.key !== 'Enter' || customerCode) return;
+                        const q = customerSearchText.trim().toLowerCase();
+                        const exact = filteredCustomerSuggestions.filter(c => c.name.trim().toLowerCase() === q);
+                        const pick = exact.length === 1 ? exact[0] : filteredCustomerSuggestions.length === 1 ? filteredCustomerSuggestions[0] : null;
+                        if (pick) { e.preventDefault(); selectCustomer(pick); }
+                      }}
                       placeholder="ابحث بكود أو اسم العميل: [C079] مرقص - عين شمس..."
                     />
                     <Search size={15} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
@@ -988,8 +1044,7 @@ export const Sales: React.FC = () => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       e.stopPropagation();
-                      quantityRef.current?.focus();
-                      quantityRef.current?.select();
+                      confirmItemEnter((e.target as HTMLInputElement).value);
                     }
                   }}
                   onChange={e => handleItemCode(e.target.value)}
@@ -1013,8 +1068,7 @@ export const Sales: React.FC = () => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     e.stopPropagation();
-                    quantityRef.current?.focus();
-                    quantityRef.current?.select();
+                    confirmItemEnter((e.target as HTMLInputElement).value);
                   }
                 }}
                 onChange={e => handleItemName(e.target.value)}
