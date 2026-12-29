@@ -467,6 +467,12 @@ const tsFromTreasuryId = (id: any): number => {
 };
 
 /** وصف حركة المورد في كشف حسابه حسب طريقة الدفع: كاش → «دفعة كاش» / «استلام كاش»، وأي حساب تاني → «تحويل بنك مصر» / «استلام تحويل بنك مصر» ... */
+/** وصف حركة العميل في كشف حسابه حسب طريقة الدفع: «دفعة كاش» / «دفعة تحويل بنك مصر» / «صرف لعميل كاش» / «صرف لعميل تحويل ...» (بيفضل فيه كلمة دفعة/صرف عشان باقي الكود يتعرف عليه) */
+const customerHistDescFor = (isIn: boolean, pm: any, notes?: string): string => {
+  const n = notes && String(notes).trim() ? ` (${String(notes).trim()})` : '';
+  const m = (pm === 'CASH' || !pm) ? 'كاش' : `تحويل ${opPm(pm)}`;
+  return `${isIn ? 'دفعة' : 'صرف لعميل'} ${m}${n}`;
+};
 const supplierHistDescFor = (isPay: boolean, pm: any, notes?: string): string => {
   const n = notes && String(notes).trim() ? ` (${String(notes).trim()})` : '';
   if (pm === 'CASH' || !pm) return `${isPay ? 'دفعة كاش' : 'استلام كاش'}${n}`;
@@ -4298,7 +4304,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // 1. Update Customer Balance and Ledger
     if (customer) {
         const newBalance = customer.balance + amount;
-        const customerLedgerDesc = notes && notes.trim() ? `دفعة (${notes.trim()})` : 'دفعة';
+        const customerLedgerDesc = customerHistDescFor(true, paymentMethod, notes);
         const newHistory = [...(customer.history || []), { 
           id: `cust_pay_${tId}`,
           date: entryDate, 
@@ -4389,9 +4395,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           entityName = customerName;
           const change = type === 'IN' ? amount : -amount;
           const newBalance = (c ? c.balance : 0) + change;
-          const customerHistDesc = type === 'IN' 
-              ? (notes && notes.trim() ? `دفعة (${notes.trim()})` : 'دفعة') 
-              : (notes && notes.trim() ? `صرف لعميل (${notes.trim()})` : 'صرف لعميل');
+          const customerHistDesc = customerHistDescFor(type === 'IN', paymentMethod, notes);
 
           if (c) {
               const newHistory = [...(c.history || []), { 
@@ -4639,6 +4643,10 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const dflt = entityType === 'EMPLOYEE' ? (incoming ? 'استرداد سلفة' : 'صرف راتب / سلفة') : base;
             newHistDesc = notesNew ? `${base} (${notesNew})` : dflt;
           }
+        }
+        // كشف العميل: نفس الفكرة — الوصف بيتحدّث بطريقة الدفع الجديدة (بس لو الوصف عادي، مش وصف مخصص)
+        if (entityType === 'CUSTOMER' && !partner && pn.ok && /^(دفعة|صرف لعميل)( (كاش|تحويل .+?))?( \(.*\))?$/.test(String(h.description || ''))) {
+          newHistDesc = customerHistDescFor(incoming, patch.paymentMethod, notesNew);
         }
         // كشف المورد: لو الوصف عادي (دفعة / تحويل / استلام) نحدّثه بطريقة الدفع الجديدة
         if (entityType === 'SUPPLIER' && !partner && pn.ok && /^(دفعة|استلام|تحويل)( |$)/.test(String(h.description || ''))) {
