@@ -28,7 +28,7 @@ import { SalesInvoice, InvoiceItem, PaymentMethod, BranchId, BRANCHES, BRANCH_AR
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { useBackHandler } from '../utils/backNavigation';
-import { canDo, canFeature } from '../utils/permissions';
+import { canDo, canFeature, forcedBoxOf } from '../utils/permissions';
 import { getLinkedPaidTotal } from '../utils/linkedPayments';
 import { getInvoiceStatementBalances, statementBalanceFields } from '../utils/customerStatement';
 import { useDialog } from '../utils/useDialog';
@@ -93,6 +93,8 @@ export const SalesHistory: React.FC = () => {
   const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('CASH');
   const [editBoxSel, setEditBoxSel] = useState<string>('');
   const canChooseSubEdit = canDo(currentUser, 'treasury.subChoose');
+  // خزنة إجبارية للمستخدم (عملاء المرج): في تعديل الفاتورة الدفعة بتنزل فيها بس ومفيش اختيار
+  const forcedEditBox = editBranchId === 'MARG' ? forcedBoxOf(currentUser) : null;
   
   // New Item for Edit Modal
   const [newItem, setNewItem] = useState<{ code: string, quantity: number | '', price: number | '' }>({
@@ -361,7 +363,7 @@ export const SalesHistory: React.FC = () => {
       paidAmount: finalPaid,
       remainingAmount: finalRemaining,
       paymentMethod: finalPaid > 0 ? editPaymentMethod : undefined,
-      ...(finalPaid > 0 && editBoxSel && !userScope.restricted ? { payBox: editBoxSel, paySub: editBoxSel === 'WS' } : (finalPaid > 0 && editBoxSel === 'WS' ? { payBox: 'WS', paySub: true } : {})),
+      ...(finalPaid > 0 && forcedEditBox ? { payBox: forcedEditBox, paySub: forcedEditBox === 'WS' } : finalPaid > 0 && editBoxSel && !userScope.restricted ? { payBox: editBoxSel, paySub: editBoxSel === 'WS' } : (finalPaid > 0 && editBoxSel === 'WS' ? { payBox: 'WS', paySub: true } : {})),
       currentBalance: oldInvoice.previousBalance - newTotal + finalPaid
     };
 
@@ -1060,7 +1062,13 @@ export const SalesHistory: React.FC = () => {
                        <option value="INSTA_KYRILLOS">انستا كيرلس</option>
                      </select>
                    </div>
-                   {(!userScope.restricted || canChooseSubEdit) && (
+                   {forcedEditBox && (
+                     <div>
+                       <label className="text-xs font-bold text-gray-700 block mb-1">الخزنة اللي تنزل فيها الدفعة:</label>
+                       <div className="text-xs font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-2.5">{forcedEditBox === 'MG' ? 'بتنزل في خزنة المرج تلقائيًا' : 'بتنزل في الخزنة الفرعية للمرج تلقائيًا'}</div>
+                     </div>
+                   )}
+                   {!forcedEditBox && (!userScope.restricted || canChooseSubEdit) && (
                      <div>
                        <label className="text-xs font-bold text-gray-700 block mb-1">الخزنة اللي تنزل فيها الدفعة:</label>
                        <select value={editBoxSel} onChange={e => setEditBoxSel(e.target.value)} disabled={userScope.restricted && editBoxSel !== 'WS' && editBoxSel !== 'MG' && editBoxSel !== 'MAIN' && editBoxSel !== ''} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white">
