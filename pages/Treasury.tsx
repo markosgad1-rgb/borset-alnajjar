@@ -20,7 +20,8 @@ import {
   Printer,
   MessageCircle
 } from 'lucide-react';
-import { sharePdfViaWhatsApp, generateImageFileFromHtml, buildWhatsAppUrl } from '../utils/whatsapp';
+import { sharePdfViaWhatsApp, generateImageFileFromHtml, buildWhatsAppUrl, printHtmlDocument } from '../utils/whatsapp';
+import { getTreasurySummaryHtml } from '../utils/printTemplates';
 import { PaymentMethod, BranchId, BRANCHES } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useBackHandler } from '../utils/backNavigation';
@@ -87,22 +88,15 @@ export const Treasury: React.FC = () => {
     const colTot = (m: string) => boxes.reduce((a, b) => a + (cell[`${b[0]}|${m}`] || 0), 0);
     const grand = boxes.reduce((a, b) => a + rowTot(b[0]), 0);
     const cls = (n: number) => n < 0 ? 'neg' : n === 0 ? 'zero' : '';
-    const head = `<tr><th>الخزنة</th>${methods.map(m => `<th>${m[1]}</th>`).join('')}<th>الإجمالي</th></tr>`;
-    const body = boxes.map(b => `<tr><td class="l">${b[1]}</td>${methods.map(m => { const v = r2(cell[`${b[0]}|${m[0]}`] || 0); return `<td class="${cls(v)}">${v === 0 ? '-' : f(v)}</td>`; }).join('')}<td class="tot ${cls(rowTot(b[0]))}">${f(rowTot(b[0]))}</td></tr>`).join('');
-    const foot = `<tr class="ft"><td class="l">الإجمالي</td>${methods.map(m => `<td class="${cls(colTot(m[0]))}">${f(colTot(m[0]))}</td>`).join('')}<td class="tot ${cls(grand)}">${f(grand)}</td></tr>`;
     const cashAll = colTot('CASH'); const otherAll = grand - cashAll;
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const html = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>ملخص الخزنة</title><style>
-      body{font-family:Tahoma,Arial,sans-serif;margin:16px;color:#111} h2{margin:0 0 2px} .m{color:#555;font-size:12px;margin-bottom:10px}
-      table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px} th,td{border:1px solid #888;padding:6px 8px;text-align:center} th{background:#eee}
-      td.l{text-align:right;font-weight:bold;background:#fafafa} .tot{font-weight:bold;background:#f1f5f9} .ft td{font-weight:bold;background:#e8eef5} .neg{color:#b00020} .zero{color:#999}
-      .s{display:flex;gap:12px;margin-top:6px} .s div{flex:1;border:1px solid #888;border-radius:6px;padding:8px;text-align:center} .s b{display:block;font-size:18px;margin-top:2px}
-      @media print{@page{size:A4 landscape;margin:10mm}}</style></head><body>
-      <h2>ملخص الخزنة — بورصة النجار</h2><div class="m">وقت الطباعة: ${stamp}${allBoxesVisible ? '' : ' · (الخزن المسموح لك تشوفها فقط)'}</div>
-      <table><thead>${head}</thead><tbody>${body}${foot}</tbody></table>
-      <div class="s"><div>إجمالي الكاش<b>${f(cashAll)}</b></div><div>إجمالي البنوك والمحافظ<b>${f(otherAll)}</b></div><div>إجمالي كل الخزن<b>${f(grand)}</b></div></div>
-      </body></html>`;
+    const html = getTreasurySummaryHtml({
+      stamp: `وقت الطباعة: ${stamp}`, partial: !allBoxesVisible,
+      methods: methods.map(m => ({ id: m[0], name: m[1] })),
+      boxes: boxes.map(b => ({ key: b[0], name: b[1], vals: methods.map(m => r2(cell[`${b[0]}|${m[0]}`] || 0)), total: r2(rowTot(b[0])) })),
+      colTotals: methods.map(m => r2(colTot(m[0]))), grand: r2(grand), cash: r2(cashAll), other: r2(otherAll)
+    }, companyLogo || undefined);
     const day = stamp.slice(0, 10);
     if (mode === 'pdf') {
       setSumBusy(true);
@@ -129,11 +123,7 @@ export const Treasury: React.FC = () => {
       finally { setSumBusy(false); }
       return;
     }
-    const fr = document.createElement('iframe');
-    fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-    document.body.appendChild(fr);
-    const d = fr.contentWindow!.document; d.open(); d.write(html); d.close();
-    setTimeout(() => { try { fr.contentWindow!.focus(); fr.contentWindow!.print(); } catch {} setTimeout(() => fr.remove(), 2000); }, 300);
+    printHtmlDocument(html);
   };
   const [showGrat, setShowGrat] = useState(false);
   // الخزنة الفرعية (جوه خزنة المرج): حركات عليها subId. بتفضل محسوبة في إجمالي المرج، وبتتعرض/تتقفل لوحدها

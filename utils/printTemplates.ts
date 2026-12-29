@@ -1481,17 +1481,42 @@ export function getRouteSettlementHtml(
         .cd table.rf-t tr { page-break-inside: avoid; break-inside: avoid; }
         .cd table.rf-t tfoot td { background: #fef9c3; border-top: 2px solid #000; font-weight: 900; font-size: 16px; }
         .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
+        /* ===== تصميم جديد (ألوان وشكل بس — المقاسات زي ما هي) ===== */
+        .cd .rs-head { display:flex; align-items:center; gap:14px; padding:12px 16px; border-radius:14px; background:linear-gradient(135deg,#0c4a6e 0%,#075985 60%,#0369a1 100%); color:#fff; margin-bottom:10px; }
+        .cd .rs-logo { width:70px; height:70px; border-radius:12px; background:#fff; display:flex; align-items:center; justify-content:center; padding:5px; flex:none; }
+        .cd .rs-logo img { max-width:100%; max-height:100%; object-fit:contain; }
+        .cd .rs-co h1 { margin:0; font-size:24px; font-weight:900; line-height:1.3; color:#fff; }
+        .cd .rs-co p { margin:2px 0 0; font-size:13px; font-weight:700; color:#bae6fd; }
+        .cd .rs-ttl { margin-right:auto; text-align:left; }
+        .cd .rs-ttl b { display:inline-block; background:#f59e0b; color:#1c1917; font-size:17px; font-weight:900; padding:4px 16px 8px; border-radius:999px; }
+        .cd .rs-ttl div { margin-top:4px; font-size:11px; font-weight:700; color:#e0f2fe; text-align:center; }
+        .cd .rs-info { display:flex; gap:8px; margin-bottom:8px; }
+        .cd .rs-info > div { flex:1; border:1.5px solid #cbd5e1; border-top:4px solid #0369a1; border-radius:10px; background:#f8fafc; padding:4px 10px 8px; text-align:center; }
+        .cd .rs-info span { display:block; font-size:11px; font-weight:800; color:#64748b; }
+        .cd .rs-info b { display:block; font-size:15px; font-weight:900; color:#0f172a; }
+        .cd .rs-info b.rs-st-done { color:#047857; } .cd .rs-info b.rs-st-open { color:#b45309; }
+        .cd table.cd-t { border: 2px solid #0c4a6e !important; }
+        .cd table.cd-t th { background: #0c4a6e !important; color: #fff !important; border: 1px solid #075985 !important; }
+        .cd table.cd-t td { border: 1px solid #cbd5e1 !important; }
+        .cd table.cd-t tbody tr:nth-child(even) td { background: #f1f5f9; }
+        .cd table.rf-t tbody tr:nth-child(even) { background: #f1f5f9; }
+        .cd table.rf-t tfoot td { background: #fde68a !important; border-top: 3px solid #0c4a6e !important; color: #1c1917; }
+        .cd .rf-title { color: #0c4a6e; border-right: 5px solid #f59e0b; padding-right: 8px; }
+        .cd .cd-sum { border: 1.5px solid #0c4a6e; background: #f0f9ff; }
+        .cd .cd-sum-row { border-bottom: 1px dashed #93c5fd; }
+        .cd .cd-total > div { border: 1.5px solid #0c4a6e; background: #f0f9ff; }
+        .cd .cd-total-net { background: #fde68a !important; border-color: #b45309 !important; }
       </style>
-      <div class="header">
-        <div class="company-info"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
-        <div class="logo-box"><img src="${companyLogo || '/logo.png'}" alt="Logo" style="max-height: 70px; max-width: 190px; object-fit: contain;" onerror="this.style.display='none'"/></div>
-        <div class="statement-title"><h2>كشف تسليم موزع</h2></div>
+      <div class="rs-head">
+        <div class="rs-logo"><img src="${companyLogo || '/logo.png'}" alt="" onerror="this.style.display='none'"/></div>
+        <div class="rs-co"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
+        <div class="rs-ttl"><b>كشف تسليم موزع</b>${page && page.count > 1 ? `<div>صفحة ${page.index + 1} من ${page.count}</div>` : ''}</div>
       </div>
-      <div class="info-bar">
-        <div class="info-item"><span class="info-label">الموزع</span><span class="info-value">${cdEsc(o.distributor)}</span></div>
-        <div class="info-item"><span class="info-label">الفرع</span><span class="info-value">${cdEsc(o.branchLabel)}</span></div>
-        <div class="info-item"><span class="info-label">التاريخ</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.dateLabel)}</span></div>
-        <div class="info-item"><span class="info-label">الحالة</span><span class="info-value">${cdEsc(o.statusLabel)}</span></div>
+      <div class="rs-info">
+        <div><span>الموزع</span><b>${cdEsc(o.distributor)}</b></div>
+        <div><span>الفرع</span><b>${cdEsc(o.branchLabel)}</b></div>
+        <div><span>التاريخ</span><b style="color:#0369a1">${cdEsc(o.dateLabel)}</b></div>
+        <div><span>الحالة</span><b class="${o.statusLabel && /تم|مسلم|مقفول/.test(o.statusLabel) ? 'rs-st-done' : 'rs-st-open'}">${cdEsc(o.statusLabel)}</b></div>
       </div>
       ${useField ? getRouteFieldTableHtml(o.field!, from, to, to >= o.field!.rows.length) : ''}
       ${platesHtml}
@@ -1603,4 +1628,79 @@ export function getDistSalesReportHtml(
       ${isLast ? `<div class="cd-note">الأطباق المحسوبة: ${cdEsc(o.countedLabel)}. الأطباق من فواتير العهدة بدون الإكرامية (كود 116).</div>` : ''}
       <div class="cd-foot">${page ? `صفحة ${page.index + 1} من ${page.count} — ` : ''}تاريخ الاستخراج ${printDateStr} — بورصة النجار</div>
     </div>`;
+}
+
+// ===== ملخص الخزنة: أرصدة كل الخزن × كل الحسابات (تصميم جديد بلوجو الشركة) =====
+export interface TreasurySummaryOptions {
+  stamp: string;
+  partial?: boolean; // المستخدم شايف بعض الخزن بس
+  methods: Array<{ id: string; name: string }>;
+  boxes: Array<{ key: string; name: string; vals: number[]; total: number }>;
+  colTotals: number[];
+  grand: number;
+  cash: number;
+  other: number;
+}
+export function getTreasurySummaryHtml(o: TreasurySummaryOptions, companyLogo?: string): string {
+  const n = (v: number) => { const r = Math.round((v || 0) * 100) / 100; return r === 0 ? '0' : Math.abs(r).toLocaleString('en-US'); };
+  const cellH = (v: number, bold = false, extra = '') => {
+    const r = Math.round((v || 0) * 100) / 100;
+    if (r === 0) return `<td class="${extra} ts-z">${extra ? '0' : '—'}</td>`;
+    return `<td class="${extra} ${r < 0 ? 'ts-neg' : ''}${bold ? ' ts-b' : ''}" dir="ltr">${r < 0 ? '(' + n(r) + ')' : n(r)}</td>`;
+  };
+  const dot: Record<string, string> = { MAIN: '#0369a1', MG: '#0891b2', WS: '#0d9488', NOZHA: '#7c3aed' };
+  return `
+  <div class="ts" style="font-family:'Cairo','Segoe UI',Tahoma,sans-serif;direction:rtl;width:100%;max-width:1040px;margin:0 auto;padding:18px 20px;background:#fff;color:#0f172a;box-sizing:border-box;">
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+      @page { size: A4 landscape; margin: 8mm; }
+      .ts, .ts * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { margin: 0; background: #fff; }
+      .ts-head { display:flex; align-items:center; gap:16px; padding:14px 18px; border-radius:14px; background:linear-gradient(135deg,#0c4a6e 0%,#075985 60%,#0369a1 100%); color:#fff; }
+      .ts-logo { width:78px; height:78px; border-radius:14px; background:#fff; display:flex; align-items:center; justify-content:center; padding:6px; flex:none; }
+      .ts-logo img { max-width:100%; max-height:100%; object-fit:contain; }
+      .ts-co h1 { margin:0; font-size:26px; font-weight:900; line-height:1.25; }
+      .ts-co p { margin:2px 0 0; font-size:13px; font-weight:600; color:#bae6fd; }
+      .ts-title { margin-right:auto; text-align:left; }
+      .ts-title b { display:inline-block; background:#f59e0b; color:#1c1917; font-size:18px; font-weight:900; padding:6px 18px; border-radius:999px; }
+      .ts-title div { margin-top:6px; font-size:12px; font-weight:600; color:#e0f2fe; }
+      .ts-note { margin:8px 2px 0; font-size:11px; font-weight:700; color:#b45309; }
+      table.ts-t { width:100%; border-collapse:separate; border-spacing:0; margin-top:14px; border:1.5px solid #0c4a6e; border-radius:12px; overflow:hidden; }
+      .ts-t th { background:#0c4a6e; color:#fff; font-size:12.5px; font-weight:800; padding:9px 6px 11px; text-align:center; border-left:1px solid rgba(255,255,255,.18); white-space:nowrap; }
+      .ts-t th.ts-tot { background:#f59e0b; color:#1c1917; }
+      .ts-t td { padding:8px 6px 10px; text-align:center; font-size:14px; font-weight:700; border-top:1px solid #e2e8f0; border-left:1px solid #eef2f7; font-variant-numeric:tabular-nums; }
+      .ts-t tbody tr:nth-child(even) td { background:#f8fafc; }
+      .ts-t td.ts-name { text-align:right; font-weight:900; font-size:14px; padding-right:12px; white-space:nowrap; background:#f1f5f9 !important; }
+      .ts-t td.ts-name i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-left:8px; vertical-align:middle; }
+      .ts-t td.ts-rt { background:#fef3c7 !important; font-weight:900; font-size:15px; }
+      .ts-t td.ts-z { color:#cbd5e1; font-weight:600; }
+      .ts-t td.ts-neg { color:#b91c1c; }
+      .ts-t tfoot td { background:#e0f2fe; border-top:2.5px solid #0c4a6e; font-weight:900; font-size:15px; }
+      .ts-t tfoot td.ts-name { background:#bae6fd !important; }
+      .ts-t tfoot td.ts-rt { background:#fde68a !important; font-size:17px; }
+      .ts-cards { display:flex; gap:12px; margin-top:16px; }
+      .ts-card { flex:1; border-radius:12px; padding:10px 14px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-top:5px solid var(--c); text-align:center; }
+      .ts-card span { display:block; font-size:12.5px; font-weight:800; color:#475569; }
+      .ts-card b { display:block; font-size:24px; font-weight:900; color:var(--c); margin-top:2px; font-variant-numeric:tabular-nums; }
+      .ts-card small { font-size:12px; font-weight:700; color:#64748b; }
+      .ts-foot { margin-top:14px; text-align:center; font-size:10.5px; color:#94a3b8; font-weight:700; }
+    </style>
+    <div class="ts-head">
+      <div class="ts-logo"><img src="${companyLogo || '/logo.png'}" alt="" onerror="this.style.display='none'"/></div>
+      <div class="ts-co"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
+      <div class="ts-title"><b>ملخص الخزنة</b><div>${cdEsc(o.stamp)}</div></div>
+    </div>
+    ${o.partial ? '<div class="ts-note">الملخص ده بيشمل الخزن المسموح لك تشوفها بس.</div>' : ''}
+    <table class="ts-t">
+      <thead><tr><th style="text-align:right;padding-right:12px">الخزنة</th>${o.methods.map(m => `<th>${cdEsc(m.name)}</th>`).join('')}<th class="ts-tot">الإجمالي</th></tr></thead>
+      <tbody>${o.boxes.map(b => `<tr><td class="ts-name"><i style="background:${dot[b.key] || '#64748b'}"></i>${cdEsc(b.name)}</td>${b.vals.map(v => cellH(v)).join('')}${cellH(b.total, true, 'ts-rt')}</tr>`).join('')}</tbody>
+      <tfoot><tr><td class="ts-name">الإجمالي</td>${o.colTotals.map(v => cellH(v, true)).join('')}${cellH(o.grand, true, 'ts-rt')}</tr></tfoot>
+    </table>
+    <div class="ts-cards">
+      <div class="ts-card" style="--c:#047857"><span>إجمالي الكاش</span><b dir="ltr">${n(o.cash)}</b><small>جنيه</small></div>
+      <div class="ts-card" style="--c:#0369a1"><span>إجمالي البنوك والمحافظ</span><b dir="ltr">${n(o.other)}</b><small>جنيه</small></div>
+      <div class="ts-card" style="--c:#b45309"><span>إجمالي كل الخزن</span><b dir="ltr">${o.grand < 0 ? '(' + n(o.grand) + ')' : n(o.grand)}</b><small>جنيه</small></div>
+    </div>
+    <div class="ts-foot">تم استخراج الملخص من نظام بورصة النجار · الأرقام الحالية وقت الطباعة</div>
+  </div>`;
 }
