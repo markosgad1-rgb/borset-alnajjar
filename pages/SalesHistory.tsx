@@ -223,7 +223,7 @@ export const SalesHistory: React.FC = () => {
       if (inv.isDeleted) return false;
       // فواتير عميل محذوف (في سلة المهملات) متظهرش، وبترجع مع استرجاعه
       if (customers.some(c => c.isDeleted && c.code === inv.customerCode)) return false;
-      const matchesDate = reviewFilter === 'PENDING' || businessKey(withInvoiceTs(inv, invTsMap)) === selectedDate;
+      const matchesDate = reviewFilter === 'PENDING' || !!searchTerm.trim() || businessKey(withInvoiceTs(inv, invTsMap)) === selectedDate;
       const isPendingReview = inv.reviewStatus === 'PENDING_REVIEW';
       if (reviewFilter === 'PENDING' && !isPendingReview) return false;
       if (reviewFilter === 'REVIEWED' && isPendingReview) return false;
@@ -595,7 +595,7 @@ export const SalesHistory: React.FC = () => {
       <div className="bg-white rounded-xl shadow-sm border border-brand-100 overflow-hidden">
         <div className="p-4 border-b border-brand-50 bg-brand-50/50 flex flex-wrap justify-between items-center gap-2">
            <h3 className="font-bold text-brand-800 text-sm">
-             سجل فواتير يوم {selectedDate} 
+             {searchTerm.trim() ? `نتائج البحث «${searchTerm.trim()}» (في كل الأيام)` : `سجل فواتير يوم ${selectedDate}`}
              {selectedBranchFilter !== 'ALL' && ` - ${selectedBranchFilter === 'NOZHA' ? 'فرع النزهة' : 'فرع المرج'}`}
              {selectedAreaFilter !== 'ALL' && ` (${selectedAreaFilter})`}
            </h3>
