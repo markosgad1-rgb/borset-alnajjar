@@ -647,7 +647,7 @@ export const SalesHistory: React.FC = () => {
                       {inv.createdByName && <span className="block text-xs font-normal text-gray-500 font-sans">بواسطة: {inv.createdByName}</span>}
                       {inv.reviewStatus === 'REVIEWED' && inv.reviewedBy && <span className="block text-xs font-normal text-emerald-700 font-sans">راجعها: {inv.reviewedBy}</span>}
                     </td>
-                    <td className="p-3 text-gray-500 font-mono">{inv.time}</td>
+                    <td className="p-3 text-gray-500 font-mono">{inv.time}{inv.date && <div className="text-[10px] text-gray-400 mt-0.5 whitespace-nowrap">{(String(inv.date).match(/\d{4}-\d{2}-\d{2}/) || [String(inv.date)])[0].split("-").reverse().join("/")}</div>}</td>
                     <td className="p-3">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
