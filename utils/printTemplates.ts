@@ -1339,6 +1339,7 @@ export function getCashDrawerHtml(
 export interface RouteSettlementOptions {
   distributor: string;
   branchLabel: string;
+  areaLabel?: string;
   dateLabel: string;
   statusLabel: string;
   plates: Array<{ name: string; out: number; ret: number; expected: number; entered: number; left: number }>;
@@ -1489,6 +1490,7 @@ export function getRouteSettlementHtml(
       </div>
       <div class="info-bar">
         <div class="info-item"><span class="info-label">الموزع</span><span class="info-value">${cdEsc(o.distributor)}</span></div>
+        ${o.areaLabel ? `<div class="info-item"><span class="info-label">المنطقة</span><span class="info-value">${cdEsc(o.areaLabel)}</span></div>` : ''}
         <div class="info-item"><span class="info-label">الفرع</span><span class="info-value">${cdEsc(o.branchLabel)}</span></div>
         <div class="info-item"><span class="info-label">التاريخ</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.dateLabel)}</span></div>
         <div class="info-item"><span class="info-label">الحالة</span><span class="info-value">${cdEsc(o.statusLabel)}</span></div>

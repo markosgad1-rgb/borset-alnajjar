@@ -410,7 +410,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         })
       };
       return {
-        distributor: r.distributorName, branchLabel: BR_LABEL[r.branchId] || r.branchId, dateLabel: r.date,
+        distributor: r.distributorName, branchLabel: BR_LABEL[r.branchId] || r.branchId, areaLabel: routeAreasOf(r).join('، ') || 'كل المناطق', dateLabel: r.date,
         statusLabel: r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة',
         plates: perItem.map(x => ({ name: x.itemName, out: x.qty, ret: x.returned, expected: x.expected, entered: x.entered, left: x.left })),
         money: money2,
@@ -1230,8 +1230,8 @@ export const Routes: React.FC = () => {
           const sales = (routeSales as RouteSale[]).filter(s => s.routeId === r.id);
           const dr = sales.filter(s => s.status === 'DRAFT').length;
           const left = r.loaded.reduce((a, li) => a + (li.qty - Number(r.returned?.[li.itemCode] || 0) - sales.reduce((b, s) => b + s.items.filter(i => i.itemCode === li.itemCode).reduce((c, i) => c + Number(i.quantity || 0), 0), 0)), 0);
-          // العهدة اللي كل فواتيرها اتعتمدت (أو اتسلّمت) بتتنوّر بالأحمر من برا عشان تتميّز عن اللي لسه شغالة — عرض بس
-          const done = r.status === 'SETTLED' || (sales.length > 0 && dr === 0);
+          // العهدة اللي كل فواتيرها اتعتمدت بس (بغض النظر عن زرار «تم التسليم») بتتنوّر بالأحمر من برا عشان تتميّز عن اللي لسه شغالة — عرض بس
+          const done = sales.length > 0 && dr === 0;
           return (
             <button key={r.id} onClick={() => setRouteId(r.id)} className={`text-right rounded-xl border p-3 space-y-1 hover:shadow ${done ? 'bg-red-50 border-red-400 border-r-[8px] border-r-red-600 hover:border-red-500' : 'bg-white border-brand-100 hover:border-brand-400'}`}>
               <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>{done && <span className="text-[11px] bg-red-600 text-white font-black rounded px-2 py-0.5">✔ اتسلّمت واتعتمدت</span>}{routeAreasOf(r).length > 0 && <span className="text-[11px] bg-amber-100 text-amber-800 font-bold rounded px-2 py-0.5">{routeAreasOf(r).join('، ')}</span>}{r.ownerName && seeAll && <span className="text-[11px] bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5">👤 {r.ownerName}</span>}<span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
@@ -1241,7 +1241,7 @@ export const Routes: React.FC = () => {
                 {dr > 0 && <span className="rounded px-2 py-0.5 bg-amber-100 text-amber-800">{dr} غير معتمدة</span>}
                 {sales.length - dr > 0 && <span className="rounded px-2 py-0.5 bg-emerald-100 text-emerald-800">{sales.length - dr} معتمدة</span>}
                 {Math.abs(left) > 0.001 && r.status === 'OPEN' ? <span className="rounded px-2 py-0.5 bg-red-50 text-red-700">باقي {left} طبق</span> : sales.length > 0 ? <span className="rounded px-2 py-0.5 bg-emerald-50 text-emerald-700">الأطباق مظبوطة</span> : null}
-                <span className={`rounded px-2 py-0.5 ${r.status === 'SETTLED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>{r.status === 'SETTLED' ? 'تم التسليم' : 'مفتوحة'}</span>
+                <span className={`rounded px-2 py-0.5 ${done ? 'bg-red-600 text-white' : r.status === 'SETTLED' ? 'bg-sky-100 text-sky-800' : 'bg-amber-50 text-amber-800'}`}>{done ? 'تم التسليم' : r.status === 'SETTLED' ? 'بانتظار اعتماد الفواتير' : 'مفتوحة'}</span>
               </div>
             </button>
           );
