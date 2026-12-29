@@ -1045,7 +1045,7 @@ export const Customers: React.FC = () => {
 
           {/* فلتر نوع العميل: جملة / قطاعي */}
           <div className="flex items-center gap-0.5 bg-gray-50 p-0.5 rounded-lg border border-gray-200">
-            {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['MEDIUM', 'متوسط'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+            {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي'], ['MEDIUM', 'مناطق']] as const).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setTypeFilter(k)} className={`px-2.5 py-1 rounded-md text-xs font-bold ${typeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : k === 'MEDIUM' ? 'bg-amber-600 text-white' : 'bg-brand-600 text-white') : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>
             ))}
           </div>
@@ -1391,7 +1391,7 @@ export const Customers: React.FC = () => {
                         كود: {selectedCustomer.code}
                       </span>
                       <button type="button" disabled={!canEditCustomer} onClick={() => updateCustomer(selectedCustomer.code, { customerType: nextCustomerKind(selectedCustomer) })}
-                        title={canEditCustomer ? 'اضغط لتغيير النوع (قطاعي ← متوسط ← جملة)' : ''}
+                        title={canEditCustomer ? 'اضغط لتغيير النوع (جملة ← قطاعي ← مناطق)' : ''}
                         className={`px-2 py-0.5 rounded text-xs font-bold border ${isWholesale(selectedCustomer) ? 'bg-purple-100 text-purple-800 border-purple-300' : customerKind(selectedCustomer) === 'MEDIUM' ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
                         {customerTypeLabel(selectedCustomer)}
                       </button>
@@ -2016,7 +2016,7 @@ export const Customers: React.FC = () => {
               <div>
                 <label className="text-xs font-bold text-gray-700 mb-1 block">نوع العميل</label>
                 <div className="grid grid-cols-3 gap-2">
-                  {([['RETAIL', 'قطاعي'], ['MEDIUM', 'متوسط'], ['WHOLESALE', 'جملة']] as const).map(([k, l]) => (
+                  {([['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي'], ['MEDIUM', 'مناطق']] as const).map(([k, l]) => (
                     <button key={k} type="button" onClick={() => setFormData({ ...formData, customerType: k })} className={`py-2.5 rounded-lg border-2 text-sm font-bold ${formData.customerType === k ? (k === 'WHOLESALE' ? 'border-purple-600 bg-purple-50 text-purple-800' : k === 'MEDIUM' ? 'border-amber-600 bg-amber-50 text-amber-800' : 'border-brand-600 bg-brand-50 text-brand-800') : 'border-gray-200 text-gray-500 bg-white'}`}>{l}</button>
                   ))}
                 </div>

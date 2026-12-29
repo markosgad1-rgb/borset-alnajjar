@@ -332,7 +332,7 @@ const getTreasurySnap = async (q: any) => getDocs(q);
 export type TreasuryBox = 'MAIN' | 'MG' | 'WS' | 'NOZHA';
 export const boxOfTx = (t: any): TreasuryBox => t?.subId === 'WS' ? 'WS' : t?.subId === 'MG' ? 'MG' : ((t?.branchId || 'MARG') === 'NOZHA' ? 'NOZHA' : 'MAIN');
 // الافتراضي لمبيعات/تحصيلات/تحويلات العملاء: عميل المرج -> خزنة المرج، عميل النزهة -> النزهة (الرئيسية مبتستقبلش عملاء)
-// عميل المرج: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← بيختار المستخدم (لو مفيش اختيار ← خزنة المرج). النزهة ← النزهة
+// عميل المرج: قطاعي ← الفرعية للمرج · مناطق ← خزنة المرج · جملة ← بيختار المستخدم (لو مفيش اختيار ← خزنة المرج). النزهة ← النزهة
 export const defaultBox = (branch: BranchId, kind?: string | null): TreasuryBox => branch === 'NOZHA' ? 'NOZHA' : (kind === 'RETAIL' ? 'WS' : 'MG');
 // لو الأدمن قفل خزنة لمستخدم، تحصيله/فواتيره/تحويلاته بتروح لأقرب خزنة مسموحة له بدل المقفولة
 export const clampBox = (user: any, box: TreasuryBox, branch: BranchId, kind?: string | null): TreasuryBox => {

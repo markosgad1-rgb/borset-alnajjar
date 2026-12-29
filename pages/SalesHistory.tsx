@@ -555,7 +555,7 @@ export const SalesHistory: React.FC = () => {
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">نوع العميل</label>
             <div className="flex items-center gap-1 bg-gray-50 p-1 rounded-lg border border-gray-200">
-              {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['MEDIUM', 'متوسط'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+              {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي'], ['MEDIUM', 'مناطق']] as const).map(([k, l]) => (
                 <button key={k} type="button" onClick={() => setTypeFilter(k)} className={`flex-1 px-3 py-1.5 rounded-md text-xs font-bold ${typeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : k === 'MEDIUM' ? 'bg-amber-600 text-white' : 'bg-brand-600 text-white') : 'text-gray-600 hover:bg-gray-200'}`}>{l}</button>
               ))}
             </div>

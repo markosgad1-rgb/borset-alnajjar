@@ -163,7 +163,7 @@ const AddCustomerModal: React.FC<{ branchId: BranchId; initialName: string; init
           </label>
           {br !== branchId && <div className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">⚠ الفرع مختلف عن فرع العهدة ({branchId === 'NOZHA' ? 'النزهة' : 'المرج'}). العميل هيتختار هنا، لكن مش هيظهر في قائمة عملاء العهدة بعد كده.</div>}
           <div className="grid grid-cols-3 gap-2">
-            {([['RETAIL', 'قطاعي'], ['MEDIUM', 'متوسط'], ['WHOLESALE', 'جملة']] as const).map(([k, l]) => (
+            {([['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي'], ['MEDIUM', 'مناطق']] as const).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setCtype(k)} className={`py-2 rounded-lg border-2 text-sm font-bold ${ctype === k ? (k === 'WHOLESALE' ? 'border-purple-600 bg-purple-50 text-purple-800' : k === 'MEDIUM' ? 'border-amber-600 bg-amber-50 text-amber-800' : 'border-brand-600 bg-brand-50 text-brand-800') : 'border-gray-200 text-gray-500 bg-white'}`}>{l}</button>
             ))}
           </div>

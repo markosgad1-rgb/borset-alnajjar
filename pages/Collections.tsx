@@ -553,7 +553,7 @@ export const Collections: React.FC = () => {
             <div className="pt-4 border-t">
               <label className="block text-sm font-bold text-gray-700 mb-2">الخزنة اللي هيتسجّل فيها التحصيل</label>
               <TreasuryBoxSelect user={__meC} value={colBoxSel} onChange={setColBoxSel} canSub={canChooseSub} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} forcedSub={forcedSub} forced={forcedBox} />
-              {!forcedSub && !forcedBox && <p className="text-[11px] text-gray-500 mt-1">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · عميل النزهة ← خزنة النزهة.</p>}
+              {!forcedSub && !forcedBox && <p className="text-[11px] text-gray-500 mt-1">التلقائي: قطاعي ← الفرعية للمرج · مناطق ← خزنة المرج · جملة ← لازم تختار · عميل النزهة ← خزنة النزهة.</p>}
             </div>
 
             {/* Payment Details Section */}

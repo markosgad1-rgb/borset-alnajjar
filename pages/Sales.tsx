@@ -820,7 +820,7 @@ export const Sales: React.FC = () => {
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-blue-200">
-                    {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['MEDIUM', 'متوسط'], ['RETAIL', 'قطاعي']] as const).map(([k, l]) => (
+                    {([['ALL', 'الكل'], ['WHOLESALE', 'جملة'], ['RETAIL', 'قطاعي'], ['MEDIUM', 'مناطق']] as const).map(([k, l]) => (
                       <button key={k} type="button" onClick={() => setCustTypeFilter(k)} className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${custTypeFilter === k ? (k === 'WHOLESALE' ? 'bg-purple-600 text-white' : k === 'MEDIUM' ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white') : 'text-gray-600 hover:bg-gray-100'}`}>{l}</button>
                     ))}
                   </span>

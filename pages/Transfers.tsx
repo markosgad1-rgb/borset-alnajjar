@@ -533,7 +533,7 @@ export const Transfers: React.FC = () => {
               <div className="space-y-1">
                 <label className="block text-sm font-bold text-gray-700">الخزنة اللي هتتسجّل فيها الحركة</label>
                 <TreasuryBoxSelect forced={forcedBoxOf(__me)} user={__me} value={trBoxSel} onChange={setTrBoxSel} canSub={canDo(__me, 'treasury.subChoose')} restricted={!!userScope.restricted} restrictedBranch={userScope.branch} />
-                <p className="text-[11px] text-gray-500">التلقائي: قطاعي ← الفرعية للمرج · متوسط ← خزنة المرج · جملة ← لازم تختار · النزهة ← النزهة.</p>
+                <p className="text-[11px] text-gray-500">التلقائي: قطاعي ← الفرعية للمرج · مناطق ← خزنة المرج · جملة ← لازم تختار · النزهة ← النزهة.</p>
               </div>
             )}
 
