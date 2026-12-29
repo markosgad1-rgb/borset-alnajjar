@@ -4,7 +4,11 @@ import { useERP } from '../context/ERPContext';
 import { UserPlus, FileText, Edit, Briefcase, RefreshCcw, Trash2, AlertTriangle, Check, X } from 'lucide-react';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useBackHandler } from '../utils/backNavigation';
-import { canDo } from '../utils/permissions';
+import { canDo, isFullAdmin } from '../utils/permissions';
+import { EmployeeSheet } from '../components/EmployeeSheet';
+import { doc as fsDoc } from 'firebase/firestore';
+import { db } from '../firebaseConfig';
+import { deleteDoc as fsDeleteDoc } from '../utils/firestoreOffline';
 
 export const Employees: React.FC = () => {
   const { employees, addEmployee, updateEmployee, deleteEmployee, clearLedger, currentUser } = useERP();
@@ -51,7 +55,8 @@ export const Employees: React.FC = () => {
           name: formData.name, 
           role: formData.role,
           salary: parsedSalary,
-          balance: parsedBalance 
+          balance: parsedBalance,
+          uid: (employees.find(x => x.code === editingOldCode) as any)?.uid || editingOldCode
         });
         handleCancelEdit();
       } else {
@@ -65,7 +70,8 @@ export const Employees: React.FC = () => {
           role: formData.role,
           salary: parsedSalary, 
           balance: parsedBalance, 
-          history: [] 
+          history: [],
+          uid: formData.code
         });
         setFormData({ code: '', name: '', role: '', salary: '', balance: '' });
       }
@@ -94,7 +100,9 @@ export const Employees: React.FC = () => {
 
   const handleDelete = async (e: React.MouseEvent, code: string) => {
     e.stopPropagation();
+    const __emp: any = employees.find(x => x.code === code);
     await deleteEmployee(code);
+    try { await fsDeleteDoc(fsDoc(db, 'employeeFiles', String(__emp?.uid || code))); } catch {}
     setDeleteConfirmId(null);
     if (selectedEmployeeCode === code) {
       setSelectedEmployeeCode(null);
@@ -308,6 +316,8 @@ export const Employees: React.FC = () => {
                     <span>الراتب الأساسي المسجل:</span>
                     <span>{selectedEmployee.salary.toLocaleString()} ج.م</span>
                 </div>
+
+                <EmployeeSheet emp={selectedEmployee} canEdit={isFullAdmin(__me) || canDo(__me, 'employee.sheet')} canDocs={isFullAdmin(__me) || canDo(__me, 'employee.docs')} />
 
                 <div>
                   <div className="flex justify-between items-center mb-3">

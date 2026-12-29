@@ -16,8 +16,11 @@ import {
   ArrowLeftRight,
   Building,
   RotateCcw,
-  Check
+  Check,
+  Printer,
+  MessageCircle
 } from 'lucide-react';
+import { sharePdfViaWhatsApp, generateImageFileFromHtml, buildWhatsAppUrl } from '../utils/whatsapp';
 import { PaymentMethod, BranchId, BRANCHES } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { useBackHandler } from '../utils/backNavigation';
@@ -66,6 +69,72 @@ export const Treasury: React.FC = () => {
   const setSelectedBranchFilter = (v: 'ALL' | BranchId) => { setSbf(v); setMgLog(false); };
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | PaymentMethod>('ALL');
   const [showAccountsPanel, setShowAccountsPanel] = useState(false);
+  // ===== طباعة ملخص الخزنة: أرصدة كل الخزن × كل الحسابات (عرض فقط) =====
+  const [sumBusy, setSumBusy] = useState(false);
+  const printTreasurySummary = async (mode: 'print' | 'pdf' | 'image' = 'print') => {
+    const METHODS: [string, string][] = [['CASH', 'كاش (الدرج)'], ['BANK_AHLY', 'البنك الأهلي'], ['BANK_MISR', 'بنك مصر'], ['VF_CASH_AYMAN', 'فودافون كاش أيمن'], ['VF_CASH_KYRILLOS', 'فودافون كاش كيرلس'], ['INSTA_AYMAN', 'انستا أيمن'], ['INSTA_KYRILLOS', 'انستا كيرلس']];
+    const BOXES: [string, string, boolean][] = [['MAIN', 'الخزنة الرئيسية (المرج)', visMain], ['MG', 'خزنة المرج', visMg], ['WS', 'الخزنة الفرعية', visWs], ['NOZHA', 'خزنة النزهة', visNozha]];
+    const boxOf = (x: any) => x.subId === 'WS' ? 'WS' : x.subId === 'MG' ? 'MG' : ((x.branchId || 'MARG') === 'NOZHA' ? 'NOZHA' : 'MAIN');
+    const cell: Record<string, number> = {};
+    (treasury as any[]).forEach(x => { const k = `${boxOf(x)}|${x.paymentMethod || 'CASH'}`; cell[k] = (cell[k] || 0) + (Number(x.credit) || 0) - (Number(x.debit) || 0); });
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const f = (n: number) => r2(n).toLocaleString('en-US');
+    const boxes = BOXES.filter(b => b[2]);
+    const known = new Set(METHODS.map(m => m[0]));
+    const extra = Array.from(new Set(Object.keys(cell).map(k => k.split('|')[1]).filter(m => !known.has(m))));
+    const methods = [...METHODS, ...extra.map(m => [m, m] as [string, string])].filter(m => m[0] === 'CASH' || boxes.some(b => Math.abs(cell[`${b[0]}|${m[0]}`] || 0) > 0.004));
+    const rowTot = (b: string) => methods.reduce((a, m) => a + (cell[`${b}|${m[0]}`] || 0), 0);
+    const colTot = (m: string) => boxes.reduce((a, b) => a + (cell[`${b[0]}|${m}`] || 0), 0);
+    const grand = boxes.reduce((a, b) => a + rowTot(b[0]), 0);
+    const cls = (n: number) => n < 0 ? 'neg' : n === 0 ? 'zero' : '';
+    const head = `<tr><th>الخزنة</th>${methods.map(m => `<th>${m[1]}</th>`).join('')}<th>الإجمالي</th></tr>`;
+    const body = boxes.map(b => `<tr><td class="l">${b[1]}</td>${methods.map(m => { const v = r2(cell[`${b[0]}|${m[0]}`] || 0); return `<td class="${cls(v)}">${v === 0 ? '-' : f(v)}</td>`; }).join('')}<td class="tot ${cls(rowTot(b[0]))}">${f(rowTot(b[0]))}</td></tr>`).join('');
+    const foot = `<tr class="ft"><td class="l">الإجمالي</td>${methods.map(m => `<td class="${cls(colTot(m[0]))}">${f(colTot(m[0]))}</td>`).join('')}<td class="tot ${cls(grand)}">${f(grand)}</td></tr>`;
+    const cashAll = colTot('CASH'); const otherAll = grand - cashAll;
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const html = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>ملخص الخزنة</title><style>
+      body{font-family:Tahoma,Arial,sans-serif;margin:16px;color:#111} h2{margin:0 0 2px} .m{color:#555;font-size:12px;margin-bottom:10px}
+      table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px} th,td{border:1px solid #888;padding:6px 8px;text-align:center} th{background:#eee}
+      td.l{text-align:right;font-weight:bold;background:#fafafa} .tot{font-weight:bold;background:#f1f5f9} .ft td{font-weight:bold;background:#e8eef5} .neg{color:#b00020} .zero{color:#999}
+      .s{display:flex;gap:12px;margin-top:6px} .s div{flex:1;border:1px solid #888;border-radius:6px;padding:8px;text-align:center} .s b{display:block;font-size:18px;margin-top:2px}
+      @media print{@page{size:A4 landscape;margin:10mm}}</style></head><body>
+      <h2>ملخص الخزنة — بورصة النجار</h2><div class="m">وقت الطباعة: ${stamp}${allBoxesVisible ? '' : ' · (الخزن المسموح لك تشوفها فقط)'}</div>
+      <table><thead>${head}</thead><tbody>${body}${foot}</tbody></table>
+      <div class="s"><div>إجمالي الكاش<b>${f(cashAll)}</b></div><div>إجمالي البنوك والمحافظ<b>${f(otherAll)}</b></div><div>إجمالي كل الخزن<b>${f(grand)}</b></div></div>
+      </body></html>`;
+    const day = stamp.slice(0, 10);
+    if (mode === 'pdf') {
+      setSumBusy(true);
+      try { await sharePdfViaWhatsApp({ htmlContent: html, fileName: `ملخص_الخزنة_${day}.pdf`, title: 'ملخص الخزنة', text: `ملخص الخزنة - ${stamp}`, orientation: 'landscape' }); }
+      catch (e) { alert('تعذّر تجهيز الـ PDF.'); }
+      finally { setSumBusy(false); }
+      return;
+    }
+    if (mode === 'image') {
+      setSumBusy(true);
+      try {
+        const { file } = await generateImageFileFromHtml(html, `ملخص_الخزنة_${day}.png`);
+        const nav: any = navigator;
+        if (typeof nav.canShare === 'function' && typeof nav.share === 'function' && nav.canShare({ files: [file] })) {
+          try { await nav.share({ files: [file], title: 'ملخص الخزنة', text: `ملخص الخزنة - ${stamp}` }); return; } catch (e: any) { if (e?.name === 'AbortError') return; }
+        }
+        // مفيش مشاركة مباشرة (كمبيوتر): نزّل الصورة وافتح واتساب تبعتها
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        window.open(buildWhatsAppUrl('', `ملخص الخزنة - ${stamp}`), '_blank');
+        alert('الصورة اتنزّلت على الجهاز. اضغط إرفاق في واتساب وابعتها.');
+      } catch (e) { alert('تعذّر تجهيز الصورة.'); }
+      finally { setSumBusy(false); }
+      return;
+    }
+    const fr = document.createElement('iframe');
+    fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    document.body.appendChild(fr);
+    const d = fr.contentWindow!.document; d.open(); d.write(html); d.close();
+    setTimeout(() => { try { fr.contentWindow!.focus(); fr.contentWindow!.print(); } catch {} setTimeout(() => fr.remove(), 2000); }, 300);
+  };
   const [showGrat, setShowGrat] = useState(false);
   // الخزنة الفرعية (جوه خزنة المرج): حركات عليها subId. بتفضل محسوبة في إجمالي المرج، وبتتعرض/تتقفل لوحدها
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'MAIN' | 'SUB'>('ALL');
@@ -739,9 +808,20 @@ export const Treasury: React.FC = () => {
         <div className="text-xs font-bold text-gray-600">
           أرصدة الحسابات: <span className={selectedBranchFilter === 'MARG' ? 'text-blue-700' : selectedBranchFilter === 'NOZHA' ? 'text-purple-700' : 'text-gray-800'}>{selectedBranchFilter === 'ALL' ? 'إجمالي الفرعين' : selectedBranchFilter === 'MARG' ? 'الخزنة الرئيسية فقط' : 'خزينة النزهة فقط'}</span>{showSub && <span className="text-gray-400 font-normal"> (من غير الخزنة الفرعية)</span>}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => printTreasurySummary('print')} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">
+          <Printer size={14} /> طباعة ملخص الخزنة
+        </button>
+        <button type="button" disabled={sumBusy} onClick={() => printTreasurySummary('pdf')} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-green-300 bg-green-50 text-green-700 hover:bg-green-100 disabled:opacity-50">
+          <MessageCircle size={14} /> واتساب PDF
+        </button>
+        <button type="button" disabled={sumBusy} onClick={() => printTreasurySummary('image')} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-green-300 bg-green-50 text-green-700 hover:bg-green-100 disabled:opacity-50">
+          <MessageCircle size={14} /> واتساب صورة
+        </button>
         <button type="button" onClick={() => setShowAccountsPanel(true)} className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100">
           <Wallet size={14} /> أرصدة الحسابات بالفروع والتفاصيل
         </button>
+        </div>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         <div className="bg-white rounded-xl p-3.5 shadow-xs border border-emerald-100 flex items-center gap-3">

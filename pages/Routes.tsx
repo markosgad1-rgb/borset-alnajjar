@@ -6,6 +6,7 @@ import { Printer, MessageCircle, FileDown, ClipboardList, Plus, ArrowRight, Tras
 import { BranchId, DistRoute, RouteSale, InvoiceItem, PaymentMethod, BRANCH_AREAS, getBranchAreas, routeAreasOf } from '../types';
 import { currentBusinessDay } from '../utils/businessDay';
 import { DistSalesReport } from './DistSalesReport';
+import { RouteAreaDebt } from '../components/RouteAreaDebt';
 import { canDo, isFullAdmin, forcedBoxOf } from '../utils/permissions';
 import type { RouteSettlementOptions } from '../utils/printTemplates';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
@@ -477,6 +478,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     const [method, setMethod] = useState<PaymentMethod>('CASH');
     const [mode, setMode] = useState<'SALE' | 'COLLECTION'>('SALE');
     const [showEditLoad, setShowEditLoad] = useState(false);
+    const [showAreaDebt, setShowAreaDebt] = useState(false);
     const [showDetails, setShowDetails] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [err, setErr] = useState('');
@@ -831,6 +833,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
           </div>
           <div className="flex flex-wrap gap-2 text-xs text-gray-600"><span className="bg-gray-100 rounded-full px-3 py-1">{r.date}</span><span className="bg-gray-100 rounded-full px-3 py-1">{BR_LABEL[r.branchId]}</span>{routeAreasOf(r).length > 0 && <span className="bg-amber-100 text-amber-800 font-bold rounded-full px-3 py-1">مناطق: {routeAreasOf(r).join('، ')}</span>}</div>
           <div className="grid grid-cols-2 sm:flex gap-2">
+            <button onClick={() => setShowAreaDebt(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 bg-red-50/40 active:bg-red-50">سجل المديونية للمنطقة</button>
             {canDo(currentUser, 'route.editLoad') && !ro && <button onClick={() => setShowEditLoad(true)} className="text-sm font-bold px-3 py-3 rounded-xl border border-brand-300 text-brand-700 active:bg-brand-50">تعديل العهدة</button>}
             {canWrite && (!locked || canReopen) && <button onClick={() => patchRoute({ status: r.status === 'SETTLED' ? 'OPEN' : 'SETTLED' })} className="text-sm font-bold px-3 py-3 rounded-xl border active:bg-gray-50">{r.status === 'SETTLED' ? 'إعادة فتح' : 'تم تسليم العهدة'}</button>}
             {canWrite && (sales.length === 0 || canDeleteRoute) && <button onClick={delRoute} disabled={deleting} className="disabled:opacity-60 col-span-2 sm:col-span-1 text-sm font-bold px-3 py-3 rounded-xl border border-red-300 text-red-700 active:bg-red-50">حذف العهدة</button>}
@@ -1085,6 +1088,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         </div>
 
         {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} allowedAreas={routeAreasOf(r)} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
+        {showAreaDebt && <RouteAreaDebt route={r} customers={customerList} balanceOf={customerBalanceOf} sales={sales} onClose={() => setShowAreaDebt(false)} />}
         {showEditLoad && !ro && canDo(currentUser, 'route.editLoad') && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );
@@ -1226,9 +1230,11 @@ export const Routes: React.FC = () => {
           const sales = (routeSales as RouteSale[]).filter(s => s.routeId === r.id);
           const dr = sales.filter(s => s.status === 'DRAFT').length;
           const left = r.loaded.reduce((a, li) => a + (li.qty - Number(r.returned?.[li.itemCode] || 0) - sales.reduce((b, s) => b + s.items.filter(i => i.itemCode === li.itemCode).reduce((c, i) => c + Number(i.quantity || 0), 0), 0)), 0);
+          // العهدة اللي كل فواتيرها اتعتمدت (أو اتسلّمت) بتتنوّر بالأحمر من برا عشان تتميّز عن اللي لسه شغالة — عرض بس
+          const done = r.status === 'SETTLED' || (sales.length > 0 && dr === 0);
           return (
-            <button key={r.id} onClick={() => setRouteId(r.id)} className="text-right bg-white rounded-xl border border-brand-100 hover:border-brand-400 hover:shadow p-3 space-y-1">
-              <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>{routeAreasOf(r).length > 0 && <span className="text-[11px] bg-amber-100 text-amber-800 font-bold rounded px-2 py-0.5">{routeAreasOf(r).join('، ')}</span>}{r.ownerName && seeAll && <span className="text-[11px] bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5">👤 {r.ownerName}</span>}<span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
+            <button key={r.id} onClick={() => setRouteId(r.id)} className={`text-right rounded-xl border p-3 space-y-1 hover:shadow ${done ? 'bg-red-50 border-red-400 border-r-[8px] border-r-red-600 hover:border-red-500' : 'bg-white border-brand-100 hover:border-brand-400'}`}>
+              <div className="flex items-center gap-2"><span className="font-bold text-brand-900 text-base">{r.distributorName}</span><span className="text-[11px] bg-gray-100 rounded px-2 py-0.5">{BR_LABEL[r.branchId]}</span>{done && <span className="text-[11px] bg-red-600 text-white font-black rounded px-2 py-0.5">✔ اتسلّمت واتعتمدت</span>}{routeAreasOf(r).length > 0 && <span className="text-[11px] bg-amber-100 text-amber-800 font-bold rounded px-2 py-0.5">{routeAreasOf(r).join('، ')}</span>}{r.ownerName && seeAll && <span className="text-[11px] bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5">👤 {r.ownerName}</span>}<span className="text-[11px] text-gray-500 mr-auto">{r.date}</span></div>
               <div className="text-xs text-gray-600">{r.loaded.map(li => `${li.qty} ${li.itemName}`).join(' · ')}</div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-bold pt-1">
                 <span className="rounded px-2 py-0.5 bg-gray-100">{sales.length} فاتورة</span>

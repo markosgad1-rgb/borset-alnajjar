@@ -8,7 +8,7 @@ import { getPendingCount, isConnected } from './connectionStatus';
 const COLLECTIONS = [
   'customers', 'suppliers', 'products', 'employees', 'invoices', 'purchases', 'treasury', 'users',
   'routes', 'routeSales', 'ledgerTrash', 'auditLog', 'invoiceIdLocks', 'purchaseIdLocks', 'settings',
-  'retailItems', 'retailSales', 'retailBoxes', 'retailMoves'
+  'retailItems', 'retailSales', 'retailBoxes', 'retailMoves', 'employeeMonths', 'employeeFiles'
 ];
 
 export interface FullBackupResult {

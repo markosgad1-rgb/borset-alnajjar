@@ -85,6 +85,8 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('employee.add', 'إضافة موظف', open),
     ac('employee.edit', 'تعديل بيانات موظف', open),
     ac('employee.delete', 'حذف موظف', open),
+    ac('employee.sheet', 'شيت مرتب الموظف: غياب / أجازات / خصومات / مسحوبات (تسجيل وحذف)', open),
+    ac('employee.docs', 'رؤية وإضافة صورة بطاقة الموظف', () => false),
   ]},
   { title: 'كشوف الحساب والخزنة والتحويلات', items: [
     ac('ledger.deleteMovement', 'حذف حركة من كشف حساب (عميل / مورد)', open),

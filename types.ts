@@ -151,6 +151,7 @@ export interface SupplierStatementRow {
 
 export interface Employee {
   code: string;
+  uid?: string; // معرّف ثابت (مفتاح صور البطاقة وشيت المرتب) حتى لو الكود اتغير
   name: string;
   role: string; // Job Title
   salary: number; // Monthly Salary
