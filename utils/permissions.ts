@@ -93,6 +93,7 @@ export const ACTION_GROUPS: ActionGroup[] = [
     ac('ledger.clear', 'تصفير كشف حساب كامل', p => !!p.canDeleteLedgers),
     ac('transfer.review', 'مراجعة واعتماد التحويلات الجديدة (والتنبيه بها)', () => false),
     ac('transfer.delete', 'حذف تحويل', open),
+    ac('expenses.mgBox', 'المصروفات: إظهار خيار الخصم من خزنة المرج (بجانب الرئيسية والفرعية للمرج والنزهة)', () => false),
     ac('expenses.edit', 'تعديل مصروف مسجل (المبلغ، التاريخ، البيان) — بيعدّل حركته في الخزنة', () => false),
     ac('treasury.editEntry', 'تعديل تحصيل / تحويل (المبلغ، الحساب، التاريخ، الملاحظات)', () => false),
     ac('treasury.manage', 'عام: تحويل نقدية بين الخزن / رصيد افتتاحي / فحص الدفعات (الخيارات المفصّلة تحت بتغلبه)', p => !!p.canManageTreasury),

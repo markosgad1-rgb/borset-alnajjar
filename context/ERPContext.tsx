@@ -158,6 +158,7 @@ interface ERPContextType {
   addExpense: (data: {
     branchId?: BranchId;
     sub?: boolean;
+    mg?: boolean;
     name: string;
     amount: number;
     date: string;
@@ -4822,9 +4823,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
 
-  const addExpense = async (data: { branchId?: BranchId; sub?: boolean; name: string; amount: number; date: string; notes?: string }) => {
+  const addExpense = async (data: { branchId?: BranchId; sub?: boolean; mg?: boolean; name: string; amount: number; date: string; notes?: string }) => {
      logOp('create', `تسجيل مصروف: ${data.name} - ${opMoney(data.amount)}`, [
-       `البند: ${data.name}`, `المبلغ (اتسحب من الخزنة): ${opMoney(data.amount)}`, `الخزنة: ${data.sub ? 'المرج (فرعية)' : opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
+       `البند: ${data.name}`, `المبلغ (اتسحب من الخزنة): ${opMoney(data.amount)}`, `الخزنة: ${data.sub ? 'المرج (فرعية)' : data.mg ? 'خزنة المرج' : opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
        ...(data.notes ? [`ملاحظات: ${data.notes}`] : [])
      ]);
      const tId = `EX${Date.now()}`;
@@ -4832,12 +4833,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
      const scE = getUserScope(currentUser);
      // المستخدم المقيّد بفرع مصروفه على فرعه بس؛ الفرعية بتتسجّل بس لمن عنده اختيار الخزنة (والأدمن)
      const wantSub = !!data.sub && canDo(currentUser, 'treasury.subChoose') && !(scE.restricted && scE.branch !== 'MARG');
-     const branchId: BranchId = wantSub ? 'MARG' : (scE.restricted ? (scE.branch as BranchId) : (data.branchId || 'MARG'));
+     const wantMg = !wantSub && !!data.mg && canDo(currentUser, 'expenses.mgBox') && !(scE.restricted && scE.branch !== 'MARG');
+     const branchId: BranchId = (wantSub || wantMg) ? 'MARG' : (scE.restricted ? (scE.branch as BranchId) : (data.branchId || 'MARG'));
      
      const transaction: TreasuryTransaction = {
          id: tId,
          branchId,
-         ...(wantSub ? { subId: 'WS' } : {}),
+         ...(wantSub ? { subId: 'WS' } : wantMg ? { subId: 'MG' } : {}),
          date: data.date,
          credit: 0,
          debit: data.amount,
@@ -6685,7 +6687,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
   const sTransfer = dg(a => `tr|${a.entityType}|${a.entityCode}|${a.type}|${a.amount}|${a.date}|${a.paymentMethod}|${a.notes || ''}|${a.groupId || ''}|${a.invoiceId || ''}`, 8000, addTransfer);
   const sC2S = dg(a => `c2s|${a.customerCode}|${a.supplierCode}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, addCustomerToSupplierTransfer, { success: true });
-  const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}|${a.sub ? 'S' : ''}`, 8000, addExpense);
+  const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}|${a.sub ? 'S' : ''}${a.mg ? 'G' : ''}`, 8000, addExpense);
   const sOpening = dg(a => `open|${a.branchId || ''}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, gAddOpeningBalance);
   const sCash = dg(a => `cash|${a.fromBranch}|${a.toBranch}|${a.amount}|${a.paymentMethod}|${a.date || ''}`, 8000, gTransferCash, { success: true });
 

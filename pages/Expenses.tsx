@@ -39,8 +39,9 @@ export const Expenses: React.FC = () => {
   };
   // الخزنة اللي المصروف هيتخصم منها: مرج / مرج فرعية / نزهة. المقيّد بفرع بيتقفل على فرعه
   const canSub = canDo(currentUser, 'treasury.subChoose') && !(userScope.restricted && userScope.branch !== 'MARG');
+  const canMg = canDo(currentUser, 'expenses.mgBox') && !(userScope.restricted && userScope.branch !== 'MARG');
   const lockedBranch = userScope.restricted ? (userScope.branch as string) : '';
-  const [box, setBox] = useState<'MARG' | 'SUB' | 'NOZHA'>(lockedBranch === 'NOZHA' ? 'NOZHA' : 'MARG');
+  const [box, setBox] = useState<'MARG' | 'SUB' | 'MG' | 'NOZHA'>(lockedBranch === 'NOZHA' ? 'NOZHA' : 'MARG');
   
   const [formData, setFormData] = useState({
     name: '',
@@ -65,6 +66,7 @@ export const Expenses: React.FC = () => {
     addExpense({
       branchId: box === 'NOZHA' ? 'NOZHA' : 'MARG',
       sub: box === 'SUB',
+      mg: box === 'MG',
       name: formData.name,
       amount: amount,
       date: formData.date,
@@ -77,7 +79,7 @@ export const Expenses: React.FC = () => {
       date: new Date().toISOString().split('T')[0],
       notes: ''
     });
-    alert(`تم تسجيل المصروف وخصمه من ${box === 'NOZHA' ? 'خزنة النزهة' : box === 'SUB' ? 'الخزنة الفرعية للمرج' : 'الخزنة الرئيسية'} بنجاح`);
+    alert(`تم تسجيل المصروف وخصمه من ${box === 'NOZHA' ? 'خزنة النزهة' : box === 'SUB' ? 'الخزنة الفرعية للمرج' : box === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'} بنجاح`);
   };
 
   // Filter only expenses from treasury records (Outgoing + Description contains 'مصروفات')
@@ -137,8 +139,8 @@ export const Expenses: React.FC = () => {
 
               <div className="space-y-2 md:col-span-2">
                 <label className="block text-sm font-bold text-gray-700">اخصم المصروف من أنهي خزنة؟</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {([['MARG', 'الخزنة الرئيسية', true], ['SUB', 'الخزنة الفرعية للمرج', canSub], ['NOZHA', 'خزنة النزهة', !lockedBranch || lockedBranch === 'NOZHA']] as [string, string, boolean][])
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                  {([['MARG', 'الخزنة الرئيسية', true], ['MG', 'خزنة المرج', canMg], ['SUB', 'الخزنة الفرعية للمرج', canSub], ['NOZHA', 'خزنة النزهة', !lockedBranch || lockedBranch === 'NOZHA']] as [string, string, boolean][])
                     .filter(([id, , ok]) => ok && (id !== 'MARG' || !lockedBranch || lockedBranch === 'MARG'))
                     .map(([id, label]) => (
                       <button key={id} type="button" onClick={() => setBox(id as any)} className={`p-3 rounded-lg border text-sm font-bold ${box === id ? 'bg-red-50 border-red-500 text-red-800 ring-1 ring-red-500' : 'bg-white border-gray-200 text-gray-600'}`}>{label}</button>
