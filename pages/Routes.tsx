@@ -1088,7 +1088,7 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
         </div>
 
         {showAddCust && <AddCustomerModal branchId={r.branchId} initialName={custText.trim() && !cust ? custText.trim() : ''} initialCode={nextCustCode()} allCustomers={rawCustomers as any[]} allowedAreas={routeAreasOf(r)} restricted={!!erp.userScope?.restricted} onClose={() => setShowAddCust(false)} onSave={createCustomer} />}
-        {showAreaDebt && <RouteAreaDebt route={r} customers={customerList} balanceOf={customerBalanceOf} sales={sales} onClose={() => setShowAreaDebt(false)} />}
+        {showAreaDebt && <RouteAreaDebt route={r} customers={customerList} balanceOf={customerBalanceOf} sales={sales} companyLogo={companyLogo || undefined} onClose={() => setShowAreaDebt(false)} />}
         {showEditLoad && !ro && canDo(currentUser, 'route.editLoad') && <EditLoad r={r} used={Object.fromEntries(r.loaded.map(li => [li.itemCode, perItem.find(x => x.itemCode === li.itemCode)?.entered || 0]))} onClose={() => setShowEditLoad(false)} />}
       </div>
     );

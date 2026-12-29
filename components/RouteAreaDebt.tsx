@@ -1,21 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import { X, Search, Printer, CheckCircle2 } from 'lucide-react';
 import { routeAreasOf } from '../types';
+import { getAreaDebtHtml } from '../utils/printTemplates';
+import { printHtmlDocument } from '../utils/whatsapp';
 
 // ===== سجل المديونية للمنطقة: كل عملاء مناطق العهدة وأرصدتهم (كشف مجمّع) — عرض فقط، مفيش أي حساب بيتغير =====
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const money = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
-const esc = (s: any) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
 
 interface Props {
   route: any;
   customers: any[];            // كل العملاء (غير المحذوفين) المسموح للمستخدم يشوفهم
   balanceOf: (c: any) => number;
   sales: any[];                // حركات العهدة دي (مسودات ومعتمدة)
+  companyLogo?: string | null;
   onClose: () => void;
 }
 
-export const RouteAreaDebt: React.FC<Props> = ({ route: r, customers, balanceOf, sales, onClose }) => {
+export const RouteAreaDebt: React.FC<Props> = ({ route: r, customers, balanceOf, sales, companyLogo, onClose }) => {
   const routeAreas = routeAreasOf(r);
   const [q, setQ] = useState('');
   const [onlyDebt, setOnlyDebt] = useState(true);
@@ -61,21 +63,11 @@ export const RouteAreaDebt: React.FC<Props> = ({ route: r, customers, balanceOf,
   const visited = rows.filter(x => x.v).length;
 
   const doPrint = () => {
-    const trs = rows.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.c.name)}</td><td>${esc(x.c.area || '')}</td><td dir="ltr">${esc(x.c.phone || '')}</td><td>${esc(x.last)}</td><td class="n ${x.bal < 0 ? 'd' : x.bal > 0 ? 'c' : ''}">${x.bal < 0 ? money(-x.bal) : x.bal > 0 ? money(x.bal) + ' (له)' : '0'}</td><td></td></tr>`).join('');
-    const html = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>سجل المديونية</title><style>
-      body{font-family:Tahoma,Arial,sans-serif;margin:14px;color:#111} h2{margin:0 0 4px} .m{color:#555;font-size:12px;margin-bottom:8px}
-      table{width:100%;border-collapse:collapse;font-size:12px} th,td{border:1px solid #999;padding:4px 6px;text-align:right} th{background:#eee}
-      .n{font-weight:bold;text-align:center} .d{color:#b00020} .c{color:#0a7a2f} tfoot td{font-weight:bold;background:#f5f5f5}
-      @media print{@page{size:A4;margin:10mm}}</style></head><body>
-      <h2>سجل المديونية — ${esc(r.distributorName)}</h2>
-      <div class="m">${esc(r.date)}${routeAreas.length ? ' · المناطق: ' + esc(routeAreas.join('، ')) : ''} · عدد العملاء: ${rows.length} · إجمالي المديونية: ${money(totalDebt)} ج.م</div>
-      <table><thead><tr><th>#</th><th>العميل</th><th>المنطقة</th><th>التليفون</th><th>آخر حركة</th><th>المديونية</th><th>تحصيل</th></tr></thead><tbody>${trs}</tbody>
-      <tfoot><tr><td colspan="5">الإجمالي</td><td class="n d">${money(totalDebt)}</td><td></td></tr></tfoot></table></body></html>`;
-    const f = document.createElement('iframe');
-    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-    document.body.appendChild(f);
-    const d = f.contentWindow!.document; d.open(); d.write(html); d.close();
-    setTimeout(() => { try { f.contentWindow!.focus(); f.contentWindow!.print(); } catch {} setTimeout(() => f.remove(), 2000); }, 300);
+    printHtmlDocument(getAreaDebtHtml({
+      distributor: r.distributorName, dateLabel: r.date, areasLabel: routeAreas.length ? routeAreas.join('، ') : 'كل مناطق الفرع',
+      rows: rows.map(x => ({ name: String(x.c.name || ''), code: String(x.c.code || ''), area: String(x.c.area || ''), phone: String(x.c.phone || ''), last: x.last, bal: x.bal, visited: !!x.v })),
+      totalDebt, debtors
+    }, companyLogo || undefined));
   };
 
   return (

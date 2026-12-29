@@ -1481,42 +1481,17 @@ export function getRouteSettlementHtml(
         .cd table.rf-t tr { page-break-inside: avoid; break-inside: avoid; }
         .cd table.rf-t tfoot td { background: #fef9c3; border-top: 2px solid #000; font-weight: 900; font-size: 16px; }
         .cd .cd-foot { text-align: center; font-size: 10px; color: #64748b; font-weight: 700; margin-top: 8px; }
-        /* ===== تصميم جديد (ألوان وشكل بس — المقاسات زي ما هي) ===== */
-        .cd .rs-head { display:flex; align-items:center; gap:14px; padding:12px 16px; border-radius:14px; background:linear-gradient(135deg,#0c4a6e 0%,#075985 60%,#0369a1 100%); color:#fff; margin-bottom:10px; }
-        .cd .rs-logo { width:70px; height:70px; border-radius:12px; background:#fff; display:flex; align-items:center; justify-content:center; padding:5px; flex:none; }
-        .cd .rs-logo img { max-width:100%; max-height:100%; object-fit:contain; }
-        .cd .rs-co h1 { margin:0; font-size:24px; font-weight:900; line-height:1.3; color:#fff; }
-        .cd .rs-co p { margin:2px 0 0; font-size:13px; font-weight:700; color:#bae6fd; }
-        .cd .rs-ttl { margin-right:auto; text-align:left; }
-        .cd .rs-ttl b { display:inline-block; background:#f59e0b; color:#1c1917; font-size:17px; font-weight:900; padding:4px 16px 8px; border-radius:999px; }
-        .cd .rs-ttl div { margin-top:4px; font-size:11px; font-weight:700; color:#e0f2fe; text-align:center; }
-        .cd .rs-info { display:flex; gap:8px; margin-bottom:8px; }
-        .cd .rs-info > div { flex:1; border:1.5px solid #cbd5e1; border-top:4px solid #0369a1; border-radius:10px; background:#f8fafc; padding:4px 10px 8px; text-align:center; }
-        .cd .rs-info span { display:block; font-size:11px; font-weight:800; color:#64748b; }
-        .cd .rs-info b { display:block; font-size:15px; font-weight:900; color:#0f172a; }
-        .cd .rs-info b.rs-st-done { color:#047857; } .cd .rs-info b.rs-st-open { color:#b45309; }
-        .cd table.cd-t { border: 2px solid #0c4a6e !important; }
-        .cd table.cd-t th { background: #0c4a6e !important; color: #fff !important; border: 1px solid #075985 !important; }
-        .cd table.cd-t td { border: 1px solid #cbd5e1 !important; }
-        .cd table.cd-t tbody tr:nth-child(even) td { background: #f1f5f9; }
-        .cd table.rf-t tbody tr:nth-child(even) { background: #f1f5f9; }
-        .cd table.rf-t tfoot td { background: #fde68a !important; border-top: 3px solid #0c4a6e !important; color: #1c1917; }
-        .cd .rf-title { color: #0c4a6e; border-right: 5px solid #f59e0b; padding-right: 8px; }
-        .cd .cd-sum { border: 1.5px solid #0c4a6e; background: #f0f9ff; }
-        .cd .cd-sum-row { border-bottom: 1px dashed #93c5fd; }
-        .cd .cd-total > div { border: 1.5px solid #0c4a6e; background: #f0f9ff; }
-        .cd .cd-total-net { background: #fde68a !important; border-color: #b45309 !important; }
       </style>
-      <div class="rs-head">
-        <div class="rs-logo"><img src="${companyLogo || '/logo.png'}" alt="" onerror="this.style.display='none'"/></div>
-        <div class="rs-co"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
-        <div class="rs-ttl"><b>كشف تسليم موزع</b>${page && page.count > 1 ? `<div>صفحة ${page.index + 1} من ${page.count}</div>` : ''}</div>
+      <div class="header">
+        <div class="company-info"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
+        <div class="logo-box"><img src="${companyLogo || '/logo.png'}" alt="Logo" style="max-height: 70px; max-width: 190px; object-fit: contain;" onerror="this.style.display='none'"/></div>
+        <div class="statement-title"><h2>كشف تسليم موزع</h2></div>
       </div>
-      <div class="rs-info">
-        <div><span>الموزع</span><b>${cdEsc(o.distributor)}</b></div>
-        <div><span>الفرع</span><b>${cdEsc(o.branchLabel)}</b></div>
-        <div><span>التاريخ</span><b style="color:#0369a1">${cdEsc(o.dateLabel)}</b></div>
-        <div><span>الحالة</span><b class="${o.statusLabel && /تم|مسلم|مقفول/.test(o.statusLabel) ? 'rs-st-done' : 'rs-st-open'}">${cdEsc(o.statusLabel)}</b></div>
+      <div class="info-bar">
+        <div class="info-item"><span class="info-label">الموزع</span><span class="info-value">${cdEsc(o.distributor)}</span></div>
+        <div class="info-item"><span class="info-label">الفرع</span><span class="info-value">${cdEsc(o.branchLabel)}</span></div>
+        <div class="info-item"><span class="info-label">التاريخ</span><span class="info-value" style="color: #0369a1;">${cdEsc(o.dateLabel)}</span></div>
+        <div class="info-item"><span class="info-label">الحالة</span><span class="info-value">${cdEsc(o.statusLabel)}</span></div>
       </div>
       ${useField ? getRouteFieldTableHtml(o.field!, from, to, to >= o.field!.rows.length) : ''}
       ${platesHtml}
@@ -1702,5 +1677,85 @@ export function getTreasurySummaryHtml(o: TreasurySummaryOptions, companyLogo?: 
       <div class="ts-card" style="--c:#b45309"><span>إجمالي كل الخزن</span><b dir="ltr">${o.grand < 0 ? '(' + n(o.grand) + ')' : n(o.grand)}</b><small>جنيه</small></div>
     </div>
     <div class="ts-foot">تم استخراج الملخص من نظام بورصة النجار · الأرقام الحالية وقت الطباعة</div>
+  </div>`;
+}
+
+// ===== كشف مديونية المنطقة (عهدة الموزع) — نفس ستايل ملخص الخزنة =====
+export interface AreaDebtPrintOptions {
+  distributor: string;
+  dateLabel: string;
+  areasLabel: string;
+  rows: Array<{ name: string; code: string; area: string; phone: string; last: string; bal: number; visited: boolean }>;
+  totalDebt: number;
+  debtors: number;
+}
+export function getAreaDebtHtml(o: AreaDebtPrintOptions, companyLogo?: string): string {
+  const n = (v: number) => (Math.round(Math.abs(v || 0) * 100) / 100).toLocaleString('en-US');
+  const rowsHtml = o.rows.map((r, i) => `<tr class="${r.visited ? 'ad-v' : ''}">
+      <td class="ad-i">${i + 1}</td>
+      <td class="ad-nm">${cdEsc(r.name)}${r.visited ? ' <span class="ad-ok">✔</span>' : ''}<small>#${cdEsc(r.code)}</small></td>
+      <td>${cdEsc(r.area)}</td>
+      <td dir="ltr" class="ad-ph">${cdEsc(r.phone)}</td>
+      <td class="ad-dt">${cdEsc(r.last)}</td>
+      <td class="ad-bal ${r.bal < 0 ? 'ad-d' : r.bal > 0 ? 'ad-c' : 'ad-z'}" dir="ltr">${r.bal < 0 ? n(r.bal) : r.bal > 0 ? n(r.bal) + ' (له)' : '0'}</td>
+      <td class="ad-col"></td>
+    </tr>`).join('');
+  return `
+  <div class="ad" style="font-family:'Cairo','Segoe UI',Tahoma,sans-serif;direction:rtl;width:100%;max-width:820px;margin:0 auto;padding:14px 16px;background:#fff;color:#0f172a;box-sizing:border-box;">
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+      @page { size: A4 portrait; margin: 8mm; }
+      .ad, .ad * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { margin: 0; background: #fff; }
+      .ad-head { display:flex; align-items:center; gap:14px; padding:12px 16px; border-radius:14px; background:linear-gradient(135deg,#0c4a6e 0%,#075985 60%,#0369a1 100%); color:#fff; }
+      .ad-logo { width:70px; height:70px; border-radius:12px; background:#fff; display:flex; align-items:center; justify-content:center; padding:5px; flex:none; }
+      .ad-logo img { max-width:100%; max-height:100%; object-fit:contain; }
+      .ad-co h1 { margin:0; font-size:24px; font-weight:900; line-height:1.3; }
+      .ad-co p { margin:2px 0 0; font-size:12.5px; font-weight:700; color:#bae6fd; }
+      .ad-ttl { margin-right:auto; text-align:center; }
+      .ad-ttl b { display:inline-block; background:#f59e0b; color:#1c1917; font-size:16px; font-weight:900; padding:4px 16px 8px; border-radius:999px; }
+      .ad-ttl div { margin-top:4px; font-size:11px; font-weight:700; color:#e0f2fe; }
+      .ad-info { display:flex; gap:8px; margin-top:10px; }
+      .ad-info > div { flex:1; border:1.5px solid #cbd5e1; border-top:4px solid #0369a1; border-radius:10px; background:#f8fafc; padding:4px 10px 8px; text-align:center; }
+      .ad-info span { display:block; font-size:11px; font-weight:800; color:#64748b; }
+      .ad-info b { display:block; font-size:14px; font-weight:900; color:#0f172a; }
+      .ad-info .red { border-top-color:#dc2626; } .ad-info .red b { color:#b91c1c; font-size:17px; }
+      table.ad-t { width:100%; border-collapse:collapse; margin-top:12px; border:2px solid #0c4a6e; }
+      .ad-t thead { display:table-header-group; }
+      .ad-t tr { page-break-inside:avoid; break-inside:avoid; }
+      .ad-t th { background:#0c4a6e; color:#fff; font-size:12px; font-weight:800; padding:7px 5px 9px; border:1px solid #075985; white-space:nowrap; }
+      .ad-t td { padding:5px 6px 8px; font-size:12.5px; font-weight:700; text-align:center; border:1px solid #cbd5e1; vertical-align:middle; }
+      .ad-t tbody tr:nth-child(even) td { background:#f1f5f9; }
+      .ad-t tr.ad-v td { background:#ecfdf5 !important; }
+      .ad-t td.ad-i { width:28px; color:#64748b; font-size:11px; }
+      .ad-t td.ad-nm { text-align:right; font-weight:900; font-size:13.5px; }
+      .ad-t td.ad-nm small { display:block; font-size:10px; font-weight:700; color:#94a3b8; }
+      .ad-ok { color:#047857; font-size:12px; }
+      .ad-t td.ad-ph { font-family:'Courier New',monospace; font-size:12px; }
+      .ad-t td.ad-dt { font-size:11.5px; color:#475569; }
+      .ad-t td.ad-bal { font-weight:900; font-size:14px; font-variant-numeric:tabular-nums; }
+      .ad-d { color:#b91c1c; } .ad-c { color:#047857; } .ad-z { color:#94a3b8; }
+      .ad-t td.ad-col { width:90px; }
+      .ad-t tfoot td { background:#fde68a !important; border-top:3px solid #0c4a6e; font-weight:900; font-size:14px; }
+      .ad-foot { margin-top:10px; text-align:center; font-size:10px; color:#94a3b8; font-weight:700; }
+    </style>
+    <div class="ad-head">
+      <div class="ad-logo"><img src="${companyLogo || '/logo.png'}" alt="" onerror="this.style.display='none'"/></div>
+      <div class="ad-co"><h1>بورصة النجار</h1><p>لتجارة البيض وتوزيعه</p></div>
+      <div class="ad-ttl"><b>سجل المديونية للمنطقة</b><div>${cdEsc(new Date().toLocaleDateString('ar-EG'))} - ${cdEsc(new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }))}</div></div>
+    </div>
+    <div class="ad-info">
+      <div><span>الموزع</span><b>${cdEsc(o.distributor)}</b></div>
+      <div><span>المناطق</span><b>${cdEsc(o.areasLabel)}</b></div>
+      <div><span>التاريخ</span><b>${cdEsc(o.dateLabel)}</b></div>
+      <div><span>عملاء عليهم فلوس</span><b>${o.debtors}</b></div>
+      <div class="red"><span>إجمالي المديونية</span><b dir="ltr">${n(o.totalDebt)}</b></div>
+    </div>
+    <table class="ad-t">
+      <thead><tr><th>م</th><th style="text-align:right">العميل</th><th>المنطقة</th><th>التليفون</th><th>آخر حركة</th><th>المديونية</th><th>تحصيل</th></tr></thead>
+      <tbody>${rowsHtml || '<tr><td colspan="7">مفيش عملاء</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="5" style="text-align:right;padding-right:12px">الإجمالي (${o.rows.length} عميل)</td><td class="ad-d" dir="ltr">${n(o.totalDebt)}</td><td></td></tr></tfoot>
+    </table>
+    <div class="ad-foot">✔ = اتزار في العهدة دي · الأرصدة هي رصيد الكشف المعتمد وقت الطباعة</div>
   </div>`;
 }
