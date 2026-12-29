@@ -24,7 +24,7 @@ import {
   MapPin,
   Image as ImageIcon
 } from 'lucide-react';
-import { SalesInvoice, InvoiceItem, PaymentMethod, BranchId, BRANCHES, BRANCH_AREAS, getBranchAreas } from '../types';
+import { SalesInvoice, InvoiceItem, PaymentMethod, BranchId, BRANCHES, BRANCH_AREAS, getBranchAreas, routeAreasOf } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { useBackHandler } from '../utils/backNavigation';
@@ -36,6 +36,10 @@ import { useDialog } from '../utils/useDialog';
 export const SalesHistory: React.FC = () => {
   const { customerBalanceOf, invoices, products, customers, printInvoice, deleteInvoice, clearAllInvoices, updateInvoice, markInvoicesReviewed, currentUser, companyLogo, userScope, treasury: __treasury, rawCustomers: __rawCust } = useERP();
   const invTsMap = useMemo(() => buildInvoiceTsMap(__treasury || []), [__treasury]);
+  const { routes: __routes, routeSales: __routeSales } = useERP() as any;
+  // تجميع الفواتير المعتمدة من عهدة الموزعين تحت اسم المنطقة (عرض بس — مفيش أي حساب بيتغير)
+  const [groupRoutes, setGroupRoutes] = useState(true);
+  const [openRG, setOpenRG] = useState<Set<string>>(new Set());
   
   const canDeleteInvoices = canDo(currentUser, 'invoice.delete');
   const canEditInvoices = canDo(currentUser, 'invoice.edit');
@@ -595,6 +599,7 @@ export const SalesHistory: React.FC = () => {
              {selectedBranchFilter !== 'ALL' && ` - ${selectedBranchFilter === 'NOZHA' ? 'فرع النزهة' : 'فرع المرج'}`}
              {selectedAreaFilter !== 'ALL' && ` (${selectedAreaFilter})`}
            </h3>
+           <label className="flex items-center gap-1.5 text-xs font-bold text-gray-700 cursor-pointer"><input type="checkbox" checked={groupRoutes} onChange={e => setGroupRoutes(e.target.checked)} /> تجميع فواتير العهد تحت اسم المنطقة</label>
            <span className="text-xs bg-white px-2.5 py-1 rounded-md border text-gray-600 font-bold">
              عدد الفواتير: {filteredInvoices.length}
            </span>
@@ -616,7 +621,7 @@ export const SalesHistory: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {filteredInvoices.map((inv) => {
+              {(() => { const renderInv = (inv: any, nested: boolean = false) => {
                 const bCust = customers.find(c => c.code === inv.customerCode);
                 const linkedPaid = getLinkedPaidTotal(inv, bCust);
                 const paid = (inv.paidAmount || 0) + linkedPaid;
@@ -628,7 +633,7 @@ export const SalesHistory: React.FC = () => {
                 const areaName = inv.area || cust?.area;
 
                 return (
-                  <tr key={inv.id} className={`hover:bg-gray-50/80 transition-colors ${inv.reviewStatus === 'PENDING_REVIEW' ? 'bg-rose-50/60' : ''}`}>
+                  <tr key={inv.id} className={`hover:bg-gray-50/80 transition-colors ${nested ? 'bg-amber-100 border-r-[10px] border-amber-500' : inv.reviewStatus === 'PENDING_REVIEW' ? 'bg-rose-50/60' : ''}`}>
                     <td className="p-3 font-mono font-bold text-brand-700">
                       {inv.id}
                       {inv.archivedAt && (
@@ -797,7 +802,59 @@ export const SalesHistory: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              };
+              const nz = (inv: any) => { const bc = customers.find(c => c.code === inv.customerCode); const lp = getLinkedPaidTotal(inv, bc); const pd = (inv.paidAmount || 0) + lp; const rm = Math.max(0, (inv.remainingAmount !== undefined ? inv.remainingAmount : (inv.total - (inv.paidAmount || 0))) - lp); return { pd, rm }; };
+              // فاتورة → عهدة (عن طريق حركة العهدة المعتمدة اللي اتسجلت بيها الفاتورة)
+              const rsOf = new Map<string, string>();
+              (__routeSales || []).forEach((s: any) => { if (s.invoiceId && s.routeId) rsOf.set(String(s.invoiceId).replace(/^#/, ''), s.routeId); });
+              const byRoute = new Map<string, any[]>();
+              if (groupRoutes) filteredInvoices.forEach(inv => { const rid = rsOf.get(String(inv.id).replace(/^#/, '')); if (rid) { const a = byRoute.get(rid) || []; a.push(inv); byRoute.set(rid, a); } });
+              const out: React.ReactNode[] = [];
+              const done = new Set<string>();
+              filteredInvoices.forEach(inv => {
+                const rid = groupRoutes ? rsOf.get(String(inv.id).replace(/^#/, '')) : undefined;
+                const members = rid ? byRoute.get(rid) : undefined;
+                if (!rid || !members || members.length < 2) { out.push(renderInv(inv)); return; }
+                if (done.has(rid)) return;
+                done.add(rid);
+                const rt = (__routes || []).find((x: any) => x.id === rid);
+                const areaTxt = rt ? routeAreasOf(rt).join('، ') : '';
+                const title = areaTxt || rt?.distributorName || 'عهدة';
+                const sub = rt ? `${rt.distributorName || ''}${rt.date ? ' · ' + rt.date : ''}` : '';
+                const sumTotal = members.reduce((a, x) => a + (Number(x.total) || 0), 0);
+                const sumPaid = members.reduce((a, x) => a + nz(x).pd, 0);
+                const sumRem = members.reduce((a, x) => a + nz(x).rm, 0);
+                const pending = members.filter(x => x.reviewStatus === 'PENDING_REVIEW').length;
+                const isOpen = openRG.has(rid);
+                const toggle = () => setOpenRG(prev => { const n = new Set(prev); if (n.has(rid)) n.delete(rid); else n.add(rid); return n; });
+                out.push(
+                  <tr key={`rg_${rid}`} onClick={toggle} className="cursor-pointer bg-amber-50 hover:bg-amber-100 border-r-[10px] border-amber-500">
+                    <td className="p-3 font-black text-amber-800 whitespace-nowrap">{isOpen ? '▲' : '▼'} <span className="bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded">عهدة</span></td>
+                    <td className="p-3 text-xs text-gray-500 font-mono">{members.length} فاتورة</td>
+                    <td className="p-3 font-black text-gray-900">{title}<span className="block text-[11px] font-normal text-gray-500">{sub}{pending > 0 ? ` · ${pending} لم تُراجع` : ''}</span></td>
+                    <td className="p-3"></td>
+                    <td className="p-3"></td>
+                    <td className="p-3 text-center font-mono font-black">{sumTotal.toLocaleString()}</td>
+                    <td className="p-3 text-center font-mono font-black text-green-700">{sumPaid.toLocaleString()}</td>
+                    <td className="p-3 text-center font-mono font-black text-red-600">{sumRem.toLocaleString()}</td>
+                    <td className="p-3 text-center text-xs font-bold text-amber-800">{isOpen ? 'إخفاء' : 'عرض الفواتير'}</td>
+                    <td className="p-3"></td>
+                  </tr>
+                );
+                if (isOpen) {
+                  members.forEach(m => out.push(renderInv(m, true)));
+                  out.push(
+                    <tr key={`rge_${rid}`} onClick={toggle} className="cursor-pointer bg-amber-50 border-r-[10px] border-amber-500">
+                      <td colSpan={5} className="p-2 text-xs font-black text-amber-800">▲ نهاية عهدة {title} ({members.length} فاتورة)</td>
+                      <td className="p-2 text-center font-mono font-black">{sumTotal.toLocaleString()}</td>
+                      <td className="p-2 text-center font-mono font-black text-green-700">{sumPaid.toLocaleString()}</td>
+                      <td className="p-2 text-center font-mono font-black text-red-600">{sumRem.toLocaleString()}</td>
+                      <td colSpan={2}></td>
+                    </tr>
+                  );
+                }
+              });
+              return out; })()}
 
               {filteredInvoices.length === 0 && (
                 <tr>
