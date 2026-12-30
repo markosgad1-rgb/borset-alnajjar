@@ -33,10 +33,18 @@ export const useUnpaidToday = (): { enabled: boolean; rows: UnpaidRow[] } => {
     for (const t of treasury as any[]) {
       if (t.entityType === 'CUSTOMER' && t.entityCode && Number(t.credit) > 0 && businessKey(t) === today) paidToday.add(String(t.entityCode));
     }
+    // تحصيلات النهارده (بتتسجّل في الخزنة من غير كود العميل، فبنربطها بسجل العميل عن طريق رقم الدفعة)
+    const todayCreditIds = new Set<string>();
+    for (const t of treasury as any[]) {
+      if (Number(t.credit) > 0 && (t.source === 'COLLECTION' || t.source === 'TRANSFER' || t.entityType === 'CUSTOMER') && businessKey(t) === today) {
+        todayCreditIds.add(String(t.id)); if (t.groupId) todayCreditIds.add(String(t.groupId));
+      }
+    }
     const out: UnpaidRow[] = [];
     byCust.forEach((a, code) => {
       if (a.paid > 0 || paidToday.has(code)) return;
       const c: any = (customers as any[]).find(x => String(x.code) === code);
+      if (c && (c.history || []).some((h: any) => Number(h.amount) > 0 && (todayCreditIds.has(String(h.paymentId || '')) || todayCreditIds.has(String(h.id || '').replace(/^cust_pay_/, ''))))) return;
       out.push({ code, name: c?.name || a.name, area: c?.area || '', phone: c?.phone, invoices: a.inv, total: a.total, balance: c && customerBalanceOf ? customerBalanceOf(c) : 0, branchId: a.branchId });
     });
     return out.sort((x, y) => y.total - x.total);
