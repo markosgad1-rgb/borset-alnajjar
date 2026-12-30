@@ -5,6 +5,7 @@ import { LayoutDashboard, ShoppingCart, Package, FileText, Users, Wallet, Menu, 
 import { PageView, UserPermissions } from '../types';
 import { useERP } from '../context/ERPContext';
 import { BackupModal } from './BackupModal';
+import { useUnpaidToday, UnpaidTodayBanner } from './UnpaidTodayAlert';
 import { AutoBackupBanner } from './AutoBackup';
 import { VoiceAssistant } from './VoiceAssistant';
 import { useBackHandler } from '../utils/backNavigation';
@@ -96,6 +97,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
   const pendingTransferReviewCount = canReviewTransfers
     ? new Set(treasury.filter(t => t.source === 'TRANSFER' && t.reviewStatus === 'PENDING_REVIEW').map(t => t.groupId || t.id)).size
     : 0;
+  const { rows: unpaidTodayRows } = useUnpaidToday();
   const pendingReviewCount = canReviewInvoices ? invoices.filter(i => !i.isDeleted && i.reviewStatus === 'PENDING_REVIEW').length : 0;
 
   // Back Button integration for mobile sidebar menu & backup modal
@@ -289,6 +291,11 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
                   {pendingReviewCount}
                 </span>
               )}
+              {item.id === 'sales-history' && unpaidTodayRows.length > 0 && (
+                <span className={`${pendingReviewCount > 0 ? '' : 'mr-auto '}bg-amber-500 text-white text-[10px] lg:text-xs px-1.5 py-0.5 lg:px-2 rounded-full font-black shadow-xs`} title="عملاء اشتروا النهارده ومدفعوش">
+                  {unpaidTodayRows.length}
+                </span>
+              )}
               {item.id === 'transfers' && pendingTransferReviewCount > 0 && (
                 <span className="mr-auto bg-rose-500 text-white text-[10px] lg:text-xs px-1.5 py-0.5 lg:px-2 rounded-full font-black animate-pulse shadow-xs" title="تحويلات جديدة لم تُراجع">
                   {pendingTransferReviewCount}
@@ -404,6 +411,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
              </div>
           </header>
         )}
+        {(activePage === 'sales' || activePage === 'sales-history') && <UnpaidTodayBanner rows={unpaidTodayRows} />}
         {/* Persistent New-Invoices-To-Review Banner */}
         {pendingReviewCount > 0 && (activePage === 'sales' || activePage === 'sales-history') && (
           <div className="mb-4 bg-rose-500/10 border-2 border-rose-500/40 rounded-xl p-3 md:p-4 text-rose-950 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs animate-fade-in print:hidden">
