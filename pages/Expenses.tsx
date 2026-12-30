@@ -40,6 +40,8 @@ export const Expenses: React.FC = () => {
   // الخزنة اللي المصروف هيتخصم منها: مرج / مرج فرعية / نزهة. المقيّد بفرع بيتقفل على فرعه
   const canSub = canDo(currentUser, 'treasury.subChoose') && !(userScope.restricted && userScope.branch !== 'MARG');
   const canMg = canDo(currentUser, 'expenses.mgBox') && !(userScope.restricted && userScope.branch !== 'MARG');
+  const [pm, setPm] = useState<string>('CASH');
+  const PM_LABELS: Record<string, string> = { CASH: 'كاش', BANK_MISR: 'بنك مصر', BANK_AHLY: 'البنك الأهلي', VF_CASH_AYMAN: 'فودافون كاش أيمن', VF_CASH_KYRILLOS: 'فودافون كاش كيرلس', INSTA_AYMAN: 'انستا باي أيمن', INSTA_KYRILLOS: 'انستا باي كيرلس' };
   const lockedBranch = userScope.restricted ? (userScope.branch as string) : '';
   const [box, setBox] = useState<'MARG' | 'SUB' | 'MG' | 'NOZHA'>(lockedBranch === 'NOZHA' ? 'NOZHA' : 'MARG');
   
@@ -67,6 +69,7 @@ export const Expenses: React.FC = () => {
       branchId: box === 'NOZHA' ? 'NOZHA' : 'MARG',
       sub: box === 'SUB',
       mg: box === 'MG',
+      paymentMethod: pm as any,
       name: formData.name,
       amount: amount,
       date: formData.date,
@@ -79,7 +82,7 @@ export const Expenses: React.FC = () => {
       date: new Date().toISOString().split('T')[0],
       notes: ''
     });
-    alert(`تم تسجيل المصروف وخصمه من ${box === 'NOZHA' ? 'خزنة النزهة' : box === 'SUB' ? 'الخزنة الفرعية للمرج' : box === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'} بنجاح`);
+    alert(`تم تسجيل المصروف وخصمه من ${box === 'NOZHA' ? 'خزنة النزهة' : box === 'SUB' ? 'الخزنة الفرعية للمرج' : box === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'}${pm !== 'CASH' ? ' (حساب ' + (PM_LABELS[pm] || pm) + ')' : ''} بنجاح`);
   };
 
   // Filter only expenses from treasury records (Outgoing + Description contains 'مصروفات')
@@ -134,7 +137,7 @@ export const Expenses: React.FC = () => {
                     <span dir="ltr">{parseNumberFromCommas(formData.amount).toLocaleString()} ج.م</span>
                   </p>
                 )}
-                <p className="text-xs text-gray-500">سيتم خصم المبلغ مباشرة من الخزنة النقدية (الكاش)</p>
+                <p className="text-xs text-gray-500">سيتم خصم المبلغ من الخزنة والحساب اللي تختارهم تحت</p>
               </div>
 
               <div className="space-y-2 md:col-span-2">
@@ -145,6 +148,15 @@ export const Expenses: React.FC = () => {
                     .map(([id, label]) => (
                       <button key={id} type="button" onClick={() => setBox(id as any)} className={`p-3 rounded-lg border text-sm font-bold ${box === id ? 'bg-red-50 border-red-500 text-red-800 ring-1 ring-red-500' : 'bg-white border-gray-200 text-gray-600'}`}>{label}</button>
                     ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 md:col-span-2">
+                <label className="block text-sm font-bold text-gray-700">اسحب المصروف من أنهي حساب جوه الخزنة؟</label>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                  {Object.entries(PM_LABELS).map(([id, label]) => (
+                    <button key={id} type="button" onClick={() => setPm(id)} className={`p-2.5 rounded-lg border text-xs font-bold ${pm === id ? 'bg-red-50 border-red-500 text-red-800 ring-1 ring-red-500' : 'bg-white border-gray-200 text-gray-600'}`}>{label}</button>
+                  ))}
                 </div>
               </div>
 
@@ -205,7 +217,7 @@ export const Expenses: React.FC = () => {
                 recentExpenses.slice(0, showCount).map((exp: any) => (
                   <tr key={exp.id} className="hover:bg-gray-50">
                     <td className="p-4 text-gray-600">{exp.date}</td>
-                    <td className="p-4 font-medium text-gray-800">{exp.description} <span className="text-[11px] text-gray-500 font-normal">· {(exp.branchId || 'MARG') === 'NOZHA' ? 'خزنة النزهة' : (exp as any).subId === 'WS' ? 'الفرعية للمرج' : (exp as any).subId === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'}</span></td>
+                    <td className="p-4 font-medium text-gray-800">{exp.description} <span className="text-[11px] text-gray-500 font-normal">· {(exp.branchId || 'MARG') === 'NOZHA' ? 'خزنة النزهة' : (exp as any).subId === 'WS' ? 'الفرعية للمرج' : (exp as any).subId === 'MG' ? 'خزنة المرج' : 'الخزنة الرئيسية'}{(exp as any).paymentMethod && (exp as any).paymentMethod !== 'CASH' ? ` · ${PM_LABELS[(exp as any).paymentMethod] || (exp as any).paymentMethod}` : ''}</span></td>
                     <td className="p-4 font-bold text-red-600">{exp.debit.toLocaleString()} ج.م</td>
                     {canEditExp && <td className="p-4"><button type="button" onClick={() => openEdit(exp)} className="p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100" title="تعديل المصروف"><Pencil size={16} /></button></td>}
                   </tr>

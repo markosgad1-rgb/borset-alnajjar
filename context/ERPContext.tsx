@@ -159,6 +159,7 @@ interface ERPContextType {
     branchId?: BranchId;
     sub?: boolean;
     mg?: boolean;
+    paymentMethod?: PaymentMethod;
     name: string;
     amount: number;
     date: string;
@@ -4840,9 +4841,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
 
-  const addExpense = async (data: { branchId?: BranchId; sub?: boolean; mg?: boolean; name: string; amount: number; date: string; notes?: string }) => {
+  const addExpense = async (data: { branchId?: BranchId; sub?: boolean; mg?: boolean; paymentMethod?: PaymentMethod; name: string; amount: number; date: string; notes?: string }) => {
      logOp('create', `تسجيل مصروف: ${data.name} - ${opMoney(data.amount)}`, [
-       `البند: ${data.name}`, `المبلغ (اتسحب من الخزنة): ${opMoney(data.amount)}`, `الخزنة: ${data.sub ? 'المرج (فرعية)' : data.mg ? 'خزنة المرج' : opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
+       `البند: ${data.name}`, ...(data.paymentMethod && data.paymentMethod !== 'CASH' ? [`الحساب: ${data.paymentMethod}`] : []), `المبلغ (اتسحب من الخزنة): ${opMoney(data.amount)}`, `الخزنة: ${data.sub ? 'المرج (فرعية)' : data.mg ? 'خزنة المرج' : opBranch(data.branchId || 'MARG')}`, `التاريخ: ${data.date}`,
        ...(data.notes ? [`ملاحظات: ${data.notes}`] : [])
      ]);
      const tId = `EX${Date.now()}`;
@@ -4861,7 +4862,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
          credit: 0,
          debit: data.amount,
          balance: 0,
-         paymentMethod: 'CASH', 
+         paymentMethod: (['CASH','BANK_MISR','BANK_AHLY','VF_CASH_AYMAN','VF_CASH_KYRILLOS','INSTA_AYMAN','INSTA_KYRILLOS'].includes(String(data.paymentMethod)) ? data.paymentMethod : 'CASH') as PaymentMethod, 
          description
      };
      
@@ -6750,7 +6751,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
   const sTransfer = dg(a => `tr|${a.entityType}|${a.entityCode}|${a.type}|${a.amount}|${a.date}|${a.paymentMethod}|${a.notes || ''}|${a.groupId || ''}|${a.invoiceId || ''}`, 8000, addTransfer);
   const sC2S = dg(a => `c2s|${a.customerCode}|${a.supplierCode}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, addCustomerToSupplierTransfer, { success: true });
-  const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}|${a.sub ? 'S' : ''}${a.mg ? 'G' : ''}`, 8000, addExpense);
+  const sExpense = dg(a => `exp|${a.name}|${a.amount}|${a.date}|${a.branchId || ''}|${a.sub ? 'S' : ''}${a.mg ? 'G' : ''}|${a.paymentMethod || ''}`, 8000, addExpense);
   const sOpening = dg(a => `open|${a.branchId || ''}|${a.amount}|${a.date}|${a.paymentMethod}`, 8000, gAddOpeningBalance);
   const sCash = dg(a => `cash|${a.fromBranch}|${a.toBranch}|${a.amount}|${a.paymentMethod}|${a.date || ''}`, 8000, gTransferCash, { success: true });
 
