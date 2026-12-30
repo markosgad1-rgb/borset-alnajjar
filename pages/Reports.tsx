@@ -751,7 +751,7 @@ export const Reports: React.FC = () => {
           className={`py-3 px-5 text-sm font-bold border-b-2 flex items-center gap-2 transition-all cursor-pointer ${activeTab === 'DIST' ? 'border-brand-600 text-brand-700 bg-brand-50/50 rounded-t-xl' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
         >
           <Layers size={17} />
-          <span>حصر الموزعين</span>
+          <span>حصر السواقين والموزعين (الشامل)</span>
         </button>
 
         <button

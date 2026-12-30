@@ -396,8 +396,9 @@ export function getSalesInvoiceHtml(invoice: SalesInvoice, companyLogo?: string)
         </div>
 
         <div class="invoice-bottom-pinned">
-          <div class="signatures">
+          <div class="signatures" style="align-items:flex-end;">
             <div class="sig-box"><strong>المستلم / العميل</strong><div class="sig-line"></div></div>
+            ${(invoice as any).driverName ? `<div class="sig-box"><strong>${(invoice as any).driverKind === 'PLATE' ? 'المندوب' : 'السائق'}</strong><div style="font-weight:700;font-size:13px;margin-top:2px;">${String((invoice as any).driverName).replace(/[<>&]/g, '')}</div><div class="sig-line"></div></div>` : ''}
             <div class="sig-box"><strong>توقيع إدارة البورصة</strong><div class="sig-line"></div></div>
           </div>
 

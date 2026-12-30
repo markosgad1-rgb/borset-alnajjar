@@ -95,6 +95,9 @@ export const DriversReport: React.FC = () => {
       .sort((x, y) => x.name.localeCompare(y.name, 'ar'));
   }, [routes, routeSales, invoices, users, customers, from, to, branch, basis, invTsMap, custByCode]);
 
+  // فحص: كام فاتورة في النظام كله عليها سواق/مندوب (عشان لو الحصر فاضي نعرف السبب)
+  const driverInvs = useMemo(() => (invoices as any[]).filter(i => !i.isDeleted && i.driverName && !i.routeId), [invoices]);
+  const lastDriverInv: any = useMemo(() => driverInvs.slice().sort((x: any, y: any) => (Number(y.timestamp) || 0) - (Number(x.timestamp) || 0) || String(y.id).localeCompare(String(x.id)))[0], [driverInvs]);
   const pr = parseFloat(plateRate) || 0;
   const tr = parseFloat(tripRate) || 0;
   const plateTotal = (a: any) => r2(a.routePlates + a.platePlates);
@@ -193,6 +196,7 @@ export const DriversReport: React.FC = () => {
           )}
         </table>
       </div>
+      <div className="text-[11px] text-gray-600 bg-gray-50 border rounded-lg p-2">{driverInvs.length === 0 ? 'لسه مفيش ولا فاتورة متسجّل عليها سواق/مندوب في النظام.' : `فواتير عليها سواق/مندوب في النظام كله: ${driverInvs.length} — آخر واحدة ${lastDriverInv?.id} (${lastDriverInv?.date} ${lastDriverInv?.time || ''}) باسم ${lastDriverInv?.driverName}.`}</div>
       <div className="text-[11px] text-gray-500">الفواتير اللي طلعت من عهدة موزع ما بتتحسبش تاني في حصر السواقين (بتتحسب في العهدة بس). الأطباق ما بتشملش الإكرامية (116). الاسم الواحد بيتجمع حتى لو اتسجل في العهدة وفي الفواتير بنفس الكتابة.</div>
     </div>
   );
