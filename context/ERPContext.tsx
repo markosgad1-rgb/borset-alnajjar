@@ -3000,6 +3000,9 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     routeId?: string;
     routeSaleId?: string;
     distributorName?: string;
+    driverCode?: string;
+    driverName?: string;
+    driverKind?: 'TRIP' | 'PLATE';
   }) => {
     let crossOk = false;
     {
@@ -3085,6 +3088,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       timestamp: Date.now(),
       ...(crossOk ? { crossBranch: true, customerBranchId: ((currentCustomer?.branchId || 'MARG') as BranchId) } : {}),
       ...(invoiceData.routeId ? { routeId: invoiceData.routeId, routeSaleId: invoiceData.routeSaleId || '', distributorName: invoiceData.distributorName || '' } : {}),
+      ...(invoiceData.driverName ? { driverCode: invoiceData.driverCode || '', driverName: invoiceData.driverName, driverKind: invoiceData.driverKind === 'PLATE' ? 'PLATE' : 'TRIP' } : {}),
       items: invoiceData.items.map(item => ({
         itemCode: item.itemCode,
         itemName: item.itemName,

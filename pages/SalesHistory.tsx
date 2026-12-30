@@ -36,7 +36,8 @@ import { useDialog } from '../utils/useDialog';
 export const SalesHistory: React.FC = () => {
   const { customerBalanceOf, invoices, products, customers, printInvoice, deleteInvoice, clearAllInvoices, updateInvoice, markInvoicesReviewed, currentUser, companyLogo, userScope, treasury: __treasury, rawCustomers: __rawCust } = useERP();
   const invTsMap = useMemo(() => buildInvoiceTsMap(__treasury || []), [__treasury]);
-  const { routes: __routes, routeSales: __routeSales } = useERP() as any;
+  const { routes: __routes, routeSales: __routeSales, employees: __emps } = useERP() as any;
+  const [editDriverCode, setEditDriverCode] = useState<string>('');
   // تجميع الفواتير المعتمدة من عهدة الموزعين تحت اسم المنطقة (عرض بس — مفيش أي حساب بيتغير)
   const [groupRoutes, setGroupRoutes] = useState(true);
   const [openRG, setOpenRG] = useState<Set<string>>(new Set());
@@ -288,6 +289,7 @@ export const SalesHistory: React.FC = () => {
     setEditDate(invoice.date);
     setEditTime(invoice.time);
     setEditBranchId(invoice.branchId || 'MARG');
+    setEditDriverCode(String((invoice as any).driverCode || ''));
     setEditArea(invoice.area || '');
     setEditItems([...invoice.items]);
     setEditCustomer({ code: invoice.customerCode, name: invoice.customerName });
@@ -364,8 +366,13 @@ export const SalesHistory: React.FC = () => {
       remainingAmount: finalRemaining,
       paymentMethod: finalPaid > 0 ? editPaymentMethod : undefined,
       ...(finalPaid > 0 && forcedEditBox ? { payBox: forcedEditBox, paySub: forcedEditBox === 'WS' } : finalPaid > 0 && editBoxSel && !userScope.restricted ? { payBox: editBoxSel, paySub: editBoxSel === 'WS' } : (finalPaid > 0 && editBoxSel === 'WS' ? { payBox: 'WS', paySub: true } : {})),
-      currentBalance: oldInvoice.previousBalance - newTotal + finalPaid
-    };
+      currentBalance: oldInvoice.previousBalance - newTotal + finalPaid,
+      ...((() => {
+        const dr = (__emps || []).find((e: any) => !e.isDeleted && String(e.code) === editDriverCode);
+        if (dr) { const cu: any = (__rawCust || customers).find((c: any) => c.code === oldInvoice.customerCode); return { driverCode: String(dr.code), driverName: dr.name, driverKind: (cu && isWholesale(cu)) ? 'TRIP' : 'PLATE' }; }
+        return (oldInvoice as any).driverName ? { driverCode: '', driverName: '', driverKind: undefined } : {};
+      })())
+    } as any;
 
     // تعديل أصناف/إجمالي فاتورة معتمدة بواسطة من لا يملك صلاحية المراجعة يعيدها لقائمة المراجعة
     const contentChanged = newTotal !== oldInvoice.total || JSON.stringify(editItems) !== JSON.stringify(oldInvoice.items);
@@ -1079,6 +1086,13 @@ export const SalesHistory: React.FC = () => {
                        </select>
                      </div>
                    )}
+                   <div>
+                     <label className="text-xs font-bold text-gray-700 block mb-1">السواق / المندوب (للحصر في التقارير):</label>
+                     <select value={editDriverCode} onChange={e => setEditDriverCode(e.target.value)} className="w-full p-2 border border-emerald-300 rounded-lg text-xs font-bold bg-white">
+                       <option value="">بدون</option>
+                       {(__emps || []).filter((e: any) => !e.isDeleted).map((e: any) => <option key={e.code} value={String(e.code)}>{e.name}</option>)}
+                     </select>
+                   </div>
                    <div>
                      <label className="text-xs font-bold text-gray-700 block mb-1">تعبئة سريعة للمدفوع:</label>
                      <div className="grid grid-cols-2 gap-2">

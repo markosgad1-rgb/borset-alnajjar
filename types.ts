@@ -245,6 +245,10 @@ export interface SalesInvoice {
   discount?: number;
   discountPct?: number; // لو الخصم اتحدد بنسبة (للعرض فقط)
   paySub?: boolean; // دفعة الفاتورة اتسجّلت في الخزنة الفرعية (المرج)
+  /** السواق / المندوب اللي وصّل الفاتورة (اختياري). TRIP = جملة (بالنقلة) ، PLATE = قطاعي (بالطبق). للحصر في التقارير فقط */
+  driverCode?: string;
+  driverName?: string;
+  driverKind?: 'TRIP' | 'PLATE';
   branchId: BranchId; // Sales branch ('MARG' | 'NOZHA')
   area?: string; // Geographical area
   date: string;

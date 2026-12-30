@@ -25,10 +25,11 @@ import {
 } from 'lucide-react';
 import { BranchId, BRANCHES, getBranchAreas, SalesInvoice, Purchase, Customer } from '../types';
 import { shareReportPdfViaWhatsApp, printHtmlDocument } from '../utils/whatsapp';
+import { DriversReport } from '../components/DriversReport';
 import { getGeneralReportHtml, GeneralReportPrintOptions } from '../utils/printTemplates';
 
 type DateFilterOption = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL' | 'CUSTOM';
-type ActiveTab = 'SALES' | 'PURCHASES' | 'CUSTOMERS';
+type ActiveTab = 'SALES' | 'PURCHASES' | 'CUSTOMERS' | 'DIST';
 
 export const Reports: React.FC = () => {
   const { invoices, purchases, products, customers, companyLogo, customerBalanceOf, treasury: __treasury } = useERP();
@@ -298,6 +299,8 @@ export const Reports: React.FC = () => {
         return 'تقرير المشتريات والتوريد';
       case 'CUSTOMERS':
         return 'تقرير العملاء والمديونيات';
+      default:
+        return 'حصر الموزعين';
     }
   }, [activeTab]);
 
@@ -307,7 +310,7 @@ export const Reports: React.FC = () => {
   const getReportPrintOptions = (): GeneralReportPrintOptions => {
     return {
       title: activeTabTitle,
-      reportType: activeTab,
+      reportType: (activeTab === 'DIST' ? 'SALES' : activeTab) as 'SALES' | 'PURCHASES' | 'CUSTOMERS',
       branchLabel,
       areaLabel,
       dateLabel: dateFilterLabel,
@@ -744,6 +747,15 @@ export const Reports: React.FC = () => {
       <div className="flex items-center gap-2 border-b border-gray-200 print:hidden">
         <button
           type="button"
+          onClick={() => { setActiveTab('DIST'); setTableSearch(''); }}
+          className={`py-3 px-5 text-sm font-bold border-b-2 flex items-center gap-2 transition-all cursor-pointer ${activeTab === 'DIST' ? 'border-brand-600 text-brand-700 bg-brand-50/50 rounded-t-xl' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
+        >
+          <Layers size={17} />
+          <span>حصر الموزعين</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => { setActiveTab('SALES'); setTableSearch(''); }}
           className={`py-3 px-5 text-sm font-bold border-b-2 flex items-center gap-2 transition-all cursor-pointer ${
             activeTab === 'SALES'
@@ -785,6 +797,8 @@ export const Reports: React.FC = () => {
       {/* 5. Tab Content */}
 
       {/* TAB 1: SALES REPORT */}
+      {activeTab === 'DIST' && <DriversReport />}
+
       {activeTab === 'SALES' && (
         <div className="space-y-6 animate-fade-in">
           {/* Top Selling Products Block */}

@@ -3,7 +3,7 @@ import { invoiceTotalQty } from '../utils/invoiceQty';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useERP } from '../context/ERPContext';
-import { FileText, Package, PlusCircle, Trash2, Save, ShoppingCart, CheckCircle, Printer, X, RefreshCcw, User, Calendar, Clock, CreditCard, Banknote, Coins, Wallet, MessageCircle, Phone, Send, MapPin, Building, Check, Search, Image as ImageIcon } from 'lucide-react';
+import { FileText, Package, PlusCircle, Trash2, Save, ShoppingCart, CheckCircle, Printer, X, RefreshCcw, User, Calendar, Clock, CreditCard, Banknote, Coins, Wallet, MessageCircle, Phone, Send, MapPin, Building, Check, Search, Truck, Image as ImageIcon } from 'lucide-react';
 import { InvoiceItem, SalesInvoice, PaymentMethod, BranchId, BRANCHES, BRANCH_AREAS, getBranchAreas, Customer } from '../types';
 import { formatWithCommas, parseNumberFromCommas, handleNumericChangeWithCommas } from '../utils/formatters';
 import { shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp, generatePdfFileFromHtml, getSalesInvoicePdfFileName } from '../utils/whatsapp';
@@ -16,6 +16,7 @@ import { TreasuryBoxSelect, BoxChoice, boxChoiceList } from '../components/Treas
 
 export const Sales: React.FC = () => {
   const { addInvoice, products, customers, rawCustomers, invoices, rawInvoices, userScope, printInvoice, companyLogo, currentUser, customerBalanceOf } = useERP();
+  const { employees } = useERP() as any;
   const netUp = useNetworkStatus();
   
   const canEditPrices = canDo(currentUser, 'price.edit');
@@ -28,6 +29,7 @@ export const Sales: React.FC = () => {
   const [crossBranch, setCrossBranch] = useState(false);
   const [selectedBranch, setSelectedBranch] = useState<BranchId>(userScope.restricted ? (userScope.branch as BranchId) : 'MARG');
   const [selectedArea, setSelectedArea] = useState<string>('ALL');
+  const [driverCode, setDriverCode] = useState<string>('');
 
   // Main Invoice State
   const [invoiceId, setInvoiceId] = useState('N001');
@@ -553,7 +555,8 @@ export const Sales: React.FC = () => {
       paidAmount: currentPaid,
       remainingAmount: remainingAmount,
       ...(currentPaid > 0 && paymentMethod ? { paymentMethod } : {}),
-      ...(currentPaid > 0 && invBoxSel ? { payBox: invBoxSel, ...(invBoxSel === 'WS' ? { paySub: true } : {}) } : {})
+      ...(currentPaid > 0 && invBoxSel ? { payBox: invBoxSel, ...(invBoxSel === 'WS' ? { paySub: true } : {}) } : {}),
+      ...((() => { const dr = (employees || []).find((e: any) => !e.isDeleted && String(e.code) === driverCode); return dr ? { driverCode: String(dr.code), driverName: dr.name, driverKind: (cust && isWholesale(cust)) ? 'TRIP' : 'PLATE' } : {}; })())
     };
 
     let savedId: string = invoiceId;
@@ -570,6 +573,7 @@ export const Sales: React.FC = () => {
     }
     invoiceData.id = savedId;
     setInvBoxSel('');
+    setDriverCode('');
     
     // Store for printing/modal
     setLastSavedInvoice({
@@ -812,6 +816,18 @@ export const Sales: React.FC = () => {
                       {availableBranchAreas.filter(a => !userScope.restricted || userScope.areas.length === 0 || userScope.areas.includes(a)).map(area => (
                         <option key={area} value={area}>{area}</option>
                       ))}
+                    </select>
+                  </div>
+                  <div className="relative flex-1">
+                    <Truck size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <select
+                      className="w-full pr-8 pl-3 py-2 border border-blue-200 rounded-lg text-xs font-medium bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                      value={driverCode}
+                      onChange={e => setDriverCode(e.target.value)}
+                      title="السواق / المندوب اللي هيوصّل الفاتورة (للحصر في التقارير)"
+                    >
+                      <option value="">{(() => { const c = customerPool.find(x => x.code === customerCode) || (rawCustomers || customers).find((x: any) => x.code === customerCode); return !c ? 'السواق / المندوب (اختياري)' : isWholesale(c) ? 'السواق (النقلة) — اختياري' : 'المندوب (بالطبق) — اختياري'; })()}</option>
+                      {(employees || []).filter((e: any) => !e.isDeleted).map((e: any) => <option key={e.code} value={String(e.code)}>{e.name}</option>)}
                     </select>
                   </div>
                   {selectedArea !== 'ALL' && (
