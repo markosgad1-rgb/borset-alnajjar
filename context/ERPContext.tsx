@@ -175,7 +175,7 @@ interface ERPContextType {
     notes?: string;
   }) => Promise<void>; 
 
-  addCustomer: (customer: Customer) => void;
+  addCustomer: (customer: Customer) => Promise<string | undefined>;
   updateCustomer: (code: string, updatedData: Partial<Customer>) => void;
   deleteCustomer: (code: string) => Promise<void>;
   addSupplier: (supplier: Supplier) => void;
@@ -1479,8 +1479,8 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return true;
   };
   
-  const addCustomer = async (customer: Customer) => {
-    const cleanCode = (customer.code || '').trim();
+  const addCustomer = async (customer: Customer): Promise<string | undefined> => {
+    let cleanCode = (customer.code || '').trim();
     if (!cleanCode) return;
     if (customers.some(c => c.isDeleted && (c.code || '').trim().toLowerCase() === cleanCode.toLowerCase())) {
       alert(`الكود ${cleanCode} موجود في سلة المهملات لعميل محذوف. احذفه نهائياً من السلة الأول (أو استرجعه) علشان تقدر تستخدم الكود تاني.`);
@@ -1491,6 +1491,39 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (sc.restricted) {
         const a = (customer.area || '').trim();
         customer = { ...customer, branchId: sc.branch as BranchId, area: (sc.areas.length === 0 || sc.areas.includes(a)) ? a : sc.areas[0] };
+      }
+    }
+    // حماية من تكرار الكود: لو جهازين حسبوا نفس الكود في نفس الوقت، السيرفر هو اللي يحكم ← الكود المحجوز لعميل تاني بنتخطاه لأول كود فاضي
+    // (بنحجز الكود بقفل قبل الكتابة، وبنتأكد إن مفيش عميل موجود فعلاً بنفس الكود). بيتنفذ أونلاين بس، وأوفلاين الوضع زي ما هو.
+    if (isOnline) {
+      const m = cleanCode.match(/^(.*?)(\d+)$/);
+      const prefix = m ? m[1] : cleanCode;
+      let num = m ? parseInt(m[2], 10) : 0;
+      const width = m ? m[2].length : 0;
+      const origCode = cleanCode;
+      let reserved = false;
+      for (let k = 0; k < 80 && !reserved; k++) {
+        const cand = k === 0 ? origCode : `${prefix}${String(num + k).padStart(width, '0')}`;
+        if (k > 0 && customers.some(c => (c.code || '').trim().toLowerCase() === cand.toLowerCase())) continue;
+        try {
+          const tmo = <T,>(p: Promise<T>) => Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000))]);
+          if ((await tmo(fsGetDocFromServer(doc(db, 'customers', cand)))).exists()) continue;
+          const ok = await tmo(fsRunTransaction(db, async (tx) => {
+            const lref = doc(db, 'customerCodeLocks', cand);
+            const sn = await tx.get(lref);
+            if (sn.exists()) return false;
+            tx.set(lref, { code: cand, at: Date.now(), by: String(currentUser?.username || '') });
+            return true;
+          }));
+          if (ok) { cleanCode = cand; reserved = true; }
+        } catch (e: any) {
+          // مفيش اتصال بالسيرفر/صلاحية: نكمل زي الأول بالكود اللي اتحسب (مفيش أسوأ من الوضع القديم)
+          cleanCode = cand; reserved = true;
+        }
+      }
+      if (!reserved) { alert('معرفتش ألاقي كود فاضي للعميل. جرّب تاني بعد شوية.'); return; }
+      if (cleanCode !== origCode) {
+        try { alert(`الكود ${origCode} كان اتاخد لعميل تاني في نفس اللحظة من جهاز تاني، فالعميل اتسجل بالكود ${cleanCode}.`); } catch { /* */ }
       }
     }
     const bId: BranchId = customer.branchId === 'NOZHA' ? 'NOZHA' : 'MARG';
@@ -1515,6 +1548,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try { await setDoc(doc(db, 'customers', cleanCode), cleanDoc(sanitized)); }
       catch (e) { handleFirebaseError(e); }
     }
+    return cleanCode;
   };
 
   const updateCustomer = async (code: string, updatedData: Partial<Customer>) => {

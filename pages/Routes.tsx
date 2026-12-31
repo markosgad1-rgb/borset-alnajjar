@@ -528,9 +528,9 @@ const RouteView: React.FC<{ r: DistRoute; onBack: () => void }> = ({ r, onBack }
     };
     const createCustomer = async (d: NewCustData) => {
       const history = d.balance !== 0 ? [{ date: new Date().toISOString().split('T')[0], description: d.reason || 'رصيد افتتاحي', amount: d.balance }] : [];
-      await addCustomer({ code: d.code, name: d.name, phone: d.phone, branchId: d.branchId, area: d.area, balance: d.balance, customerType: d.customerType, history } as any);
-      for (let k = 0; k < 60; k++) { if ((latest.current.rawCustomers as any[]).some(c => c.code === d.code)) break; await new Promise(res => setTimeout(res, 50)); }
-      setCust({ code: d.code, name: d.name }); setCustText(`${d.name} — ${d.code}`); setErr(''); setShowAddCust(false);
+      const finalCode = (await addCustomer({ code: d.code, name: d.name, phone: d.phone, branchId: d.branchId, area: d.area, balance: d.balance, customerType: d.customerType, history } as any)) || d.code;
+      for (let k = 0; k < 60; k++) { if ((latest.current.rawCustomers as any[]).some(c => c.code === finalCode)) break; await new Promise(res => setTimeout(res, 50)); }
+      setCust({ code: finalCode, name: d.name }); setCustText(`${d.name} — ${finalCode}`); setErr(''); setShowAddCust(false);
       const first = r.loaded[0]; if (mode === 'COLLECTION') paidRef.current?.focus(); else if (first) qtyRefs.current[first.itemCode]?.focus();
     };
     const addNewCustomer = () => { if (!canAddCust) { setErr('مفيش صلاحية إضافة عميل.'); return; } setShowAddCust(true); };

@@ -362,7 +362,7 @@ export const Customers: React.FC = () => {
     setOriginalBalance(0);
   };
 
-  const handleSubmitCustomer = (e: React.FormEvent) => {
+  const handleSubmitCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (formData.code && formData.name) {
       if (!formData.branchId || !formData.area) {
@@ -429,7 +429,7 @@ export const Customers: React.FC = () => {
             amount: parsedBal
           });
         }
-        addCustomer({ 
+        const finalCode = await addCustomer({ 
           code: formData.code, 
           name: formData.name, 
           phone: formData.phone, 
@@ -439,7 +439,7 @@ export const Customers: React.FC = () => {
           balance: parsedBal, 
           history: initialHistory 
         });
-        setSelectedCustomerCode(formData.code);
+        setSelectedCustomerCode(finalCode || formData.code);
         handleCloseModal();
       }
     }
