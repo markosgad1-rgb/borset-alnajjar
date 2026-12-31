@@ -176,6 +176,7 @@ interface ERPContextType {
   }) => Promise<void>; 
 
   addCustomer: (customer: Customer) => Promise<string | undefined>;
+  deleteExpense: (entryId: string) => Promise<{ success: boolean; message?: string }>;
   updateCustomer: (code: string, updatedData: Partial<Customer>) => void;
   deleteCustomer: (code: string) => Promise<void>;
   addSupplier: (supplier: Supplier) => void;
@@ -4611,7 +4612,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // تعديل تحصيل / تحويل غلط (مبلغ، حساب، تاريخ، ملاحظات) في مكانه: بنصحّح رصيد الطرف وكشف حسابه والخزنة مع بعض.
   // نفس معادلات التسجيل بالظبط، والفرق بس هو اللي بيتطبق. أي شك في تطابق البيانات = رفض من غير ما حاجة تتغير.
   // تعديل مصروف مسجل: بيغيّر حركة الخزنة نفسها (المبلغ/التاريخ/البيان) — المصروف مالوش طرف (عميل/مورد) فمفيش حاجة تانية بتتأثر
-  const editExpense = async (entryId: string, patch: { name: string; amount: number; date: string; notes: string }): Promise<{ success: boolean; message?: string }> => {
+  const editExpense = async (entryId: string, patch: { name: string; amount: number; date: string; notes: string; box?: 'MARG' | 'SUB' | 'MG' | 'NOZHA'; paymentMethod?: PaymentMethod }): Promise<{ success: boolean; message?: string }> => {
     const fail = (message: string) => ({ success: false, message });
     try {
       const t: any = treasury.find(x => x.id === entryId);
@@ -4631,7 +4632,29 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const description = `مصروفات: ${name} ${notes ? `(${notes})` : ''}`;
       const oldAmt = Number(t.debit) || 0;
       const upd: any = { debit: newAmt, credit: 0, date: newDate, description, ...(t.amount !== undefined ? { amount: newAmt } : {}) };
+      // تغيير الخزنة / الحساب (اختياري): بنفس قيود الصلاحيات بتاعة تسجيل المصروف
+      const curBox = t.subId === 'WS' ? 'SUB' : t.subId === 'MG' ? 'MG' : ((t.branchId || 'MARG') === 'NOZHA' ? 'NOZHA' : 'MARG');
+      let boxNote = '';
+      if (patch.box && patch.box !== curBox) {
+        const okSub = canDo(currentUser, 'treasury.subChoose') && !(sc.restricted && sc.branch !== 'MARG');
+        const okMg = canDo(currentUser, 'expenses.mgBox') && !(sc.restricted && sc.branch !== 'MARG');
+        if (patch.box === 'SUB' && !okSub) return fail('مش مسموح لك تنقل المصروف للخزنة الفرعية');
+        if (patch.box === 'MG' && !okMg) return fail('مش مسموح لك تنقل المصروف لخزنة المرج');
+        if (patch.box === 'NOZHA' && sc.restricted && sc.branch !== 'NOZHA') return fail('مش مسموح لك تنقل المصروف لخزنة النزهة');
+        if (patch.box === 'MARG' && sc.restricted && sc.branch !== 'MARG') return fail('مش مسموح لك تنقل المصروف للخزنة الرئيسية');
+        if (!['SUB', 'MG', 'NOZHA', 'MARG'].includes(patch.box)) return fail('الخزنة غير صحيحة');
+        upd.branchId = patch.box === 'NOZHA' ? 'NOZHA' : 'MARG';
+        upd.subId = patch.box === 'SUB' ? 'WS' : patch.box === 'MG' ? 'MG' : '';
+        const lbl = (b: string) => b === 'SUB' ? 'المرج (فرعية)' : b === 'MG' ? 'خزنة المرج' : b === 'NOZHA' ? 'النزهة' : 'الرئيسية';
+        boxNote = `الخزنة: ${lbl(curBox)} ← ${lbl(patch.box)}`;
+      }
+      const PMS = ['CASH', 'BANK_MISR', 'BANK_AHLY', 'VF_CASH_AYMAN', 'VF_CASH_KYRILLOS', 'INSTA_AYMAN', 'INSTA_KYRILLOS'];
+      if (patch.paymentMethod && PMS.includes(String(patch.paymentMethod)) && patch.paymentMethod !== (t.paymentMethod || 'CASH')) {
+        upd.paymentMethod = patch.paymentMethod;
+        boxNote += `${boxNote ? ' — ' : ''}الحساب: ${opPm((t.paymentMethod || 'CASH') as any)} ← ${opPm(patch.paymentMethod)}`;
+      }
       logOp('update', `تعديل مصروف: ${name}`, [
+        ...(boxNote ? [boxNote] : []),
         ...(Math.abs(oldAmt - newAmt) > 0.001 ? [`المبلغ: ${opMoney(oldAmt)} ← ${opMoney(newAmt)}`] : []),
         ...(newDate !== t.date ? [`التاريخ: ${t.date} ← ${newDate}`] : []),
         ...(description !== t.description ? [`البيان: ${t.description} ← ${description}`] : []),
@@ -4641,6 +4664,28 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setTreasury(prev => prev.map(x => x.id === t.id ? { ...x, ...upd } : x));
       return { success: true };
     } catch (e) { handleFirebaseError(e); return fail('حصل خطأ أثناء الحفظ'); }
+  };
+
+  // حذف مصروف: بيتشال من الخزنة (الرصيد بيرجع) ونسخته بتتحفظ في «سلة محذوفات الخزنة» عشان المدير يقدر يرجّعه. مفيش لمس للعملاء/الفواتير
+  const deleteExpense = async (entryId: string): Promise<{ success: boolean; message?: string }> => {
+    const fail = (message: string) => ({ success: false, message });
+    try {
+      const t: any = treasury.find(x => String(x.id) === String(entryId));
+      if (!t) return fail('المصروف غير موجود في سجل الخزنة');
+      if (!(Number(t.debit) > 0) || !String(t.description || '').includes('مصروفات') || t.source === 'DAY_CLOSE' || t.source === 'DAY_OPEN') return fail('الحركة دي مش مصروف عادي قابل للحذف من هنا');
+      const sc = getUserScope(currentUser);
+      if (sc.restricted && (t.branchId || 'MARG') !== sc.branch) return fail('المصروف خارج نطاق فرعك');
+      if (!isOnline) return fail('لازم تكون أونلاين عشان تحذف مصروف.');
+      logOp('delete', `حذف مصروف: ${t.description || ''} - ${opMoney(t.debit)}`, [
+        `التاريخ: ${t.date}`, `البيان: ${t.description || ''}`, `المبلغ (رجع للخزنة): ${opMoney(t.debit)}`,
+        `الخزنة: ${t.subId === 'WS' ? 'المرج (فرعية)' : t.subId === 'MG' ? 'خزنة المرج' : opBranch(t.branchId || 'MARG')}`,
+        'نسخته محفوظة في سلة محذوفات الخزنة'
+      ]);
+      await setDoc(doc(db, 'treasuryTrash', String(t.id)), cleanDoc({ deletedAt: new Date().toISOString(), by: currentUser?.username || '', entry: t }));
+      await deleteDoc(doc(db, 'treasury', String(t.id)));
+      setTreasury(prev => prev.filter(x => String(x.id) !== String(t.id)));
+      return { success: true };
+    } catch (e) { handleFirebaseError(e); return fail('حصل خطأ أثناء الحذف'); }
   };
 
   const editTreasuryEntry = async (entryId: string, patch: { amount: number; paymentMethod: PaymentMethod; date: string; notes: string }): Promise<{ success: boolean; message?: string }> => {
@@ -6539,6 +6584,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const gDeleteTransfer = gate('transfer.delete', deleteTransfer, noPerm('transfer.delete'));
   const gEditTreasuryEntry = gate('treasury.editEntry', editTreasuryEntry, noPerm('treasury.editEntry'));
   const gEditExpense = gate('expenses.edit', editExpense, noPerm('expenses.edit'));
+  const gDeleteExpense = gate('expenses.delete', deleteExpense, noPerm('expenses.delete'));
   const gAddCustomer = gate('customer.add', addCustomer);
   const gUpdateCustomer = gate('customer.edit', updateCustomer);
   const gDeleteCustomer = gate('customer.delete', deleteCustomer);
@@ -6838,7 +6884,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice, deleteInvoicePayment: gDeleteInvoicePayment,
-      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, editExpense: gEditExpense, addTreasuryTransaction, ensureTreasuryOnServer, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
+      markInvoicesReviewed: gMarkReviewed, markPurchasesReviewed: gMarkPurchasesReviewed, markTransfersReviewed: gMarkTransfersReviewed, clearAllInvoices: gClearAllInvoices, addCollection: sCollection, editExpense: gEditExpense, deleteExpense: gDeleteExpense, addTreasuryTransaction, ensureTreasuryOnServer, addTransfer: sTransfer, addCustomerToSupplierTransfer: sC2S, deleteTransfer: gDeleteTransfer, editTreasuryEntry: gEditTreasuryEntry, addExpense: sExpense, addOpeningBalance: sOpening, addCustomer: gAddCustomer, updateCustomer: gUpdateCustomer, deleteCustomer: gDeleteCustomer, addSupplier: gAddSupplier, updateSupplier: gUpdateSupplier, deleteSupplier: gDeleteSupplier, addEmployee: gAddEmployee, updateEmployee: gUpdateEmployee, deleteEmployee: gDeleteEmployee,
       deleteCustomerLedgerMovement: gDeleteCustLedger, deleteSupplierLedgerMovement: gDeleteSuppLedger,
       restoreEntity: gRestoreEntity, permanentDeleteEntity: gPurgeEntity, ledgerTrash, restoreLedgerMovement: gRestoreLedger, purgeLedgerMovement: gPurgeLedger,
       routes, routeSales, saveRoute, deleteRoute, saveRouteSale, deleteRouteSale, markRouteSaleApproved, purgeRouteSale,
