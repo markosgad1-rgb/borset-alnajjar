@@ -57,6 +57,8 @@ interface ERPContextType {
   gratuityStart: { MARG?: number; NOZHA?: number };
   resetGratuity: (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => Promise<void>;
   hiddenAreas: string[];
+  driverNames: string[];
+  saveDriverNames: (names: string[]) => Promise<void>;
   deleteArea: (branchId: BranchId, area: string, moveTo?: string) => Promise<void>;
   moveTreasuryEntryBranch: (id: string, branchId: BranchId) => Promise<{ success: boolean; message?: string }>;
   restoreArea: (branchId: BranchId, area: string) => Promise<void>;
@@ -538,6 +540,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
   const [gratuityStart, setGratuityStart] = useState<{ MARG?: number; NOZHA?: number }>({});
   const [hiddenAreas, setHiddenAreasState] = useState<string[]>([]);
+  const [driverNames, setDriverNamesState] = useState<string[]>([]);
 
   // Calculate Balances dynamically
   const currentTreasuryBalance = treasury.reduce((acc, t) => acc + (t.credit - t.debit), 0);
@@ -588,6 +591,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
              if (data.logo) setCompanyLogo(data.logo);
              if (data.gratuityStart && typeof data.gratuityStart === 'object') setGratuityStart(data.gratuityStart);
              if (Array.isArray(data.hiddenAreas)) { setHiddenAreaKeys(data.hiddenAreas); setHiddenAreasState(data.hiddenAreas); }
+             if (Array.isArray(data.driverNames)) setDriverNamesState(data.driverNames.filter((x: any) => typeof x === 'string' && x.trim()));
            }
         }, handleSnapshotError));
 
@@ -4916,6 +4920,16 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await writeHiddenAreas(hiddenAreas.filter(k => k !== key));
   };
 
+  // قائمة أسماء السواقين/المناديب اللي بتظهر في اختيار الفاتورة (للمدير العام بس). بتتخزن في settings/general ومفيش أي تأثير على الحسابات
+  const saveDriverNames = async (names: string[]) => {
+    if (currentUser?.username !== 'admin' && !isFullAdmin(currentUser)) throw new Error('تعديل قائمة السواقين للمدير بس.');
+    const seen = new Set<string>();
+    const next = (names || []).map(n => String(n || '').replace(/\s+/g, ' ').trim()).filter(n => n && !seen.has(n) && (seen.add(n), true));
+    logOp('update', 'تعديل قائمة السواقين/المناديب', [`الأسماء: ${next.join('، ') || 'فاضية'}`]);
+    setDriverNamesState(next);
+    try { await setDoc(doc(db, 'settings', 'general'), { driverNames: next }, { merge: true }); } catch (e) { handleFirebaseError(e); }
+  };
+
   // مسح رصيد إكرامية العمال: بيبدأ العدّ من دلوقتي. مفيش فواتير ولا حركات خزنة بتتمسح (الصرف المسجّل قبل كده يفضل في الخزنة)
   const resetGratuity = async (scope: 'ALL' | 'MARG' | 'NOZHA', fromMs?: number) => {
     const nowMs = fromMs && fromMs > 1.4e12 ? fromMs : Date.now();
@@ -6786,7 +6800,7 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     <ERPContext.Provider value={{
       customerBalanceOf,
       rawCustomers: customers, rawInvoices: invoices, rawPurchases: purchases, userScope,
-      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity, hiddenAreas, deleteArea, restoreArea, moveTreasuryEntryBranch,
+      products, customers: scopedCustomers, suppliers, employees, purchases: scopedPurchases, invoices: scopedInvoices, treasury: scopedTreasury, users, currentUser, isOnline, permissionError, companyLogo, gratuityStart, resetGratuity, hiddenAreas, driverNames, saveDriverNames, deleteArea, restoreArea, moveTreasuryEntryBranch,
       login, logout, addUser, updateUser, deleteUser, addProduct: gAddProduct, updateProduct: gUpdateProduct, deleteProduct: gDeleteProduct, clearAllProducts: gClearAllProducts, deduplicateProducts: gDeduplicateProducts, deletePurchase: gDeletePurchase, deletePurchaseInvoice: gDeletePurchase,
       transferStockBetweenBranches: gTransferStock, transferCashBetweenBranches: sCash,
       addPurchase: sPurchase, updatePurchase: gUpdatePurchase, finalizePurchasePrice: gFinalizePrice, addInvoice: sInvoice, updateInvoice: gUpdateInvoice, deleteInvoice: gDeleteInvoice, deleteInvoicePayment: gDeleteInvoicePayment,

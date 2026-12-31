@@ -36,6 +36,8 @@ const initialPermissions: UserPermissions = {
 
 export const UserManagement: React.FC = () => {
   const { users, customers, addUser, updateUser, deleteUser, currentUser, updateSystemLogo, companyLogo } = useERP();
+  const { driverNames, saveDriverNames } = useERP() as any;
+  const [newDriverName, setNewDriverName] = useState('');
   
   const isSuperAdmin = currentUser?.username === 'admin';
   const canManageBackup = isSuperAdmin || currentUser?.role === 'ADMIN' || Boolean(currentUser?.permissions?.canManageBackup);
@@ -422,6 +424,41 @@ export const UserManagement: React.FC = () => {
                  <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
                </label>
              </div>
+          </div>
+        </div>
+      )}
+
+      {/* قائمة السواقين / المناديب (بتظهر في اختيار الفاتورة) - للمدير بس */}
+      {currentUser?.role === 'ADMIN' && (
+        <div className="bg-white rounded-xl shadow-sm border border-brand-100 p-6">
+          <h3 className="text-lg font-bold text-brand-800 mb-1">السواقين والمناديب (قائمة الاختيار في الفاتورة)</h3>
+          <p className="text-xs text-gray-500 mb-4">الأسماء اللي هتضيفها هنا هي اللي بتظهر في خانة «السواق / المندوب» في الفاتورة وتعديلها وفي تقرير الحصر. مفيش أي تأثير على الحسابات.</p>
+          <form
+            className="flex gap-2 mb-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const n = newDriverName.replace(/\s+/g, ' ').trim();
+              if (!n) return;
+              if ((driverNames || []).includes(n)) { setNewDriverName(''); return; }
+              try { await saveDriverNames([...(driverNames || []), n]); setNewDriverName(''); } catch (err: any) { alert(err?.message || 'حصل خطأ'); }
+            }}
+          >
+            <input value={newDriverName} onChange={e => setNewDriverName(e.target.value)} placeholder="اكتب اسم السواق أو المندوب" className="flex-1 p-2 border rounded-lg text-sm" />
+            <button type="submit" className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg font-bold text-sm">إضافة</button>
+          </form>
+          <div className="flex flex-wrap gap-2">
+            {(driverNames || []).length === 0 && <span className="text-xs text-gray-400">لسه مفيش أسماء — أضف أول اسم.</span>}
+            {(driverNames || []).map((n: string) => (
+              <span key={n} className="inline-flex items-center gap-1.5 bg-blue-50 border border-blue-200 text-blue-800 rounded-full pl-1.5 pr-3 py-1 text-sm font-bold">
+                {n}
+                <button
+                  type="button"
+                  title="شيل الاسم من القائمة (الفواتير القديمة بتفضل بأسمائها)"
+                  onClick={async () => { if (!window.confirm(`تشيل «${n}» من القائمة؟ الفواتير القديمة هتفضل باسمه.`)) return; try { await saveDriverNames((driverNames || []).filter((x: string) => x !== n)); } catch (err: any) { alert(err?.message || 'حصل خطأ'); } }}
+                  className="p-0.5 rounded-full hover:bg-red-100 text-red-600"
+                ><X size={14} /></button>
+              </span>
+            ))}
           </div>
         </div>
       )}

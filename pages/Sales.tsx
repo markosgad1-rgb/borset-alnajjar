@@ -16,7 +16,7 @@ import { TreasuryBoxSelect, BoxChoice, boxChoiceList } from '../components/Treas
 
 export const Sales: React.FC = () => {
   const { addInvoice, products, customers, rawCustomers, invoices, rawInvoices, userScope, printInvoice, companyLogo, currentUser, customerBalanceOf } = useERP();
-  const { employees } = useERP() as any;
+  const { driverNames } = useERP() as any;
   const netUp = useNetworkStatus();
   
   const canEditPrices = canDo(currentUser, 'price.edit');
@@ -556,7 +556,7 @@ export const Sales: React.FC = () => {
       remainingAmount: remainingAmount,
       ...(currentPaid > 0 && paymentMethod ? { paymentMethod } : {}),
       ...(currentPaid > 0 && invBoxSel ? { payBox: invBoxSel, ...(invBoxSel === 'WS' ? { paySub: true } : {}) } : {}),
-      ...((() => { const dr = (employees || []).find((e: any) => !e.isDeleted && String(e.code) === driverCode); return dr ? { driverCode: String(dr.code), driverName: dr.name, driverKind: (cust && isWholesale(cust)) ? 'TRIP' : 'PLATE' } : {}; })())
+      ...((driverCode && (driverNames || []).includes(driverCode)) ? { driverCode, driverName: driverCode, driverKind: (cust && isWholesale(cust)) ? 'TRIP' : 'PLATE' } : {})
     };
 
     let savedId: string = invoiceId;
@@ -827,7 +827,7 @@ export const Sales: React.FC = () => {
                       title="السواق / المندوب اللي هيوصّل الفاتورة (للحصر في التقارير)"
                     >
                       <option value="">{(() => { const c = customerPool.find(x => x.code === customerCode) || (rawCustomers || customers).find((x: any) => x.code === customerCode); return !c ? 'السواق / المندوب (اختياري)' : isWholesale(c) ? 'السواق (النقلة) — اختياري' : 'المندوب (بالطبق) — اختياري'; })()}</option>
-                      {(employees || []).filter((e: any) => !e.isDeleted).map((e: any) => <option key={e.code} value={String(e.code)}>{e.name}</option>)}
+                      {(driverNames || []).map((n: string) => <option key={n} value={n}>{n}</option>)}
                     </select>
                   </div>
                   {selectedArea !== 'ALL' && (
