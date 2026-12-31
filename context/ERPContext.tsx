@@ -3258,6 +3258,13 @@ export const ERPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const customerSnap = await getDoc(customerRef);
           if (customerSnap.exists()) {
             const c = customerSnap.data() as Customer;
+            // حماية من التكرار: لو حركة الفاتورة دي موجودة فعلاً في كشف العميل على السيرفر (مثلاً كتابة تانية لنفس العميل سبقتنا وفيها الفاتورة)، منكرّرهاش ولا نغيّر الرصيد
+            const invEntryRe = new RegExp(`^\\s*فاتورة بيع\\s*#${String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+            if ((c.history || []).some((h: any) => invEntryRe.test(String(h?.description || '')) && Number(h?.amount) < 0)) {
+              console.warn(`addInvoice: حركة الفاتورة ${id} موجودة بالفعل في كشف العميل، اتمنع التكرار`);
+              logOp('update', `منع تكرار حركة فاتورة ${id} في كشف العميل ${invoiceData.customerName}`, ['الحركة كانت موجودة بالفعل في الكشف على السيرفر، فمتضافتش تاني ورصيد العميل ما اتغيّرش'], id);
+              return;
+            }
             const updatedHistory = [...(c.history || []), ...historyEntries];
             await updateDoc(customerRef, cleanDoc({ balance: newCustomerBalance, history: updatedHistory }));
           } else {

@@ -14,6 +14,7 @@ import { ConsolidatedLedgerModal } from '../components/ConsolidatedLedgerModal';
 import { shareCustomerStatementPdfViaWhatsApp, shareSalesInvoicePdfViaWhatsApp, shareSalesInvoiceImageViaWhatsApp } from '../utils/whatsapp';
 import { useDialog } from '../utils/useDialog';
 import { findForeignInvoiceEntries, ForeignEntry } from '../utils/invoiceRepair';
+import { findDuplicateInvoiceEntries } from '../utils/duplicateInvoiceEntries';
 import { getLinkedPaidTotal } from '../utils/linkedPayments';
 import { useBackHandler } from '../utils/backNavigation';
 import { canDo, isFullAdmin, canFeature } from '../utils/permissions';
@@ -146,6 +147,7 @@ export const Customers: React.FC = () => {
   } = useERP();
   const [repairEntry, setRepairEntry] = useState<ForeignEntry | null>(null);
   const [conflictScanOpen, setConflictScanOpen] = useState(false);
+  const [dupScanOpen, setDupScanOpen] = useState(false);
   const { confirm: askConfirm, notify, dialog } = useDialog();
 
   const canDeleteCustomers = canDo(currentUser, 'customer.delete');
@@ -1105,6 +1107,15 @@ export const Customers: React.FC = () => {
               title="فحص كل العملاء: أي حركة فاتورة في كشف عميل والفاتورة نفسها بتاعة عميل تاني"
             >
               <AlertTriangle size={15} /> فحص تعارض الفواتير
+            </button>
+          )}
+          {isFullAdmin(currentUser) && (
+            <button
+              onClick={() => setDupScanOpen(true)}
+              className="flex items-center gap-1.5 bg-purple-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-purple-800 transition-colors shadow-xs"
+              title="فحص (قراءة بس): أي عميل فاتورة بيع مكتوبة في كشفه أكتر من مرة بنفس الرقم"
+            >
+              <AlertTriangle size={15} /> فحص تكرار حركات الفواتير
             </button>
           )}
         </div>
@@ -2889,6 +2900,35 @@ export const Customers: React.FC = () => {
         </div>
       )}
       {dialog}
+      {dupScanOpen && (() => {
+        const found = (rawCustomers || customers).filter((c: any) => !c.isDeleted).flatMap((c: any) => findDuplicateInvoiceEntries(c));
+        return (
+          <div className="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-3" onClick={() => setDupScanOpen(false)}>
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88vh] overflow-auto p-4 space-y-3" onClick={e => e.stopPropagation()} dir="rtl">
+              <h3 className="font-black text-lg text-gray-800">فحص تكرار حركات الفواتير</h3>
+              <p className="text-xs text-gray-500">فحص للقراءة بس (مفيش أي تعديل). بيدوّر في كشف كل العملاء على فاتورة بيع حركتها مكتوبة أكتر من مرة بنفس الرقم، ويوريك الزيادة اللي دخلت على الرصيد.</p>
+              {found.length === 0 ? (
+                <div className="bg-green-50 text-green-800 font-bold rounded-lg p-3 text-sm">مفيش أي فاتورة مكرّرة في كشوف العملاء.</div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="bg-amber-50 text-amber-900 font-bold rounded-lg p-3 text-sm">لقيت {found.length} فاتورة مكررة عند {new Set(found.map(f => f.code)).size} عميل.</div>
+                  {found.map(f => (
+                    <div key={f.code + f.invoiceId} className="border rounded-lg p-3 text-sm space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="font-black text-gray-800">{f.name} <span className="text-xs text-gray-500 font-mono">({f.code})</span></div>
+                        <button type="button" className="text-xs font-bold px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 border border-brand-200" onClick={() => { setSelectedCustomerCode(f.code); setDupScanOpen(false); }}>افتح الكشف</button>
+                      </div>
+                      <div className="text-xs text-gray-700">الفاتورة <b className="font-mono">{f.invoiceId}</b> ظاهرة <b>{f.count}</b> مرات في الكشف (تواريخ: {f.dates.join(' ، ')})</div>
+                      <div className="text-xs text-gray-700">الزيادة: مدين <b className="text-red-600">{opMoney(f.extraDebit)}</b> — دفعات <b className="text-green-700">{opMoney(f.extraCredit)}</b> — الأثر على الرصيد <b dir="ltr" className={f.net < 0 ? 'text-red-600' : 'text-green-700'}>{f.net.toLocaleString()} ج.م</b></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button type="button" className="w-full py-2.5 rounded-lg bg-gray-100 font-bold text-gray-700" onClick={() => setDupScanOpen(false)}>إغلاق</button>
+            </div>
+          </div>
+        );
+      })()}
       {conflictScanOpen && (() => {
         const found = (rawCustomers || customers).filter((c: any) => !c.isDeleted).flatMap((c: any) => findForeignInvoiceEntries(c, invoices).map(e => ({ c, e })));
         return (
